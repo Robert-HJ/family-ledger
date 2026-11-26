@@ -1,0 +1,21 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+# Set LEDGER_PROXY_HOST to the same public hostname used in LEDGER_PUBLIC_ORIGIN.
+https://{$LEDGER_PROXY_HOST:ledger.example.com}{$LEDGER_PROXY_HTTPS_PORT:} {
+	bind {$LEDGER_PROXY_BIND:0.0.0.0}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy {$LEDGER_PROXY_UPSTREAM:127.0.0.1:8000} {
+		header_up -Forwarded
+	}
+}
+
+http://{$LEDGER_PROXY_HOST:ledger.example.com}{$LEDGER_PROXY_HTTP_PORT:} {
+	bind {$LEDGER_PROXY_BIND:0.0.0.0}
+	@read method GET HEAD
+	redir @read https://{$LEDGER_PROXY_HOST:ledger.example.com}{$LEDGER_PROXY_HTTPS_PORT:}{uri} 308
+	respond "HTTPS required" 403
+}

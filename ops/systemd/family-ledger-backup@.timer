@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily household ledger backup for %i
+
+[Timer]
+OnCalendar=*-*-* 03:10:00 Asia/Seoul
+Persistent=true
+
+[Install]
+WantedBy=timers.target

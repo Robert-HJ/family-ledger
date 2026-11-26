@@ -1,10 +1,11 @@
-name: iPhone simulator build
+name: iPhone simulator checks
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,3 +26,13 @@ jobs:
           swift test --package-path ios
       - name: Build the iPhone app without signing
         run: xcodebuild -project ios/HouseholdLedger.xcodeproj -scheme HouseholdLedger -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Test sign-in, family transactions and app relaunch on an iPhone simulator
+        run: bash ios/run-ui-tests.sh "$RUNNER_TEMP/HouseholdLedger-ui.xcresult"
+      - name: Upload UI test failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: household-ledger-ui-failure
+          path: ${{ runner.temp }}/HouseholdLedger-ui.xcresult
+          if-no-files-found: ignore
+          retention-days: 7

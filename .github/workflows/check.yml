@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -15,8 +17,10 @@ jobs:
       - name: Check ledger, recovery and queue
         run: |
           python -m unittest discover -s tests -v
+          python tests/upgrade_smoke.py
           python tools/queue.py
       - name: Exercise the web app in Chromium
         run: |
           python -m playwright install --with-deps chromium
           python tests/browser/web_smoke.py
+          python tests/browser/entry_details_smoke.py

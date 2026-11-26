@@ -7,11 +7,7 @@ import XCTest
 
 final class ServerIntegrationTests: XCTestCase {
     func testNativeClientSharesEntriesWithinHousehold() async throws {
-        guard let origin = ProcessInfo.processInfo.environment["LEDGER_IOS_TEST_ORIGIN"] else {
-            throw XCTSkip("Set LEDGER_IOS_TEST_ORIGIN for the disposable local test server.")
-        }
-        let address = try ServerAddress(origin, allowLocalHTTP: true)
-        try XCTSkipUnless(address.url.scheme == "http", "Use the local HTTP test server.")
+        let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)
         let member = LedgerAPI(address: address, configuration: .ephemeral)
         let outsider = LedgerAPI(address: address, configuration: .ephemeral)
@@ -70,5 +66,174 @@ final class ServerIntegrationTests: XCTestCase {
         }
         let signedIn = try await owner.login(email: ownerEmail, password: password)
         XCTAssertEqual(signedIn.id, profile.id)
+    }
+
+    func testNativeClientPreservesDetailsAndAppliesCrossMonthPartialRefund() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let member = LedgerAPI(address: address, configuration: .ephemeral)
+        let outsider = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString
+        let password = "test-only-password"
+        let ownerProfile = try await owner.register(email: "owner-\(suffix)@example.test", password: password,
+                                                    name: "하나", household: "가족 장부", invite: "")
+        let invite = try await owner.invite()
+        let memberProfile = try await member.register(email: "member-\(suffix)@example.test", password: password,
+                                                      name: "두리", household: "", invite: invite)
+        _ = try await outsider.register(email: "outsider-\(suffix)@example.test", password: password,
+                                        name: "보람", household: "별도 장부", invite: "")
+
+        let purchaseDate = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
+        var purchase = EntryDraft(date: purchaseDate)
+        purchase.amountText = "10,000"
+        purchase.account = "공동 카드"
+        purchase.merchant = "동네 마트"
+        purchase.tagsText = "장보기, 가족"
+        purchase.selectPayer(memberProfile.id, editing: false)
+        try await owner.save(purchase)
+        let purchases = try await member.entries(month: "2026-11")
+        let original = try XCTUnwrap(purchases.first)
+        XCTAssertEqual(original.authorId, ownerProfile.id)
+        XCTAssertEqual(original.payerId, memberProfile.id)
+        XCTAssertEqual(original.payerName, "두리")
+        XCTAssertEqual(original.merchant, "동네 마트")
+        XCTAssertEqual(original.tags, ["장보기", "가족"])
+        var editedPurchase = EntryDraft(entry: original)
+        editedPurchase.selectPayer(nil, editing: true)
+        try await owner.save(editedPurchase, id: original.id)
+
+        let refundDate = try XCTUnwrap(LedgerCalendar.parseDay("2026-12-01"))
+        var refund = EntryDraft(refunding: original, date: refundDate)
+        refund.amountText = "2,500"
+        do {
+            try await outsider.save(refund)
+            XCTFail("Another household linked a private purchase.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 404)
+        }
+        try await member.save(refund)
+        let recovered = try LedgerJSON.decoder.decode(EntryDraft.self, from: LedgerJSON.encoder.encode(refund))
+        try await member.save(recovered)
+        let refunds = try await owner.entries(month: "2026-12")
+        XCTAssertEqual(refunds.count, 1)
+        let recorded = try XCTUnwrap(refunds.first)
+        XCTAssertEqual(recorded.originalEntryId, original.id)
+        XCTAssertEqual(recorded.category, original.category)
+        XCTAssertEqual(recorded.account, original.account)
+        XCTAssertEqual(recorded.authorId, memberProfile.id)
+        XCTAssertEqual(recorded.payerId, ownerProfile.id)
+
+        var edited = EntryDraft(entry: recorded)
+        edited.merchant = ""
+        edited.tagsText = "반품"
+        edited.selectPayer(memberProfile.id, editing: true)
+        try await member.save(edited, id: recorded.id)
+        let customPayer = try await owner.entries(month: "2026-12")
+        XCTAssertEqual(customPayer.first?.payerId, memberProfile.id)
+        edited.selectPayer(nil, editing: true)
+        try await member.save(edited, id: recorded.id)
+        let editedRefunds = try await owner.entries(month: "2026-12")
+        XCTAssertEqual(editedRefunds.first?.originalEntryId, original.id)
+        XCTAssertEqual(editedRefunds.first?.merchant, "")
+        XCTAssertEqual(editedRefunds.first?.tags, ["반품"])
+        XCTAssertEqual(editedRefunds.first?.payerId, ownerProfile.id)
+
+        var excessive = EntryDraft(refunding: original, date: refundDate)
+        excessive.amountText = "7,501"
+        do {
+            try await owner.save(excessive)
+            XCTFail("Refunds exceeded the original purchase.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 409)
+        }
+        let november = try await owner.summary(month: "2026-11")
+        let december = try await owner.summary(month: "2026-12")
+        XCTAssertEqual(november.netExpenseKrw, 10_000)
+        XCTAssertEqual(december.netExpenseKrw, -2_500)
+    }
+
+    func testNativeClientReadsHouseholdAssetsBudgetsAndReusesPreset() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let member = LedgerAPI(address: address, configuration: .ephemeral)
+        let outsider = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString
+        let password = "test-only-password"
+        _ = try await owner.register(email: "owner-\(suffix)@example.test", password: password,
+                                     name: "하나", household: "가족 장부", invite: "")
+        let invite = try await owner.invite()
+        _ = try await member.register(email: "member-\(suffix)@example.test", password: password,
+                                      name: "두리", household: "", invite: invite)
+        _ = try await outsider.register(email: "outsider-\(suffix)@example.test", password: password,
+                                        name: "보람", household: "별도 장부", invite: "")
+
+        try await writeFixture(owner, "assets", method: "PUT",
+                               body: ["name": "생활비 통장", "kind": "bank", "opening_balance_krw": 100_000])
+        try await writeFixture(owner, "assets", method: "PUT",
+                               body: ["name": "공동 카드", "kind": "credit_card", "opening_balance_krw": -10_000])
+        try await writeFixture(owner, "budgets", method: "PUT",
+                               body: ["month": "2026-11", "category": "식비", "amount_krw": 50_000])
+        try await writeFixture(owner, "presets", method: "POST", body: [
+            "name": "가족 저녁", "kind": "expense", "category": "식비",
+            "account": "공동 카드", "amount_krw": 9000, "memo": "가족 저녁",
+        ])
+
+        let presets = try await member.presets()
+        XCTAssertEqual(presets.map(\.name), ["가족 저녁"])
+        let initialEntries = try await member.entries(month: "2026-11")
+        XCTAssertTrue(initialEntries.isEmpty)
+        let date = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
+        var draft = EntryDraft(date: date)
+        draft.apply(try XCTUnwrap(presets.first))
+        draft.amountText = "7,000"
+        try await member.save(draft)
+        let recovered = try LedgerJSON.decoder.decode(EntryDraft.self, from: LedgerJSON.encoder.encode(draft))
+        try await member.save(recovered)
+        let entries = try await owner.entries(month: "2026-11")
+        XCTAssertEqual(entries.map(\.amountKrw), [7000])
+
+        let cutoff = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-29"))
+        let previous = try await member.assets(asOf: cutoff)
+        let snapshot = try await member.assets(asOf: date)
+        XCTAssertEqual(previous.asOf, "2026-11-29")
+        XCTAssertEqual(previous.assets.first { $0.kind == .creditCard }?.unpaidKrw, 10_000)
+        XCTAssertEqual(snapshot.asOf, "2026-11-30")
+        XCTAssertEqual(snapshot.assets.first { $0.kind == .creditCard }?.unpaidKrw, 17_000)
+        XCTAssertEqual(snapshot.assets.first { $0.kind == .bank }?.balanceKrw, 100_000)
+        let budgets = try await member.budgets(month: "2026-11")
+        XCTAssertEqual(budgets.map(\.category), ["식비"])
+        XCTAssertEqual(budgets.first?.spentKrw, 7000)
+        XCTAssertEqual(budgets.first?.remainingKrw, 43_000)
+        let december = try await member.budgets(month: "2026-12")
+        XCTAssertTrue(december.isEmpty)
+
+        let distantAssets = try await outsider.assets(asOf: date)
+        let distantBudgets = try await outsider.budgets(month: "2026-11")
+        let distantPresets = try await outsider.presets()
+        XCTAssertTrue(distantAssets.assets.isEmpty)
+        XCTAssertTrue(distantBudgets.isEmpty)
+        XCTAssertTrue(distantPresets.isEmpty)
+    }
+
+    private func integrationAddress() throws -> ServerAddress {
+        guard let origin = ProcessInfo.processInfo.environment["LEDGER_IOS_TEST_ORIGIN"] else {
+            throw XCTSkip("Set LEDGER_IOS_TEST_ORIGIN for the disposable local test server.")
+        }
+        let address = try ServerAddress(origin, allowLocalHTTP: true)
+        try XCTSkipUnless(address.url.scheme == "http", "Use the local HTTP test server.")
+        return address
+    }
+
+    private func writeFixture(_ client: LedgerAPI, _ endpoint: String,
+                              method: String, body: [String: Any]) async throws {
+        let url = client.address.url.appendingPathComponent("api").appendingPathComponent(endpoint)
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(client.address.url.absoluteString, forHTTPHeaderField: "Origin")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await client.session.data(for: request)
+        let status = try XCTUnwrap((response as? HTTPURLResponse)?.statusCode)
+        XCTAssertTrue((200..<300).contains(status), "Fixture \(endpoint): \(String(decoding: data, as: UTF8.self))")
     }
 }

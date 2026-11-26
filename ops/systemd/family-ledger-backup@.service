@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up household ledger container %i
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=docker exec %i sh -c 'exec python tools/backup.py daily "$$LEDGER_DB" /backups'

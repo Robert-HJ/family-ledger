@@ -3,16 +3,27 @@ import SwiftUI
 private struct EntrySelection: Identifiable {
     let entry: LedgerEntry?
     let draft: EntryDraft
+    let refundSource: LedgerEntry?
     var id: String { entry?.id ?? "new" }
 
     init(newOn date: Date) {
         entry = nil
         draft = EntryDraft(date: date)
+        refundSource = nil
     }
 
-    init(editing entry: LedgerEntry) {
+    init(editing entry: LedgerEntry, refundSource: LedgerEntry?) {
         self.entry = entry
         draft = EntryDraft(entry: entry)
+        self.refundSource = refundSource
+    }
+
+    init(refunding entry: LedgerEntry) {
+        self.entry = nil
+        let today = Date()
+        let originalDate = LedgerCalendar.parseDay(entry.transactionDate) ?? today
+        draft = EntryDraft(refunding: entry, date: max(today, originalDate))
+        refundSource = entry
     }
 }
 
@@ -22,9 +33,15 @@ private enum LedgerDisplay: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+private enum LedgerDestination: String, Identifiable {
+    case assets, budgets, family
+    var id: Self { self }
+}
+
 struct LedgerHomeView: View {
     @EnvironmentObject private var store: LedgerStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
     let client: LedgerAPI
     let user: LedgerUser
     @State private var period = LedgerPeriod()
@@ -35,7 +52,7 @@ struct LedgerHomeView: View {
     @State private var loadedMonth = ""
     @State private var requestID = UUID()
     @State private var editing: EntrySelection?
-    @State private var familyOpen = false
+    @State private var destination: LedgerDestination?
     @State private var filter = ""
     @State private var search = ""
 
@@ -47,9 +64,7 @@ struct LedgerHomeView: View {
         let filtered = monthEntries.filter { entry in
             (date == nil || entry.transactionDate == date) &&
             (filter.isEmpty || entry.kind.rawValue == filter) &&
-            (search.isEmpty || [entry.kind.label, entry.category, entry.memo ?? "", entry.account,
-                               entry.counterAccount ?? "", entry.authorName]
-                .contains { $0.localizedCaseInsensitiveContains(search) })
+            entry.matches(search)
         }
         return Dictionary(grouping: filtered, by: \.transactionDate)
     }
@@ -71,12 +86,23 @@ struct LedgerHomeView: View {
         .background(Color.ledgerPaper)
         .navigationTitle(user.householdName)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "분류, 메모, 자산, 작성자")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "거래처, 태그, 결제자 등")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button { familyOpen = true } label: {
-                    Image(systemName: "person.2").frame(minWidth: 44, minHeight: 44)
-                }.accessibilityLabel("가족 및 계정")
+                Menu {
+                    Button { destination = .assets } label: {
+                        Label("자산", systemImage: "building.columns")
+                    }
+                    Button { destination = .budgets } label: {
+                        Label("월 예산", systemImage: "chart.bar")
+                    }
+                    Button { destination = .family } label: {
+                        Label("가족 및 계정", systemImage: "person.2")
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("장부 메뉴")
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -90,14 +116,19 @@ struct LedgerHomeView: View {
             .buttonStyle(.borderedProminent)
             .tint(.ledgerButtonAccent)
             .accessibilityHint(selectedDay.map { LedgerCalendar.dayTitle($0) + " 거래를 입력합니다." } ?? "")
+            .accessibilityIdentifier("ledger.add-entry")
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(.regularMaterial)
         }
         .task(id: period.key) { await refresh() }
         .refreshable { await refresh() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { Task { await refresh() } }
+        }
         .sheet(item: $editing) { selection in
-            EntryEditor(client: client, user: user, entry: selection.entry, draft: selection.draft) { savedDate in
+            EntryEditor(client: client, user: user, entry: selection.entry, draft: selection.draft,
+                        refundSource: selection.refundSource) { savedDate in
                 let previous = period.key
                 if let savedDate {
                     period.recordSave(on: savedDate, selectingDay: display == .calendar)
@@ -105,7 +136,16 @@ struct LedgerHomeView: View {
                 if previous == period.key { Task { await refresh() } }
             }
         }
-        .sheet(isPresented: $familyOpen) { FamilyView(client: client, user: user) }
+        .sheet(item: $destination) { destination in
+            switch destination {
+            case .assets:
+                LedgerAssetsView(client: client)
+            case .budgets:
+                LedgerBudgetsView(client: client, month: period.month)
+            case .family:
+                FamilyView(client: client, user: user)
+            }
+        }
     }
 
     private var ledgerHeader: some View {
@@ -118,6 +158,7 @@ struct LedgerHomeView: View {
                 .pickerStyle(.segmented)
                 .controlSize(.large)
                 .frame(minHeight: 44)
+                .accessibilityIdentifier("ledger.display")
                 monthTotals
                 if display == .calendar {
                     Divider()
@@ -164,25 +205,26 @@ struct LedgerHomeView: View {
     private var monthTotals: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) {
-                total("수입", value: monthSummary?.incomeKrw, color: .ledgerIncome, measureUnconstrained: true)
-                total("순지출", value: monthSummary?.netExpenseKrw, color: .ledgerAccent, measureUnconstrained: true)
-                total("이체", value: monthSummary?.transfersKrw, color: .primary, measureUnconstrained: true)
+                total("수입", id: "income", value: monthSummary?.incomeKrw, color: .ledgerIncome, measureUnconstrained: true)
+                total("순지출", id: "net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent, measureUnconstrained: true)
+                total("이체", id: "transfers", value: monthSummary?.transfersKrw, color: .primary, measureUnconstrained: true)
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: 8) {
-                total("수입", value: monthSummary?.incomeKrw, color: .ledgerIncome)
-                total("순지출", value: monthSummary?.netExpenseKrw, color: .ledgerAccent)
-                total("이체", value: monthSummary?.transfersKrw, color: .primary)
+                total("수입", id: "income", value: monthSummary?.incomeKrw, color: .ledgerIncome)
+                total("순지출", id: "net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent)
+                total("이체", id: "transfers", value: monthSummary?.transfersKrw, color: .primary)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("월 합계")
     }
 
-    private func total(_ label: String, value: Int?, color: Color, measureUnconstrained: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func total(_ label: String, id: String, value: Int?, color: Color, measureUnconstrained: Bool = false) -> some View {
+        let amount = value.map(LedgerAmount.won) ?? "—"
+        return VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value.map(LedgerAmount.won) ?? "—")
+            Text(amount)
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(color)
@@ -190,7 +232,10 @@ struct LedgerHomeView: View {
                 .minimumScaleFactor(0.6)
         }
         .fixedSize(horizontal: measureUnconstrained, vertical: false)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(amount)
+        .accessibilityIdentifier("ledger.summary." + id)
     }
 
     private var listControls: some View {
@@ -246,17 +291,7 @@ struct LedgerHomeView: View {
         Section {
             if entries.isEmpty { Text(emptyMessage(forDay: true)).foregroundStyle(.secondary) }
             ForEach(entries) { entry in
-                if entry.authorId == user.id {
-                    Button {
-                        editing = EntrySelection(editing: entry)
-                    } label: {
-                        row(entry)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("거래를 수정합니다.")
-                } else {
-                    row(entry)
-                }
+                transactionRow(entry)
             }
         } header: {
             HStack(spacing: 10) {
@@ -274,26 +309,67 @@ struct LedgerHomeView: View {
         }
     }
 
+    private func transactionRow(_ entry: LedgerEntry) -> some View {
+        HStack(spacing: 4) {
+            if entry.authorId == user.id {
+                Button {
+                    let original = monthEntries.first { $0.id == entry.originalEntryId }
+                    editing = EntrySelection(editing: entry, refundSource: original)
+                } label: {
+                    row(entry)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("거래를 수정합니다.")
+            } else {
+                row(entry)
+            }
+
+            if entry.kind == .expense {
+                Menu {
+                    Button {
+                        editing = EntrySelection(refunding: entry)
+                    } label: {
+                        Label("부분 환불 입력", systemImage: "arrow.uturn.backward")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("지출 옵션")
+                .accessibilityHint("이 지출에 연결된 부분 환불을 입력합니다.")
+            } else {
+                Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
+            }
+        }
+    }
+
     private func row(_ entry: LedgerEntry) -> some View {
         let memo = entry.memo ?? ""
+        let merchant = entry.merchant ?? ""
+        let title = !merchant.isEmpty ? merchant : !memo.isEmpty ? memo : entry.category
         var labels = [entry.kind.label]
-        if !memo.isEmpty && !entry.category.isEmpty && entry.category != entry.kind.label {
+        if !entry.category.isEmpty && entry.category != title && entry.category != entry.kind.label {
             labels.append(entry.category)
         }
+        if !memo.isEmpty && memo != title { labels.append(memo) }
         if entry.kind.movesFunds, let destination = entry.counterAccount, !destination.isEmpty {
             labels.append("\(entry.account) → \(destination)")
         } else {
             labels.append(entry.account)
         }
-        labels.append(entry.authorName)
+        let payer = entry.payerName ?? entry.authorName
+        labels.append(entry.payerId == nil || entry.payerId == entry.authorId
+            ? "결제·작성 " + entry.authorName : "결제 " + payer + " · 작성 " + entry.authorName)
+        labels.append(contentsOf: (entry.tags ?? []).map { "#" + $0 })
 
         return VStack(alignment: .leading, spacing: 0) {
             if dynamicTypeSize.isAccessibilitySize {
-                transactionDetails(title: memo.isEmpty ? entry.category : memo, labels: labels)
+                transactionDetails(title: title, labels: labels)
                 transactionAmount(entry).frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    transactionDetails(title: memo.isEmpty ? entry.category : memo, labels: labels)
+                    transactionDetails(title: title, labels: labels)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     transactionAmount(entry)
                 }
@@ -414,6 +490,7 @@ private struct LedgerMonthCalendar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(LedgerCalendar.dayTitle(date) + (today ? ", 오늘" : ""))
         .accessibilityValue(count == 0 ? "거래 없음" : "\(count)건")
+        .accessibilityIdentifier("ledger.calendar." + day)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

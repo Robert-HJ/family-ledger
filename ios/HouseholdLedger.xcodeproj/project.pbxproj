@@ -13,7 +13,19 @@
 		1ED600000000000000000005 /* LedgerAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED600000000000000000015 /* LedgerAPI.swift */; };
 		1ED600000000000000000006 /* LedgerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED600000000000000000016 /* LedgerModels.swift */; };
 		1ED600000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1ED600000000000000000017 /* Assets.xcassets */; };
+		1ED600000000000000000008 /* LedgerToolsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001A /* LedgerToolsViews.swift */; };
+		1ED600000000000000000009 /* LedgerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001B /* LedgerUITests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		1ED600000000000000000081 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1ED600000000000000000051 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1ED600000000000000000041;
+			remoteInfo = HouseholdLedger;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		1ED600000000000000000011 /* LedgerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerApp.swift; sourceTree = "<group>"; };
@@ -25,10 +37,19 @@
 		1ED600000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1ED600000000000000000018 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1ED600000000000000000019 /* HouseholdLedger.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HouseholdLedger.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1ED60000000000000000001A /* LedgerToolsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerToolsViews.swift; sourceTree = "<group>"; };
+		1ED60000000000000000001B /* LedgerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerUITests.swift; sourceTree = "<group>"; };
+		1ED60000000000000000001C /* HouseholdLedgerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HouseholdLedgerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		1ED600000000000000000021 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1ED600000000000000000024 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
@@ -42,6 +63,7 @@
 			children = (
 				1ED600000000000000000032 /* App */,
 				1ED600000000000000000033 /* Core */,
+				1ED600000000000000000035 /* UITests */,
 				1ED600000000000000000034 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -53,6 +75,7 @@
 				1ED600000000000000000012 /* LedgerHomeView.swift */,
 				1ED600000000000000000013 /* EntryEditor.swift */,
 				1ED600000000000000000014 /* FamilyView.swift */,
+				1ED60000000000000000001A /* LedgerToolsViews.swift */,
 				1ED600000000000000000017 /* Assets.xcassets */,
 				1ED600000000000000000018 /* Info.plist */,
 			);
@@ -70,8 +93,17 @@
 		};
 		1ED600000000000000000034 /* Products */ = {
 			isa = PBXGroup;
-			children = (1ED600000000000000000019 /* HouseholdLedger.app */);
+			children = (
+				1ED600000000000000000019 /* HouseholdLedger.app */,
+				1ED60000000000000000001C /* HouseholdLedgerUITests.xctest */,
+			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		1ED600000000000000000035 /* UITests */ = {
+			isa = PBXGroup;
+			children = (1ED60000000000000000001B /* LedgerUITests.swift */);
+			path = UITests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -92,6 +124,21 @@
 			productReference = 1ED600000000000000000019 /* HouseholdLedger.app */;
 			productType = "com.apple.product-type.application";
 		};
+		1ED600000000000000000042 /* HouseholdLedgerUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1ED600000000000000000063 /* Build configuration list for PBXNativeTarget "HouseholdLedgerUITests" */;
+			buildPhases = (
+				1ED600000000000000000025 /* Sources */,
+				1ED600000000000000000024 /* Frameworks */,
+				1ED600000000000000000026 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (1ED600000000000000000082 /* PBXTargetDependency */);
+			name = HouseholdLedgerUITests;
+			productName = HouseholdLedgerUITests;
+			productReference = 1ED60000000000000000001C /* HouseholdLedgerUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -103,6 +150,10 @@
 				LastUpgradeCheck = 1500;
 				TargetAttributes = {
 					1ED600000000000000000041 = { CreatedOnToolsVersion = 15.0; };
+					1ED600000000000000000042 = {
+						CreatedOnToolsVersion = 15.0;
+						TestTargetID = 1ED600000000000000000041;
+					};
 				};
 			};
 			buildConfigurationList = 1ED600000000000000000061 /* Build configuration list for PBXProject "HouseholdLedger" */;
@@ -114,7 +165,10 @@
 			productRefGroup = 1ED600000000000000000034 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (1ED600000000000000000041 /* HouseholdLedger */);
+			targets = (
+				1ED600000000000000000041 /* HouseholdLedger */,
+				1ED600000000000000000042 /* HouseholdLedgerUITests */,
+			);
 		};
 /* End PBXProject section */
 
@@ -123,6 +177,12 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (1ED600000000000000000007 /* Assets.xcassets in Resources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1ED600000000000000000026 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -138,10 +198,25 @@
 				1ED600000000000000000004 /* FamilyView.swift in Sources */,
 				1ED600000000000000000005 /* LedgerAPI.swift in Sources */,
 				1ED600000000000000000006 /* LedgerModels.swift in Sources */,
+				1ED600000000000000000008 /* LedgerToolsViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1ED600000000000000000025 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (1ED600000000000000000009 /* LedgerUITests.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1ED600000000000000000082 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1ED600000000000000000041 /* HouseholdLedger */;
+			targetProxy = 1ED600000000000000000081 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		1ED600000000000000000071 /* Debug */ = {
@@ -203,6 +278,36 @@
 			};
 			name = Release;
 		};
+		1ED600000000000000000075 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.familyledger.ios.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = HouseholdLedger;
+			};
+			name = Debug;
+		};
+		1ED600000000000000000076 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.familyledger.ios.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = HouseholdLedger;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -215,6 +320,12 @@
 		1ED600000000000000000062 /* Build configuration list for PBXNativeTarget "HouseholdLedger" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (1ED600000000000000000073 /* Debug */, 1ED600000000000000000074 /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1ED600000000000000000063 /* Build configuration list for PBXNativeTarget "HouseholdLedgerUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (1ED600000000000000000075 /* Debug */, 1ED600000000000000000076 /* Release */);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};

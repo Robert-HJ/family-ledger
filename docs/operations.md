@@ -20,17 +20,20 @@ docker build -t family-ledger:release .
 ledger_root=/srv/family-ledger
 ledger_origin=https://ledger.example.com
 ledger_container=family-ledger
+ledger_proxy_ip=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 sudo install -d -m 0700 -o 65532 -g 65532 "$ledger_root/data" "$ledger_root/backups"
 docker run -d --name "$ledger_container" --restart unless-stopped \
   -p 127.0.0.1:8000:8000 \
   --mount "type=bind,src=$ledger_root/data,dst=/var/lib/family-ledger" \
   --mount "type=bind,src=$ledger_root/backups,dst=/backups" \
-  -e "LEDGER_PUBLIC_ORIGIN=$ledger_origin" \
+  -e "LEDGER_PUBLIC_ORIGIN=$ledger_origin" -e "FORWARDED_ALLOW_IPS=$ledger_proxy_ip" \
   -e LEDGER_DB=/var/lib/family-ledger/ledger.sqlite3 family-ledger:release
 curl --fail --silent --show-error "$ledger_origin/" --output /dev/null
 ```
 
 `/srv/family-ledger`와 HTTPS 주소는 배포 환경에 맞춘다. 예시는 일반 Linux Docker의 컨테이너 UID/GID `65532:65532`를 사용한다. 루트리스 Docker에서 호스트 바인드 마운트를 쓸 때는 매핑된 UID/GID로 소유권을 맞춘다. 쓰기 가능한 Docker 관리 볼륨도 사용할 수 있다.
+
+[Caddy 설정 예시](../ops/proxy/Caddyfile)에서 `LEDGER_PROXY_HOST`에 가구의 실제 도메인을 지정해 호스트 Caddy 서비스 환경에 둔다. HTTPS 원본은 같은 호스트의 `LEDGER_PUBLIC_ORIGIN`과 일치해야 한다. 예시에서 공개 HTTPS는 Caddy가 제공하고, 원장은 루프백 포트 8000으로만 조작할 수 있다. 프록시가 다른 네트워크에 있으면 Uvicorn이 실제로 연결을 받는 신뢰된 프록시의 IP를 지정한다. 운영 연결 전 `docker build -t family-ledger:https-rehearsal .`과 `python3 tests/https_smoke.py --caddy caddy`로 로컬 임시 인증서, Secure 쿠키, 다른 출처의 쓰기 거절, 재시작 후 월 합계를 대조할 수 있다. 이 검사는 Caddy 2, Docker와 개발용 테스트 의존성이 있는 컴퓨터에서 합성 장부만 쓴다.
 
 서비스 업데이트 전에는 백업을 만든 뒤 격리 환경에서 후보 이미지로 복원과 로그인을 확인한다. 운영 프로세스를 중지한 상태에서 다음 버전으로 교체하고, 같은 DB 경로에서 기존 가구의 거래와 합계를 대조한다.
 
@@ -48,6 +51,27 @@ docker exec "$ledger_container" sh -c \
 SQLite 온라인 백업 API가 백업 실행 중 한 시점의 일관된 스냅숏을 만든다. 그 시점까지 WAL에 커밋된 변경을 포함한다. 도구는 데이터베이스와 외래 키 무결성을 검사한 뒤 권한이 `0600`인 파일을 공개한다. 실패하면 저장 공간, 경로 권한, 오류 로그를 확인한 뒤 새 파일명으로 재시도한다.
 
 호스트에서 직접 실행할 때도 같은 도구를 쓸 수 있다. `python3 tools/backup.py create 원본_DB 새_백업_경로` 또는 `python3 tools/backup.py restore 백업_DB 새_복원_경로`를 실행한다.
+
+## 예약 백업
+
+Linux 운영 호스트에서 배포 승인을 받은 뒤 저장소의 systemd 단위를 설치한다. 타이머 인스턴스 이름은 서버 컨테이너 이름과 같아야 한다. 예약 시각은 매일 한국시간 오전 3시 10분이다. 호스트가 그 시각에 꺼져 있었다면 다음 기동 때 놓친 실행을 한 번 보충한다.
+
+```sh
+sudo install -m 0644 ops/systemd/family-ledger-backup@.service ops/systemd/family-ledger-backup@.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now "family-ledger-backup@$ledger_container.timer"
+sudo systemctl start "family-ledger-backup@$ledger_container.service"
+systemctl list-timers "family-ledger-backup@$ledger_container.timer"
+journalctl -u "family-ledger-backup@$ledger_container.service" -n 15
+```
+
+`daily`는 검증된 새 스냅숏을 먼저 저장한 뒤 해당 전용 디렉터리에서 생성 시각이 30일을 넘긴 `daily-…Z.sqlite3` 예약본을 정리한다. 예약 백업 전용 볼륨은 한 배포에만 연결한다. 수동 백업이나 업데이트 직전 백업에는 다른 이름을 쓴다. 컨테이너 이름을 바꾸는 경우 새 인스턴스로 테스트 백업·복원을 확인한 후 기존 타이머를 정지한다. 운영 호스트에서 시작하기 전까지 예약 적용 상태는 대기다.
+
+## 데이터베이스 업데이트와 되돌리기
+
+원거래 연결 환불이 추가된 버전은 DB 버전 0과 1을 버전 2로 올린다. 업데이트 전의 앱은 버전 2 DB를 열 수 없다. 가구원이 입력을 멈춘 시점에 기존 앱을 중지하고 최종 백업을 확보한다. 해당 백업에서 새 경로로 복원한 사본에 새 이미지를 연결한 뒤 로그인, 구성원, 월말 합계, 환불 연결, 실제 접근 권한을 비교한다. 문제가 생기면 업데이트 전 이미지와 업데이트 전 백업에서 별도 경로로 복원한 DB를 짝지어 실행한다. 새 버전에서 이미 거래를 기록했다면 그 기간의 신규·변경 거래를 보존하고 대사한 뒤 전환 시점을 정한다.
+
+과거 버전 커밋을 포함하는 전체 Git 체크아웃에서 `python3 tests/upgrade_smoke.py`를 실행하면, 이전 앱의 가구 두 곳과 카드 지출을 작성한 뒤 최신 앱으로 업그레이드해 결제자와 요청 재시도, 익월 환불, 새 버전의 백업·복원, 과거 이미지의 버전 거부와 업데이트 전 상태 복원을 검증할 수 있다. 모든 입력과 파일은 임시 가상 장부를 쓴다.
 
 ## 새 경로로 복원
 
@@ -79,9 +103,12 @@ source, restored = [Path(path).as_uri() + "?mode=ro" for path in sys.argv[1:]]
 with closing(sqlite3.connect(source, uri=True)) as snapshot, closing(
     sqlite3.connect(restored, uri=True)
 ) as recovery:
-    for table, key in (
-        ("households", "id"), ("users", "id"), ("revoked_members", "user_id"), ("entries", "id")
-    ):
+    tables = [("households", "id"), ("users", "id"), ("entries", "id")]
+    if snapshot.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='revoked_members'").fetchone():
+        tables.append(("revoked_members", "user_id"))
+    if snapshot.execute("PRAGMA user_version").fetchone()[0] >= 2:
+        tables.append(("entry_details", "entry_id"))
+    for table, key in tables:
         query = f"SELECT * FROM {table} ORDER BY {key}"
         if any(a != b for a, b in zip_longest(snapshot.execute(query), recovery.execute(query))):
             raise SystemExit(f"원본 불일치 ({table})")

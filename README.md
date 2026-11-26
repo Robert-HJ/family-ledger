@@ -24,6 +24,6 @@ python -m unittest discover -s tests -v
 python tools/queue.py
 ```
 
-실제 웹 화면 검사는 Playwright와 Chromium을 사용한다. `python -m pip install playwright`, `python -m playwright install chromium` 후 `python tests/browser/web_smoke.py`를 실행한다. iOS 공통 코드는 `swift test --package-path ios`로 검사한다. 설치형 앱은 macOS의 Xcode에서 `ios/HouseholdLedger.xcodeproj`의 HouseholdLedger 스킴을 선택해 빌드한다.
+실제 웹 화면 검사는 Playwright와 Chromium을 사용한다. `python -m pip install playwright`, `python -m playwright install chromium` 후 `python tests/browser/web_smoke.py`를 실행한다. 결제자·원거래 환불의 웹 검사는 `python tests/browser/entry_details_smoke.py`로 실행한다. 이전 버전 커밋을 포함한 전체 Git 체크아웃에서는 `python tests/upgrade_smoke.py`로 업그레이드와 복원을 확인한다. iOS 공통 코드는 `swift test --package-path ios`로 검사한다. 설치형 앱은 macOS의 Xcode에서 `ios/HouseholdLedger.xcodeproj`의 HouseholdLedger 스킴을 선택해 빌드한다.
 
 제품 범위와 판단 근거는 [결정 기록](DECISIONS.md), 검증된 기능과 남은 일은 [진행 기록](STATUS.md), 컨테이너 운영과 가구 데이터 복원 방법은 [운영 문서](docs/operations.md)에 있다.

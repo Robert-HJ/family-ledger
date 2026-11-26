@@ -10,19 +10,30 @@ struct EntryEditor: View {
     let client: LedgerAPI
     let user: LedgerUser
     let entry: LedgerEntry?
+    let refundSource: LedgerEntry?
     let onSaved: (Date?) -> Void
     @State private var draft: EntryDraft
     @FocusState private var amountFocused: Bool
     @State private var busy = false
     @State private var issue: String?
+    @State private var members: [Member] = []
+    @State private var memberIssue: String?
     @State private var pendingEntry = PendingEntry.none
+    @State private var choosingPreset = false
     @State private var deleteConfirmed = false
     @State private var discardConfirmed = false
 
     private var pending: Bool { pendingEntry != .none }
+    private var linkedRefund: Bool { draft.originalEntryId != nil }
+    private var selectedOriginal: LedgerEntry? {
+        guard let refundSource, refundSource.id == draft.originalEntryId else { return nil }
+        return refundSource
+    }
 
-    init(client: LedgerAPI, user: LedgerUser, entry: LedgerEntry?, draft: EntryDraft, onSaved: @escaping (Date?) -> Void) {
+    init(client: LedgerAPI, user: LedgerUser, entry: LedgerEntry?, draft: EntryDraft,
+         refundSource: LedgerEntry? = nil, onSaved: @escaping (Date?) -> Void) {
         self.client = client; self.user = user; self.entry = entry; self.onSaved = onSaved
+        self.refundSource = refundSource
         _draft = State(initialValue: draft)
     }
     var body: some View {
@@ -36,6 +47,29 @@ struct EntryEditor: View {
                         Button("대기 중인 입력 지우기", role: .destructive) { discardConfirmed = true }
                     }
                 }
+                if linkedRefund {
+                    Section("원거래") {
+                        if let original = selectedOriginal {
+                            Text(original.merchant.flatMap { $0.isEmpty ? nil : $0 } ?? original.category)
+                            Text(original.transactionDate + " · " + LedgerAmount.won(original.amountKrw))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            Text("연결된 지출")
+                        }
+                    }
+                }
+                if entry == nil && !linkedRefund && !pending {
+                    Section {
+                        Button {
+                            amountFocused = false
+                            choosingPreset = true
+                        } label: {
+                            Label("자주 쓰는 거래", systemImage: "star")
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(busy)
+                    }
+                }
                 Section {
                     HStack {
                         Text("금액").accessibilityHidden(true)
@@ -46,17 +80,47 @@ struct EntryEditor: View {
                             .focused($amountFocused)
                             .accessibilityLabel("거래 금액")
                             .accessibilityHint("원 단위로 입력합니다.")
+                            .accessibilityIdentifier("entry.amount")
                         Text("원").foregroundStyle(.secondary).accessibilityHidden(true)
                     }
-                    Picker("거래 유형", selection: $draft.kind) {
-                        ForEach(TransactionKind.allCases) { Text($0.label).tag($0) }
+                    if linkedRefund {
+                        LabeledContent("거래 유형", value: TransactionKind.refund.label)
+                    } else {
+                        Picker("거래 유형", selection: Binding(get: { draft.kind }, set: changeKind)) {
+                            ForEach(TransactionKind.allCases) { Text($0.label).tag($0) }
+                        }
                     }
-                    DatePicker("날짜", selection: $draft.date, displayedComponents: .date)
+                    if let originalDate = selectedOriginal.flatMap({ LedgerCalendar.parseDay($0.transactionDate) }) {
+                        DatePicker("날짜", selection: $draft.date, in: originalDate..., displayedComponents: .date)
+                    } else {
+                        DatePicker("날짜", selection: $draft.date, displayedComponents: .date)
+                    }
                 }.disabled(busy || pending)
                 Section {
-                    TextField("분류", text: $draft.category)
-                    TextField(draft.kind.movesFunds ? "출금 자산" : "결제수단·자산", text: $draft.account)
-                    if draft.kind.movesFunds { TextField("입금 자산", text: $draft.counterAccount) }
+                    if linkedRefund {
+                        LabeledContent("분류", value: draft.category)
+                        LabeledContent("결제수단·자산", value: draft.account)
+                    } else {
+                        TextField("분류", text: $draft.category)
+                        TextField(draft.kind.movesFunds ? "출금 자산" : "결제수단·자산", text: $draft.account)
+                            .accessibilityIdentifier("entry.account")
+                        if draft.kind.movesFunds { TextField("입금 자산", text: $draft.counterAccount) }
+                    }
+                    payerPicker
+                    if let memberIssue {
+                        InlineIssue(message: memberIssue)
+                        Button("구성원 다시 불러오기") { Task { await loadMembers() } }
+                    }
+                }.disabled(busy || pending)
+                Section("추가 정보") {
+                    TextField("거래처", text: Binding(
+                        get: { draft.merchant ?? "" },
+                        set: { draft.merchant = $0 }
+                    ))
+                    TextField("태그 (쉼표로 구분)", text: Binding(
+                        get: { draft.displayTags },
+                        set: { draft.tagsText = $0 }
+                    ))
                     TextField("메모 (선택)", text: $draft.memo, axis: .vertical).lineLimit(1...4)
                 }.disabled(busy || pending)
                 if let issue { Section { InlineIssue(message: issue) } }
@@ -64,7 +128,8 @@ struct EntryEditor: View {
                     Section { Button("이 거래 삭제", role: .destructive) { deleteConfirmed = true } }.disabled(busy)
                 }
             }
-            .navigationTitle(entry == nil ? "거래 입력" : "거래 수정").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(entry != nil ? "거래 수정" : linkedRefund ? "부분 환불 입력" : "거래 입력")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -72,26 +137,29 @@ struct EntryEditor: View {
                     else {
                         Button(pending ? "다시 저장" : "저장") { save() }
                             .disabled(pendingEntry == .unreadable)
+                            .accessibilityIdentifier("entry.save")
                     }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     if amountFocused {
                         Spacer()
                         Button("완료") { amountFocused = false }
+                            .accessibilityIdentifier("entry.amount.done")
                     }
                 }
             }
             .interactiveDismissDisabled(busy)
+            .navigationDestination(isPresented: $choosingPreset) {
+                LedgerPresetPicker(client: client) { preset in
+                    draft.apply(preset)
+                    issue = nil
+                    choosingPreset = false
+                }
+            }
             .task {
                 recoverDraft()
                 if entry == nil && !pending && draft.amountText.isEmpty { amountFocused = true }
-            }
-            .onChange(of: draft.kind) { kind in
-                guard !pending else { return }
-                if kind.movesFunds { draft.category = kind.label }
-                else if ["이체", "카드대금", "식비", "급여"].contains(draft.category) {
-                    draft.category = kind == .income ? "급여" : "식비"
-                }
+                await loadMembers()
             }
             .confirmationDialog("이 거래를 삭제할까요?", isPresented: $deleteConfirmed, titleVisibility: .visible) {
                 Button("삭제", role: .destructive) { remove() }
@@ -106,6 +174,44 @@ struct EntryEditor: View {
             }
         }
     }
+
+    private func changeKind(_ kind: TransactionKind) {
+        guard kind != draft.kind else { return }
+        draft.kind = kind
+        if kind.movesFunds {
+            draft.category = kind.label
+        } else if ["이체", "카드대금", "식비", "급여"].contains(draft.category) {
+            draft.category = kind == .income ? "급여" : "식비"
+        }
+    }
+
+    private var payerPicker: some View {
+        Picker("결제자", selection: Binding(
+            get: { draft.payerId },
+            set: { draft.selectPayer($0, editing: entry != nil) }
+        )) {
+            Text(linkedRefund ? "원거래 결제자 (기본)" : "작성자 (기본)").tag(nil as String?)
+            ForEach(members) { member in
+                Text(member.name).tag(Optional(member.id))
+            }
+            if let id = draft.payerId, !members.contains(where: { $0.id == id }) {
+                Text(entry?.payerName ?? "선택한 결제자").tag(Optional(id))
+            }
+        }
+    }
+
+    @MainActor private func loadMembers() async {
+        memberIssue = nil
+        do {
+            members = try await client.members()
+        } catch let failure as HTTPFailure where failure.status == 401 {
+            store.report(failure)
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { memberIssue = error.localizedDescription }
+        }
+    }
+
     private func file() throws -> URL { try DraftCache.location(server: client.address.url, userId: user.id) }
     private func clearDraft() throws {
         let url = try file()
@@ -123,6 +229,7 @@ struct EntryEditor: View {
     }
     private func save() {
         guard !busy, pendingEntry != .unreadable else { return }
+        let wasPending = pending
         do {
             _ = try draft.payload(forUpdate: entry != nil)
             if entry == nil {
@@ -141,7 +248,9 @@ struct EntryEditor: View {
             } catch {
                 if let failure = error as? HTTPFailure {
                     if failure.status == 401 { store.report(failure); return }
-                    if entry == nil && [400, 422].contains(failure.status) {
+                    let rejected = [400, 422].contains(failure.status)
+                        || (!wasPending && [404, 409].contains(failure.status))
+                    if entry == nil && rejected {
                         do { try clearDraft() } catch { issue = error.localizedDescription; return }
                     }
                 }

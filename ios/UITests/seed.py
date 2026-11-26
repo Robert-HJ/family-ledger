@@ -1,0 +1,44 @@
+"""Populate the disposable loopback server with one synthetic household."""
+
+import json
+from datetime import datetime
+from http.cookiejar import CookieJar
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+from zoneinfo import ZoneInfo
+
+ORIGIN = "http://127.0.0.1:8194"
+
+
+def post(client, path, payload):
+    request = Request(
+        f"{ORIGIN}/api/{path}",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", "Origin": ORIGIN},
+        method="POST",
+    )
+    with client.open(request, timeout=10) as response:
+        return json.load(response)
+
+
+def main():
+    owner = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+    peer = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+    post(owner, "auth/register", {
+        "email": "owner@ledger-ui.example", "password": "fixture-ui-password",
+        "name": "Fixture Owner", "household_name": "Fixture Household",
+    })
+    invite = post(owner, "invites", {})
+    post(peer, "auth/register", {
+        "email": "peer@ledger-ui.example", "password": "fixture-ui-password",
+        "name": "Fixture Family Member", "invite_code": invite["code"],
+    })
+    first = datetime.now(ZoneInfo("Asia/Seoul")).date().replace(day=1).isoformat()
+    post(peer, "entries", {
+        "client_id": "ui-fixture-family-expense", "transaction_date": first,
+        "kind": "expense", "amount_krw": 3000, "category": "식비",
+        "account": "Fixture Card", "memo": "Fixture Family Grocery",
+    })
+
+
+if __name__ == "__main__":
+    main()

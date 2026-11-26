@@ -183,8 +183,10 @@ struct SignInView: View {
                     }
                     TextField("이메일", text: $email).keyboardType(.emailAddress)
                         .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("signin.email")
                     SecureField("비밀번호", text: $password)
                         .textContentType(mode == 1 ? .newPassword : .password)
+                        .accessibilityIdentifier("signin.password")
                     if mode == 1 {
                         Picker("가구", selection: $joining) {
                             Text("새 가구 만들기").tag(false)
@@ -207,6 +209,7 @@ struct SignInView: View {
                             store.signedIn(user)
                         }
                     }
+                    .accessibilityIdentifier("signin.submit")
                     .disabled(email.isEmpty || password.isEmpty || (mode == 1 && (name.isEmpty || (joining ? invite.isEmpty : household.isEmpty))))
                 }.disabled(busy)
                 Section {

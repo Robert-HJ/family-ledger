@@ -85,6 +85,101 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try LedgerJSON.decoder.decode(MonthSummary.self, from: summary).netExpenseKrw, -10000)
     }
 
+    func testAssetSnapshotPreservesCutoffBankBalanceCardUnpaidAndUnknownKind() throws {
+        let data = Data(#"{"as_of":"2026-11-30","assets":[{"name":"통장","kind":"bank","configured":true,"balance_krw":95000,"opening_balance_krw":100000,"inflow_krw":0,"outflow_krw":5000,"unpaid_krw":null},{"name":"카드","kind":"credit_card","configured":true,"balance_krw":-5000,"opening_balance_krw":0,"inflow_krw":0,"outflow_krw":5000,"unpaid_krw":5000},{"name":"미분류","kind":null,"configured":false,"balance_krw":0,"opening_balance_krw":0,"inflow_krw":0,"outflow_krw":0,"unpaid_krw":null}]}"#.utf8)
+        let snapshot = try LedgerJSON.decoder.decode(AssetSnapshot.self, from: data)
+        XCTAssertEqual(snapshot.asOf, "2026-11-30")
+        XCTAssertEqual(snapshot.assets.map(\.kind), [.bank, .creditCard, nil])
+        XCTAssertEqual(snapshot.assets.map(\.balanceKrw), [95_000, -5_000, 0])
+        XCTAssertEqual(snapshot.assets.map(\.unpaidKrw), [nil, 5_000, nil])
+    }
+
+    func testBudgetPreservesOverallScopeAndNegativeRefundSpend() throws {
+        let data = Data(#"{"id":"budget","month":"2026-12","category":"","amount_krw":50000,"spent_krw":-2500,"remaining_krw":52500}"#.utf8)
+        let budget = try LedgerJSON.decoder.decode(MonthBudget.self, from: data)
+        XCTAssertEqual(budget.title, "가구 전체")
+        XCTAssertEqual(budget.month, "2026-12")
+        XCTAssertEqual(budget.amountKrw, 50_000)
+        XCTAssertEqual(budget.spentKrw, -2_500)
+        XCTAssertEqual(budget.remainingKrw, 52_500)
+    }
+
+    func testPresetApplicationPreservesSelectedDateRequestIDAndManualAmountOverride() throws {
+        let encoded = Data(#"{"id":"preset","author_id":"other-family-member","name":"생활비 옮기기","kind":"transfer","amount_krw":50000,"category":"저축 이체","account":"생활비 통장","counter_account":"저축 통장","memo":"월급 받은 날"}"#.utf8)
+        let preset = try LedgerJSON.decoder.decode(EntryPreset.self, from: encoded)
+        let date = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
+        var draft = EntryDraft(date: date)
+        let clientId = draft.clientId
+        draft.merchant = "직접 입력"
+        draft.apply(preset)
+        XCTAssertEqual(draft.amountText, "50000")
+        draft.amountText = "38,000"
+        let retry = try LedgerJSON.decoder.decode(EntryDraft.self, from: LedgerJSON.encoder.encode(draft))
+        let payload = try retry.payload()
+        XCTAssertEqual(payload.clientId, clientId)
+        XCTAssertEqual(payload.transactionDate, "2026-11-30")
+        XCTAssertEqual(payload.kind, .transfer)
+        XCTAssertEqual(payload.category, "저축 이체")
+        XCTAssertEqual(payload.account, "생활비 통장")
+        XCTAssertEqual(payload.counterAccount, "저축 통장")
+        XCTAssertEqual(payload.memo, "월급 받은 날")
+        XCTAssertEqual(payload.amountKrw, 38_000)
+        XCTAssertEqual(payload.merchant, "직접 입력")
+    }
+
+    func testLegacyPendingInputDecodesWithSameIDAndAbsentOptionalFields() throws {
+        let raw = #"{"client_id":"older-request","date":0,"kind":"expense","amount_text":"1000","category":"식비","account":"카드","counter_account":"","memo":""}"#
+        let draft = try LedgerJSON.decoder.decode(EntryDraft.self, from: Data(raw.utf8))
+        let payload = try draft.payload()
+        XCTAssertEqual(payload.clientId, "older-request")
+        XCTAssertNil(payload.payerId)
+        XCTAssertNil(payload.merchant)
+        XCTAssertNil(payload.tags)
+        XCTAssertNil(payload.originalEntryId)
+    }
+
+    func testEntryFieldsDecodeSearchAndRoundTripThroughEditing() throws {
+        let raw = #"{"id":"purchase","transaction_date":"2026-11-30","kind":"expense","amount_krw":10000,"category":"식비","account":"카드","memo":"","author_id":"author","author_name":"하나","payer_id":"payer","payer_name":"두리","merchant":"서울 마트","tags":["장보기","가족"]}"#
+        let entry = try LedgerJSON.decoder.decode(LedgerEntry.self, from: Data(raw.utf8))
+        XCTAssertTrue(entry.matches("두리"))
+        XCTAssertTrue(entry.matches("서울 마트"))
+        XCTAssertTrue(entry.matches("장보기"))
+        XCTAssertTrue(entry.matches("#가족"))
+        XCTAssertFalse(entry.matches("항공권"))
+        var draft = EntryDraft(entry: entry)
+        draft.merchant = ""
+        draft.tagsText = " "
+        let cleared = try draft.payload(forUpdate: true)
+        XCTAssertNil(cleared.payerId)
+        XCTAssertEqual(cleared.merchant, "")
+        XCTAssertEqual(cleared.tags, [])
+        draft.selectPayer("another-member", editing: true)
+        XCTAssertEqual(try draft.payload(forUpdate: true).payerId, .member("another-member"))
+        draft.selectPayer(nil, editing: true)
+        let reset = try XCTUnwrap(JSONSerialization.jsonObject(with: LedgerJSON.encoder.encode(draft.payload(forUpdate: true))) as? [String: Any])
+        XCTAssertTrue(reset["payer_id"] is NSNull)
+    }
+
+    func testLinkedPartialRefundKeepsPurchaseFieldsAndCurrentDateAcrossRetry() throws {
+        let raw = #"{"id":"purchase","transaction_date":"2026-11-30","kind":"expense","amount_krw":10000,"category":"식비","account":"카드","author_id":"author","author_name":"하나","merchant":"서울 마트"}"#
+        let original = try LedgerJSON.decoder.decode(LedgerEntry.self, from: Data(raw.utf8))
+        let today = try XCTUnwrap(LedgerCalendar.parseDay("2026-12-01"))
+        var draft = EntryDraft(refunding: original, date: today)
+        XCTAssertEqual(draft.amountText, "")
+        draft.amountText = "2,500"
+        draft.tagsText = " 장보기, 일부, , 장보기 "
+        let savedDraft = try LedgerJSON.decoder.decode(EntryDraft.self, from: LedgerJSON.encoder.encode(draft))
+        let payload = try savedDraft.payload()
+        XCTAssertEqual(payload.clientId, draft.clientId)
+        XCTAssertEqual(payload.originalEntryId, original.id)
+        XCTAssertEqual(payload.transactionDate, "2026-12-01")
+        XCTAssertEqual(payload.kind, .refund)
+        XCTAssertEqual(payload.amountKrw, 2500)
+        XCTAssertEqual(payload.category, original.category)
+        XCTAssertEqual(payload.account, original.account)
+        XCTAssertEqual(payload.tags, ["장보기", "일부"])
+    }
+
     func testDraftRetryKeepsClientIDAndTransferHasDestination() throws {
         var draft = EntryDraft()
         draft.amountText = "10,000"

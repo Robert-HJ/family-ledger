@@ -173,6 +173,47 @@ struct MonthSummary: Decodable {
     let transactionCount, incomeKrw, netExpenseKrw, transfersKrw: Int
 }
 
+enum AssetKind: String, Decodable {
+    case cash, bank, savings
+    case creditCard = "credit_card"
+
+    var title: String {
+        switch self {
+        case .cash: return "현금"
+        case .bank: return "은행"
+        case .savings: return "저축"
+        case .creditCard: return "신용카드"
+        }
+    }
+}
+
+struct AssetBalance: Decodable, Identifiable {
+    let name: String
+    let kind: AssetKind?
+    let balanceKrw: Int
+    let unpaidKrw: Int?
+    var id: String { name }
+}
+
+struct AssetSnapshot: Decodable {
+    let asOf: String
+    let assets: [AssetBalance]
+}
+
+struct MonthBudget: Decodable, Identifiable {
+    let id, month, category: String
+    let amountKrw, spentKrw, remainingKrw: Int
+
+    var title: String { category.isEmpty ? "가구 전체" : category }
+}
+
+struct EntryPreset: Decodable, Identifiable {
+    let id, name: String
+    let kind: TransactionKind
+    let amountKrw: Int
+    let category, account, counterAccount, memo: String
+}
+
 struct LedgerEntry: Decodable, Identifiable {
     let id, transactionDate: String
     let kind: TransactionKind
@@ -180,6 +221,30 @@ struct LedgerEntry: Decodable, Identifiable {
     let category, account: String
     let counterAccount, memo: String?
     let authorId, authorName: String
+    let payerId, payerName, merchant, originalEntryId: String?
+    let tags: [String]?
+
+    func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return true }
+        let fields = [kind.label, category, account, authorName, counterAccount, memo, payerName, merchant]
+        let tagTerm = term.hasPrefix("#") ? String(term.dropFirst()) : term
+        return fields.compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(term) }
+            || (!tagTerm.isEmpty && (tags ?? []).contains { $0.localizedCaseInsensitiveContains(tagTerm) })
+    }
+}
+
+enum RequestedPayer: Encodable, Equatable {
+    case defaultPayer
+    case member(String)
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .defaultPayer: try value.encodeNil()
+        case .member(let id): try value.encode(id)
+        }
+    }
 }
 
 struct EntryPayload: Encodable {
@@ -188,6 +253,10 @@ struct EntryPayload: Encodable {
     let kind: TransactionKind
     let amountKrw: Int
     let category, account, counterAccount, memo: String
+    let payerId: RequestedPayer?
+    let merchant: String?
+    let tags: [String]?
+    let originalEntryId: String?
 }
 
 struct EntryDraft: Codable {
@@ -199,6 +268,15 @@ struct EntryDraft: Codable {
     var account = ""
     var counterAccount = ""
     var memo = ""
+    var payerId: String?
+    var merchant: String?
+    var tagsText: String?
+    private(set) var originalEntryId: String?
+    private var existingPayerId: String?
+    private var existingTags: [String]?
+    private var requestsDefaultPayer: Bool?
+
+    var displayTags: String { tagsText ?? existingTags?.joined(separator: ", ") ?? "" }
 
     init(date: Date = Date()) { self.date = date }
     init(entry: LedgerEntry) {
@@ -209,6 +287,47 @@ struct EntryDraft: Codable {
         account = entry.account
         counterAccount = entry.counterAccount ?? ""
         memo = entry.memo ?? ""
+        payerId = entry.payerId
+        existingPayerId = entry.payerId
+        merchant = entry.merchant
+        existingTags = entry.tags
+        originalEntryId = entry.originalEntryId
+    }
+
+    init(refunding entry: LedgerEntry, date: Date = Date()) {
+        self.date = date
+        kind = .refund
+        category = entry.category
+        account = entry.account
+        merchant = entry.merchant
+        originalEntryId = entry.id
+    }
+
+    mutating func selectPayer(_ id: String?, editing: Bool) {
+        payerId = id
+        requestsDefaultPayer = editing && id == nil ? true : nil
+    }
+
+    mutating func apply(_ preset: EntryPreset) {
+        guard originalEntryId == nil else { return }
+        kind = preset.kind
+        amountText = String(preset.amountKrw)
+        category = preset.category
+        account = preset.account
+        counterAccount = preset.counterAccount
+        memo = preset.memo
+    }
+
+    private func parsedTags() throws -> [String]? {
+        guard let tagsText else { return nil }
+        var seen = Set<String>()
+        let tags = tagsText.split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard tags.count <= 10, tags.allSatisfy({ $0.unicodeScalars.count <= 40 }) else {
+            throw LedgerMessage("태그는 40자 이내로 최대 10개까지 입력해 주세요.")
+        }
+        return tags
     }
 
     func payload(forUpdate: Bool = false) throws -> EntryPayload {
@@ -224,8 +343,22 @@ struct EntryDraft: Codable {
             throw LedgerMessage("서로 다른 출금 자산과 입금 자산을 입력해 주세요.")
         }
         guard !group.isEmpty else { throw LedgerMessage("분류를 입력해 주세요.") }
+        let cleanedMerchant = merchant?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (cleanedMerchant?.unicodeScalars.count ?? 0) <= 100 else {
+            throw LedgerMessage("거래처는 100자 이내로 입력해 주세요.")
+        }
+        let requestedPayer: RequestedPayer?
+        if forUpdate && requestsDefaultPayer == true {
+            requestedPayer = .defaultPayer
+        } else if forUpdate && payerId == existingPayerId {
+            requestedPayer = nil
+        } else {
+            requestedPayer = payerId.map(RequestedPayer.member)
+        }
         return EntryPayload(clientId: forUpdate ? nil : clientId, transactionDate: LedgerCalendar.day(date),
                             kind: kind, amountKrw: amount, category: group, account: source,
-                            counterAccount: target, memo: memo.trimmingCharacters(in: .whitespacesAndNewlines))
+                            counterAccount: target, memo: memo.trimmingCharacters(in: .whitespacesAndNewlines),
+                            payerId: requestedPayer, merchant: cleanedMerchant, tags: try parsedTags(),
+                            originalEntryId: originalEntryId)
     }
 }

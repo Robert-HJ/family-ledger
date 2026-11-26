@@ -1,0 +1,213 @@
+import SwiftUI
+
+private struct LedgerReadList<Value, Header: View, Rows: View>: View {
+    @EnvironmentObject private var store: LedgerStore
+    @Environment(\.scenePhase) private var scenePhase
+    let key: String
+    let fetch: () async throws -> Value
+    let header: () -> Header
+    let rows: (Value) -> Rows
+    @State private var response: (key: String, result: Result<Value, Error>)?
+    @State private var requestID = UUID()
+
+    init(key: String, fetch: @escaping () async throws -> Value,
+         @ViewBuilder header: @escaping () -> Header, @ViewBuilder rows: @escaping (Value) -> Rows) {
+        self.key = key
+        self.fetch = fetch
+        self.header = header
+        self.rows = rows
+    }
+
+    var body: some View {
+        List {
+            header()
+            if let response, response.key == key {
+                switch response.result {
+                case .success(let value):
+                    rows(value)
+                case .failure(let error):
+                    Section {
+                        InlineIssue(message: error.localizedDescription)
+                        Button("다시 불러오기") { Task { await refresh() } }
+                    }
+                }
+            } else {
+                ProgressView("불러오는 중")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.ledgerPaper)
+        .task(id: key) { await refresh() }
+        .refreshable { await refresh() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { Task { await refresh() } }
+        }
+    }
+
+    @MainActor private func refresh() async {
+        let request = UUID()
+        requestID = request
+        do {
+            let value = try await fetch()
+            guard request == requestID, !Task.isCancelled else { return }
+            response = (key, .success(value))
+        } catch {
+            guard request == requestID, !Task.isCancelled else { return }
+            if let failure = error as? HTTPFailure, failure.status == 401 { store.report(failure) }
+            response = (key, .failure(error))
+        }
+    }
+}
+
+struct LedgerAssetsView: View {
+    @Environment(\.dismiss) private var dismiss
+    let client: LedgerAPI
+    @State private var cutoff = Date()
+
+    var body: some View {
+        NavigationStack {
+            let date = cutoff
+            LedgerReadList(key: LedgerCalendar.day(date), fetch: { try await client.assets(asOf: date) }) {
+                Section("기준일") {
+                    DatePicker("기준일", selection: $cutoff, displayedComponents: .date)
+                        .labelsHidden()
+                        .accessibilityLabel("기준일")
+                        .frame(minHeight: 44)
+                }
+            } rows: { snapshot in
+                if snapshot.assets.isEmpty {
+                    Text("이 기준일까지 기록된 자산이 없어요.").foregroundStyle(.secondary)
+                }
+                ForEach(snapshot.assets) { asset in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(asset.name).font(.headline)
+                        if let kind = asset.kind {
+                            Text(kind.title).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        LedgerMoneyRow(label: "잔액", value: asset.balanceKrw)
+                        if let unpaid = asset.unpaidKrw {
+                            LedgerMoneyRow(label: "미납액", value: unpaid, accent: unpaid > 0)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .navigationTitle("자산")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
+            }
+        }
+    }
+}
+
+struct LedgerBudgetsView: View {
+    @Environment(\.dismiss) private var dismiss
+    let client: LedgerAPI
+    let month: Date
+
+    var body: some View {
+        NavigationStack {
+            let key = LedgerCalendar.month(month)
+            LedgerReadList(key: key, fetch: { try await client.budgets(month: key) }) {
+                Text(LedgerCalendar.title(month))
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            } rows: { budgets in
+                if budgets.isEmpty {
+                    Text("이 달에 설정한 예산이 없어요.").foregroundStyle(.secondary)
+                }
+                ForEach(budgets) { budget in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(budget.title).font(.headline)
+                        LedgerMoneyRow(label: "한도", value: budget.amountKrw)
+                        LedgerMoneyRow(label: "사용액", value: budget.spentKrw)
+                        LedgerMoneyRow(label: "남은 금액", value: budget.remainingKrw, accent: budget.remainingKrw < 0)
+                    }
+                    .padding(.vertical, 4)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .navigationTitle("월 예산")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
+            }
+        }
+    }
+}
+
+struct LedgerPresetPicker: View {
+    let client: LedgerAPI
+    let select: (EntryPreset) -> Void
+    @State private var search = ""
+
+    var body: some View {
+        LedgerReadList(key: "presets", fetch: { try await client.presets() }) {
+            EmptyView()
+        } rows: { presets in
+            let filtered = presets.filter { preset in
+                search.isEmpty || [preset.name, preset.category, preset.account, preset.counterAccount]
+                    .contains { $0.localizedCaseInsensitiveContains(search) }
+            }
+            if filtered.isEmpty {
+                Text(presets.isEmpty ? "저장된 자주 쓰는 거래가 없어요." : "검색 결과가 없어요.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(filtered) { preset in
+                Button {
+                    select(preset)
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(preset.name).font(.headline)
+                        Text(details(for: preset)).font(.subheadline).foregroundStyle(.secondary)
+                        Text(LedgerAmount.won(preset.amountKrw)).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("이 거래의 내용을 입력 양식에 채웁니다.")
+            }
+        }
+        .navigationTitle("자주 쓰는 거래")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "이름, 분류, 자산")
+    }
+
+    private func details(for preset: EntryPreset) -> String {
+        let asset = preset.counterAccount.isEmpty ? preset.account : preset.account + " → " + preset.counterAccount
+        return [preset.kind.label, preset.category, asset].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+private struct LedgerMoneyRow: View {
+    let label: String
+    let value: Int
+    var accent = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                title.fixedSize()
+                Spacer(minLength: 12)
+                amount.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                title
+                amount.lineLimit(1).minimumScaleFactor(0.65)
+            }
+        }
+    }
+
+    private var title: some View { Text(label).font(.subheadline).foregroundStyle(.secondary) }
+    private var amount: some View {
+        Text(LedgerAmount.won(value))
+            .font(.body.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(accent ? Color.ledgerAccent : .primary)
+    }
+}

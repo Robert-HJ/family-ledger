@@ -33,10 +33,10 @@ final class LedgerAPI {
     deinit { session.invalidateAndCancel() }
 
     private func data(_ path: String, method: String = "GET", body: Data? = nil,
-                      month: String? = nil) async throws -> Data {
+                      query: [URLQueryItem] = []) async throws -> Data {
         let url = address.url.appendingPathComponent("api").appendingPathComponent(path)
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-        if let month { components.queryItems = [URLQueryItem(name: "month", value: month)] }
+        if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -80,8 +80,19 @@ final class LedgerAPI {
         return try decode(await data("auth/register", method: "POST", body: LedgerJSON.encoder.encode(body)))
     }
     func logout() async throws { _ = try await data("auth/logout", method: "POST") }
-    func entries(month: String) async throws -> [LedgerEntry] { try decode(await data("entries", month: month)) }
-    func summary(month: String) async throws -> MonthSummary { try decode(await data("summary", month: month)) }
+    func entries(month: String) async throws -> [LedgerEntry] {
+        try decode(await data("entries", query: [URLQueryItem(name: "month", value: month)]))
+    }
+    func summary(month: String) async throws -> MonthSummary {
+        try decode(await data("summary", query: [URLQueryItem(name: "month", value: month)]))
+    }
+    func assets(asOf: Date) async throws -> AssetSnapshot {
+        try decode(await data("assets", query: [URLQueryItem(name: "as_of", value: LedgerCalendar.day(asOf))]))
+    }
+    func budgets(month: String) async throws -> [MonthBudget] {
+        try decode(await data("budgets", query: [URLQueryItem(name: "month", value: month)]))
+    }
+    func presets() async throws -> [EntryPreset] { try decode(await data("presets")) }
     func members() async throws -> [Member] { try decode(await data("members")) }
     func invite() async throws -> String {
         struct Code: Decodable { let code: String }
