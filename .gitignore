@@ -3,8 +3,17 @@ __pycache__/
 .env
 .env.*
 private-data/
+.local/
+*.sqlite3
+*.sqlite3-*
+.venv/
 *.xls
 *.xlsx
 *.xlsm
 *.csv
 !fixtures/household-example.xlsx
+.ruff_cache/
+.build/
+.swiftpm/
+xcuserdata/
+DerivedData/
