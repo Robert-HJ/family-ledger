@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+private-data/
+*.xls
+*.xlsx
+*.xlsm
+*.csv
+!fixtures/household-example.xlsx

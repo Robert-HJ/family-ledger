@@ -1,0 +1,52 @@
+[
+  {
+    "id": "reference",
+    "title": "편한가계부 기준의 제품 범위와 검증용 가상 장부 준비",
+    "state": "done",
+    "acceptance": "편한가계부 기준과 자체 개발 결정을 기록하고 가상 장부에 수기로 계산한 기대값을 둔다.",
+    "evidence": "DECISIONS.md의 개발 방식과 fixtures/household-example.xlsx의 월별정답 시트"
+  },
+  {
+    "id": "monthly",
+    "title": "자체 원화 집계 코드로 가상 장부의 가구별 월 합계 확인",
+    "state": "done",
+    "needs": ["reference"],
+    "acceptance": "수입·지출·이체·카드대금·익월 환불의 월별 집계를 가상 장부와 대조한다.",
+    "evidence": "ledger/monthly.py 및 tests/test_monthly.py. 11월 순지출 90,000원, 12월 순지출 −10,000원."
+  },
+  {
+    "id": "rules",
+    "title": "기본 분류와 가구 접근 권한을 정의하고 자체 거래 저장·조회 경로 구현",
+    "state": "ready",
+    "needs": ["monthly"],
+    "acceptance": "로그인한 사용자에게 허용된 가구에서 수입·지출·이체를 저장·조회하고 검증된 월 집계로 전달한다. 타 가구 접근과 중복 요청을 독립적으로 검증한다."
+  },
+  {
+    "id": "ledger",
+    "title": "설치형 아이폰과 웹에서 가족 공동 기록 및 월말 대사",
+    "state": "ready",
+    "needs": ["rules"],
+    "acceptance": "두 가구, 세 구성원, 원화 거래의 입력·수정·삭제·동기화·접근 격리와 가상 엑셀 가져오기 재실행을 검증한다. 월별 결과가 기대값과 같아야 한다."
+  },
+  {
+    "id": "daily",
+    "title": "매일 쓰는 정식판 기능과 조회 완성",
+    "state": "ready",
+    "needs": ["ledger"],
+    "acceptance": "DECISIONS.md의 정식판 기본 범위를 확인하며 자주 쓰는 거래, 할부·반복, 예산, 달력·검색·통계와 내보내기를 실제 화면에서 검증한다."
+  },
+  {
+    "id": "recovery",
+    "title": "업데이트·백업·복원과 계정 복구를 독립 검증",
+    "state": "ready",
+    "needs": ["ledger"],
+    "acceptance": "가상 장부를 빈 환경에 복원하고 월 합계, 거래 건수, 가족 권한을 대조한다. 계정 복구와 버전 업데이트도 확인한다."
+  },
+  {
+    "id": "release",
+    "title": "운영 웹과 실제 아이폰 설치·업데이트를 검증하고 인계",
+    "state": "ready",
+    "needs": ["daily", "recovery"],
+    "acceptance": "필요한 비용·외부 배포 승인을 받은 후 운영 주소, 실기기 설치와 업데이트 결과, 복원 절차를 남긴다. 실제 장부의 이전은 선택 범위를 별도로 확인한다."
+  }
+]
