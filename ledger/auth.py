@@ -12,6 +12,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     field_validator,
     model_validator,
@@ -60,6 +61,17 @@ class Signup(Credentials):
 class PasswordProof(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class LeaveHousehold(PasswordProof):
+    confirm: StrictBool
+
+    @field_validator("confirm")
+    @classmethod
+    def require_confirmation(cls, value):
+        if not value:
+            raise ValueError("가구에서 나가려면 확인이 필요합니다.")
+        return value
 
 
 class Recovery(Credentials):
@@ -152,13 +164,14 @@ def register(payload: Signup, request: Request, response: Response, db=Depends(c
     limit_auth_requests(db, request, "register", 30, 3600)
     hashed = encode_password(payload.password)
     user_id = uuid4().hex
+    invite_digest = digest(payload.invite_code) if payload.invite_code else None
     with db:
         db.execute("BEGIN IMMEDIATE")
         existing = db.execute("SELECT * FROM users WHERE email=?", (payload.email,)).fetchone()
-        if payload.invite_code:
+        if invite_digest:
             invite = db.execute(
                 "SELECT household_id FROM invites WHERE digest=? AND accepted_by IS NULL AND expires_at>?",
-                (digest(payload.invite_code), int(time.time())),
+                (invite_digest, int(time.time())),
             ).fetchone()
             if invite is None:
                 raise HTTPException(410, "초대가 만료되었거나 이미 사용되었습니다.")
@@ -172,11 +185,14 @@ def register(payload: Signup, request: Request, response: Response, db=Depends(c
                 (household_id, payload.household_name or f"{payload.name}의 가구"),
             )
         if existing:
-            revoked = db.execute(
-                "SELECT 1 FROM revoked_members WHERE user_id=?", (existing["id"],)
+            grant = db.execute(
+                """SELECT 1 FROM invite_rejoin_grants AS g
+                JOIN revoked_members AS r ON r.user_id=g.user_id
+                WHERE g.user_id=? AND g.invite_digest=?""",
+                (existing["id"], invite_digest),
             ).fetchone()
             if (
-                not revoked
+                not grant
                 or existing["household_id"] != household_id
                 or not check_password(payload.password, existing["password_hash"])
             ):
@@ -188,11 +204,12 @@ def register(payload: Signup, request: Request, response: Response, db=Depends(c
                 "INSERT INTO users(id,household_id,email,name,role,password_hash) VALUES(?,?,?,?,?,?)",
                 (user_id, household_id, payload.email, payload.name, role, hashed),
             )
-        if payload.invite_code:
+        if invite_digest:
             db.execute(
                 "UPDATE invites SET accepted_by=? WHERE digest=?",
-                (user_id, digest(payload.invite_code)),
+                (user_id, invite_digest),
             )
+            db.execute("DELETE FROM invite_rejoin_grants WHERE invite_digest=?", (invite_digest,))
         return start_session(db, request, response, user_id)
 
 
@@ -267,6 +284,10 @@ def logout(request: Request, response: Response, db=Depends(connection)):
     if token:
         with db:
             db.execute("DELETE FROM sessions WHERE digest=?", (digest(token),))
+    clear_session_cookie(request, response)
+
+
+def clear_session_cookie(request, response):
     response.delete_cookie(
         COOKIE, path="/", httponly=True, secure=request.app.state.secure_cookie, samesite="lax"
     )
@@ -277,16 +298,58 @@ def me(user=Depends(current_user)):
     return dict(user)
 
 
+def revoke_member(db, user_id):
+    db.execute(
+        "INSERT INTO revoked_members(user_id,revoked_at) VALUES(?,?)", (user_id, int(time.time()))
+    )
+    db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+
+
+@router.post("/me/leave", status_code=204)
+def leave_household(
+    payload: LeaveHousehold,
+    request: Request,
+    response: Response,
+    db=Depends(connection),
+):
+    current_user(request, db)
+    limit_auth_requests(db, request, "leave", 20, 600)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        # A password reset or a concurrent revocation may have ended this session.
+        member = current_user(request, db)
+        if member["role"] == "owner":
+            raise HTTPException(409, "가구 관리자는 가구에서 나갈 수 없습니다. 가족 장부에 관리자가 필요합니다.")
+        row = db.execute("SELECT password_hash FROM users WHERE id=?", (member["id"],)).fetchone()
+        if not check_password(payload.password, row["password_hash"]):
+            raise HTTPException(403, "현재 비밀번호를 확인해 주세요.")
+        revoke_member(db, member["id"])
+        db.execute("DELETE FROM recovery_codes WHERE user_id=?", (member["id"],))
+    clear_session_cookie(request, response)
+
+
 @router.post("/invites", status_code=201)
 def invite(user=Depends(current_user), db=Depends(connection)):
     if user["role"] != "owner":
         raise HTTPException(403, "가구 관리자만 초대할 수 있습니다.")
     code = secrets.token_urlsafe(18)
-    expires_at = int(time.time()) + 3 * 24 * 60 * 60
+    invite_digest = digest(code)
+    household_id = user["household_id"]
     with db:
+        db.execute("BEGIN IMMEDIATE")
+        now = int(time.time())
+        expires_at = now + 3 * 24 * 60 * 60
+        db.execute("""DELETE FROM invite_rejoin_grants WHERE invite_digest IN
+                      (SELECT digest FROM invites WHERE expires_at<=?)""", (now,))
         db.execute(
             "INSERT INTO invites(digest,household_id,expires_at) VALUES(?,?,?)",
-            (digest(code), user["household_id"], expires_at),
+            (invite_digest, household_id, expires_at),
+        )
+        db.execute(
+            """INSERT INTO invite_rejoin_grants(user_id,invite_digest)
+            SELECT r.user_id,? FROM revoked_members AS r
+            JOIN users AS u ON u.id=r.user_id WHERE u.household_id=?""",
+            (invite_digest, household_id),
         )
     return {"code": code, "expires_at": expires_at}
 
@@ -314,9 +377,5 @@ def remove_member(member_id: str, user=Depends(current_user), db=Depends(connect
             raise HTTPException(404, "구성원을 찾을 수 없습니다.")
         if member["role"] == "owner":
             raise HTTPException(409, "가구 관리자 접근은 해제할 수 없습니다.")
-        db.execute(
-            "INSERT INTO revoked_members(user_id,revoked_at) VALUES(?,?)",
-            (member_id, int(time.time())),
-        )
-        db.execute("DELETE FROM sessions WHERE user_id=?", (member_id,))
+        revoke_member(db, member_id)
     return Response(status_code=204)

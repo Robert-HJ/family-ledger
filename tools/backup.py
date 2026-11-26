@@ -67,6 +67,7 @@ def copy_ledger(source, destination, *, restore=False):
             if restore:
                 # A snapshot may predate a logout or the use of an invite.
                 dst.execute("PRAGMA secure_delete=ON")
+                dst.execute("PRAGMA foreign_keys=ON")
                 with dst:
                     dst.execute("DELETE FROM sessions")
                     dst.execute("DELETE FROM invites WHERE accepted_by IS NULL")

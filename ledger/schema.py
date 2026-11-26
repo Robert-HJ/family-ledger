@@ -4,6 +4,16 @@
 def check_versioned_tables(db, version):
     if version != 2:
         return
+    # Missing shared records or revocations must not be silently re-created as empty tables.
+    required_tables = {
+        "households", "users", "revoked_members", "recovery_codes", "sessions", "invites", "auth_attempts",
+        "entries", "entry_details", "asset_settings", "exchange_previews", "exchange_batches", "exchange_items",
+        "planning_categories", "planning_category_paths", "planning_budgets", "planning_templates",
+    }
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    if required_tables - tables:
+        missing = ", ".join(sorted(required_tables - tables))
+        raise ValueError(f"DB 버전 2의 필수 테이블 누락 ({missing}). 정상 백업을 확인하세요.")
     columns = {row[1] for row in db.execute("PRAGMA table_info(entry_details)")}
     required = {"entry_id", "payer_id", "merchant", "tags_json", "original_entry_id"}
     if not required.issubset(columns):

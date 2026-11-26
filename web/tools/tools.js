@@ -40,7 +40,7 @@ function clearSession() {
   for (const id of ["import-result", "budget-list", "schedule-list", "preset-list", "category-list", "members-list"]) {
     $(id).replaceChildren();
   }
-  for (const id of ["preview-form", "budget-form", "schedule-form", "preset-form", "category-form", "code-form"]) {
+  for (const id of ["preview-form", "budget-form", "schedule-form", "preset-form", "category-form", "code-form", "leave-form"]) {
     $(id).reset();
   }
   $("category-names").replaceChildren();
@@ -654,6 +654,14 @@ onSubmit("code-form", async (form, data) => {
   if (state.active === "account" && state.me) $("new-code").textContent = result.code;
 });
 
+onSubmit("leave-form", async (form, data) => {
+  form.reset();
+  if (!window.confirm("이 가구에서 나갈까요? 모든 기기에서 로그아웃됩니다.")) return;
+  await api("me/leave", {method: "POST", data: {password: data.password, confirm: true}});
+  clearSession();
+  showNotice("가구에서 나왔습니다. 다시 참여하려면 새 초대 코드가 필요합니다.");
+});
+
 onSubmit("recover-form", async (form, data) => {
   await api("auth/recover", {method: "POST", data});
   form.reset();
@@ -674,6 +682,7 @@ function showSection() {
   if (state.active === "account" && requested !== "account") {
     $("new-code").textContent = "";
     $("code-form").reset();
+    $("leave-form").reset();
   }
   if (state.active === "recover" && requested !== "recover") $("recover-form").reset();
   state.active = state.ready ? requested : "";
@@ -685,6 +694,8 @@ function showSection() {
     else link.removeAttribute("aria-current");
   }
   for (const id of ["budget-form", "category-form"]) $(id).hidden = state.me?.role !== "owner";
+  $("leave-form").hidden = state.me?.role !== "member";
+  $("owner-leave-info").hidden = state.me?.role !== "owner";
   if (!state.ready) return;
   showNotice();
   if (!state.me && requested !== "recover") showNotice("장부 도구를 사용하려면 가계부에서 로그인해 주세요.");
@@ -697,6 +708,7 @@ window.addEventListener("hashchange", showSection);
 window.addEventListener("pagehide", () => {
   $("new-code").textContent = "";
   $("code-form").reset();
+  $("leave-form").reset();
   $("recover-form").reset();
 });
 showSection();

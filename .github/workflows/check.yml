@@ -24,3 +24,4 @@ jobs:
           python -m playwright install --with-deps chromium
           python tests/browser/web_smoke.py
           python tests/browser/entry_details_smoke.py
+          python tests/browser/membership_smoke.py

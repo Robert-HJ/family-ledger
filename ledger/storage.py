@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS invites(
   digest TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
   expires_at INTEGER NOT NULL, accepted_by TEXT REFERENCES users(id)
 );
+-- Eligibility belongs to one revocation. Rejoining deletes that revocation and its grants.
+CREATE TABLE IF NOT EXISTS invite_rejoin_grants(
+  user_id TEXT NOT NULL REFERENCES revoked_members(user_id) ON DELETE CASCADE,
+  invite_digest TEXT NOT NULL REFERENCES invites(digest) ON DELETE CASCADE,
+  PRIMARY KEY(user_id,invite_digest)
+);
+CREATE INDEX IF NOT EXISTS invite_rejoin_grants_invite ON invite_rejoin_grants(invite_digest);
 CREATE TABLE IF NOT EXISTS auth_attempts(
   source TEXT NOT NULL, action TEXT NOT NULL, recorded_at INTEGER NOT NULL
 );

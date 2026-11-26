@@ -111,7 +111,7 @@ class BackupTests(unittest.TestCase):
         from ledger.server import create_app
         from ledger.storage import initialize
 
-        self.writer.execute("PRAGMA user_version=2")
+        initialize(create_app(self.live))
         self.writer.execute("DROP TRIGGER protect_refunded_expense")
         for broken in ("trigger", "table"):
             with self.subTest(broken=broken):
@@ -126,6 +126,19 @@ class BackupTests(unittest.TestCase):
                 self.assertIsNone(self.writer.execute(
                     "SELECT 1 FROM sqlite_schema WHERE name='protect_refunded_expense'"
                 ).fetchone())
+
+    def test_missing_revocations_in_v2_block_startup_and_backup(self):
+        from ledger.server import create_app
+        from ledger.storage import initialize
+
+        initialize(create_app(self.live))
+        self.writer.execute("DROP TABLE revoked_members")
+        self.writer.commit()
+        with self.assertRaisesRegex(ValueError, "revoked_members"):
+            initialize(create_app(self.live))
+        with self.assertRaisesRegex(ValueError, "revoked_members"):
+            copy_ledger(self.live, self.snapshot)
+        self.assertFalse(self.snapshot.exists())
 
     def test_missing_broken_and_unrelated_sources_are_rejected(self):
         unknown = self.directory / "unknown.db"
