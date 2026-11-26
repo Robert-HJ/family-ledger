@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from ledger.storage import SCHEMA
-from tools.backup import copy_ledger
+from tools.backup import copy_ledger, daily_backup
 
 
 class BackupTests(unittest.TestCase):
@@ -59,6 +60,29 @@ class BackupTests(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(self.balances(self.writer)[0], ("1", 1, 99999))
 
+    def test_daily_snapshot_prunes_only_its_expired_backups_after_success(self):
+        backups = self.directory / "daily"
+        backups.mkdir()
+        now = datetime(2026, 11, 26, 18, tzinfo=timezone.utc)
+        self.assertFalse(any(backups.iterdir()))
+        old = daily_backup(self.live, backups, now=now.replace(month=10))
+        fresh = daily_backup(self.live, backups, now=now.replace(day=25))
+        manual = backups / "before-release.sqlite3"
+        manual.write_bytes(b"independent snapshot")
+        source_link = backups / "daily-20260901T010000000000Z.sqlite3"
+        source_link.symlink_to(self.live)
+        with self.assertRaises(FileNotFoundError):
+            daily_backup(self.directory / "missing", backups, now=now)
+        self.assertTrue(old.is_file())
+        current = daily_backup(self.live, backups, now=now)
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.is_file())
+        self.assertTrue(source_link.is_symlink())
+        self.assertEqual(manual.read_bytes(), b"independent snapshot")
+        copy_ledger(current, self.restored, restore=True)
+        with closing(sqlite3.connect(self.restored)) as db:
+            self.assertEqual(self.balances(db), [("1", 1, 1000), ("2", 1, 2000)])
+
     def test_existing_destination_and_leftover_journal_are_preserved(self):
         self.snapshot.write_bytes(b"older snapshot")
         with self.assertRaises(FileExistsError):
@@ -82,6 +106,26 @@ class BackupTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     copy_ledger(self.live, self.snapshot)
                 self.assertFalse(self.snapshot.exists())
+
+    def test_v2_with_missing_refund_metadata_cannot_open_or_replace_a_backup(self):
+        from ledger.server import create_app
+        from ledger.storage import initialize
+
+        self.writer.execute("PRAGMA user_version=2")
+        self.writer.execute("DROP TRIGGER protect_refunded_expense")
+        for broken in ("trigger", "table"):
+            with self.subTest(broken=broken):
+                if broken == "table":
+                    self.writer.execute("DROP TABLE entry_details")
+                for restore in (False, True):
+                    with self.assertRaisesRegex(ValueError, "버전 2"):
+                        copy_ledger(self.live, self.snapshot, restore=restore)
+                    self.assertFalse(self.snapshot.exists())
+                with self.assertRaisesRegex(ValueError, "버전 2"):
+                    initialize(create_app(self.live))
+                self.assertIsNone(self.writer.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name='protect_refunded_expense'"
+                ).fetchone())
 
     def test_missing_broken_and_unrelated_sources_are_rejected(self):
         unknown = self.directory / "unknown.db"

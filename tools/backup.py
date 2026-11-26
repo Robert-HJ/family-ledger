@@ -2,16 +2,23 @@
 
 import argparse
 import os
+import re
 import sqlite3
 import sys
 import tempfile
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ledger.schema import check_versioned_tables
 
 
 # Version 0 is the initial, unversioned schema. Extra application tables
 # travel with the whole database, including imports and future settings.
-SUPPORTED_SCHEMA_VERSIONS = {0, 1}
+SUPPORTED_SCHEMA_VERSIONS = {0, 1, 2}
 REQUIRED_COLUMNS = {
     "households": {"id", "name"},
     "users": {"id", "household_id", "role", "password_hash"},
@@ -26,6 +33,7 @@ def check_snapshot(db):
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError(f"지원하지 않는 데이터베이스 버전입니다 ({version}).")
+    check_versioned_tables(db, version)
     for table, required in REQUIRED_COLUMNS.items():
         columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
         if not required.issubset(columns):
@@ -72,18 +80,44 @@ def copy_ledger(source, destination, *, restore=False):
             os.close(directory)
 
 
+def daily_backup(source, directory, *, now=None):
+    """Publish a new snapshot before expiring this job's files in its dedicated directory."""
+    timestamp = now or datetime.now(timezone.utc)
+    stamp_format = "%Y%m%dT%H%M%S%fZ"
+    directory = Path(directory)
+    source = Path(source).resolve(strict=True)
+    destination = directory / ("daily-" + timestamp.strftime(stamp_format) + ".sqlite3")
+    copy_ledger(source, destination)
+    cutoff = timestamp - timedelta(days=30)
+    for candidate in directory.iterdir():
+        match = re.fullmatch(r"daily-([0-9]{8}T[0-9]{12}Z)\.sqlite3", candidate.name)
+        if not match or candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            created = datetime.strptime(match[1], stamp_format).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if created < cutoff and candidate.resolve() != source:
+            candidate.unlink(missing_ok=True)
+    return destination
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["create", "restore"])
+    parser.add_argument("action", choices=["create", "restore", "daily"])
     parser.add_argument("source", type=Path, help="원본 DB 또는 검증할 백업 파일")
-    parser.add_argument("destination", type=Path, help="이미 생성된 폴더 안의 새 파일 경로")
+    parser.add_argument("destination", type=Path, help="새 파일 경로 (daily는 예약 백업 전용 디렉터리)")
     args = parser.parse_args()
     try:
-        copy_ledger(args.source, args.destination, restore=args.action == "restore")
+        if args.action == "daily":
+            output = daily_backup(args.source, args.destination)
+        else:
+            output = args.destination
+            copy_ledger(args.source, output, restore=args.action == "restore")
     except (OSError, ValueError, sqlite3.Error) as error:
         print(str(error), file=sys.stderr)
         return 1
-    print(f"{args.action} 완료: {args.destination}")
+    print(f"{args.action} 완료: {output}")
     return 0
 
 

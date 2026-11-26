@@ -1,3 +1,5 @@
+import {importFingerprint, previewWorkbook, readWorkbook} from "./local-xlsx.js";
+
 const $ = id => document.getElementById(id);
 const tabs = [...$("tabs").querySelectorAll("a")];
 const sections = [...tabs.map(link => link.hash.slice(1)), "recover"];
@@ -6,12 +8,11 @@ const columns = {
   transaction_date: "거래일", kind: "종류", account: "결제수단·출금 자산", counter_account: "입금 자산",
   category: "분류", amount_krw: "금액(원)", memo: "메모"
 };
-const xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const formatter = new Intl.NumberFormat("ko-KR");
 const won = value => `${formatter.format(value)}원`;
 const today = new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit"}).format();
 const isTransfer = kind => kind === "transfer" || kind === "card_payment";
-const state = {me: null, ready: false, active: "", categories: [], preview: null, exchangeBusy: false};
+const state = {me: null, ready: false, active: "", categories: [], workbook: null, preview: null, exchangeBusy: false};
 let receipts = [];
 const rowChecks = () => [...$("preview-rows").querySelectorAll("input:not([disabled])")];
 const selectedRows = () => rowChecks().filter(input => input.checked).map(input => Number(input.value));
@@ -47,13 +48,10 @@ function clearSession() {
   showSection();
 }
 
-async function api(path, {method = "GET", data, file} = {}) {
+async function api(path, {method = "GET", data} = {}) {
   const headers = {Accept: "application/json"};
   let body;
-  if (file) {
-    headers["Content-Type"] = xlsxType;
-    body = file;
-  } else if (method !== "GET" && method !== "DELETE") {
+  if (method !== "GET" && method !== "DELETE") {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(data ?? {});
   }
@@ -139,6 +137,7 @@ function option(label, value = label) {
 }
 
 function clearPreview() {
+  state.workbook = null;
   state.preview = null;
   $("preview").hidden = true;
   for (const id of ["preview-rows", "preview-totals", "mapping", "sheet"]) $(id).replaceChildren();
@@ -146,11 +145,30 @@ function clearPreview() {
 }
 
 function updateSelection() {
-  const hasPreview = Boolean(state.preview?.preview_id);
+  const hasPreview = Boolean(state.preview?.legacySource);
   const pendingMapping = !$("mapping-form").hidden && $("mapping-form").dataset.changed === "true";
+  const selected = new Set(pendingMapping ? [] : selectedRows());
   $("select-ready").disabled = state.exchangeBusy || !hasPreview || pendingMapping || !rowChecks().some(check => check.dataset.status === "ready");
-  $("clear-rows").disabled = state.exchangeBusy || pendingMapping || !selectedRows().length;
-  $("commit-import").disabled = state.exchangeBusy || !hasPreview || pendingMapping || !selectedRows().length;
+  $("clear-rows").disabled = state.exchangeBusy || !selected.size;
+  $("commit-import").disabled = state.exchangeBusy || !hasPreview || !selected.size;
+  $("separate-import").hidden = state.preview?.separateSource ||
+    !state.preview?.rows.some(row => ["duplicate", "overlap"].includes(row.status));
+  $("separate-import").disabled = state.exchangeBusy || pendingMapping;
+  const totals = new Map();
+  for (const row of state.preview?.rows ?? []) {
+    if (!selected.has(row.row)) continue;
+    const month = row.transaction_date.slice(0, 7);
+    const total = totals.get(month) ?? {income: 0n, expense: 0n, transfer: 0n};
+    const amount = BigInt(row.amount_krw);
+    if (row.kind === "income") total.income += amount;
+    else if (row.kind === "expense") total.expense += amount;
+    else if (row.kind === "refund") total.expense -= amount;
+    else total.transfer += amount;
+    totals.set(month, total);
+  }
+  const result = [...totals.entries()].sort().map(([month, total]) => node("p",
+    `${month} · 수입 ${won(total.income)} · 순지출 ${won(total.expense)} · 이체 ${won(total.transfer)}`));
+  $("selection-summary").replaceChildren(node("p", `공유할 거래 ${selected.size}건`), ...result);
 }
 
 async function exchangeOperation(task) {
@@ -178,12 +196,45 @@ async function exchangeOperation(task) {
 }
 
 async function previewFile(file, sheet, mapping) {
-  if (!file) throw new Error("엑셀 파일을 선택해 주세요.");
-  if (file.size > 4 * 1024 * 1024) throw new Error("4MB 이하의 XLSX 파일을 선택하세요.");
-  const query = new URLSearchParams();
-  if (sheet) query.set("sheet", sheet);
-  if (mapping) query.set("mapping", JSON.stringify(mapping));
-  renderPreview(await api(`exchange/preview?${query}`, {method: "POST", file}));
+  if (!mapping) state.workbook = await readWorkbook(file, sheet);
+  renderPreview(await previewWorkbook(state.workbook, mapping));
+}
+
+async function sourceFor(selectedRows, legacySource) {
+  const source = await importFingerprint(selectedRows);
+  // Compare in the browser. The unselected rows' digest never leaves this device
+  // unless the ledger already holds that exact digest from an earlier import.
+  const remembered = importSources().get(legacySource);
+  let knownLegacy = false;
+  let knownRemembered = false;
+  let cursor = null;
+  do {
+    const query = cursor ? "?" + new URLSearchParams({after: cursor}) : "";
+    const page = await api("exchange/sources" + query);
+    if (page.sources.includes(legacySource)) knownLegacy = true;
+    if (page.sources.includes(remembered)) knownRemembered = true;
+    cursor = page.next;
+  } while (cursor);
+  return knownRemembered ? remembered : knownLegacy ? legacySource : source;
+}
+
+function importSources() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`family-ledger.sources.${state.me.household_id}`) ?? "[]");
+    const digest = /^[a-f0-9]{64}$/;
+    return new Map(raw.filter(pair => Array.isArray(pair) && pair.length === 2 && pair.every(hash => digest.test(hash))));
+  } catch {
+    return new Map();
+  }
+}
+
+function rememberSource(legacySource, source) {
+  const sources = importSources();
+  sources.delete(legacySource);
+  sources.set(legacySource, source);
+  try {
+    localStorage.setItem(`family-ledger.sources.${state.me.household_id}`, JSON.stringify([...sources].slice(-128)));
+  } catch { /* Invalid or unavailable browser storage falls back to server comparison. */ }
 }
 
 function receiptStorageKey() {
@@ -241,9 +292,6 @@ function renderPreview(preview) {
   const summary = [preview.missing.length
     ? node("p", `연결이 필요한 열 · ${preview.missing.map(key => columns[key]).join(", ")}`)
     : node("p", preview.rows.length ? `미리보기 ${preview.rows.length}행 · 가져올 거래를 선택하세요.` : "가져올 거래가 없습니다.")];
-  for (const [month, total] of Object.entries(preview.totals)) {
-    summary.push(node("p", `${month} · 유효 ${total.transaction_count}건 · 수입 ${won(total.income_krw)} · 순지출 ${won(total.net_expense_krw)} · 이체 ${won(total.transfers_krw)}`));
-  }
   $("preview-totals").replaceChildren(...summary);
   $("preview-rows").replaceChildren(...preview.rows.map(renderPreviewRow));
   updateSelection();
@@ -259,7 +307,7 @@ function renderPreviewRow(row) {
   toggle.setAttribute("aria-label", `${row.row}행 가져오기`);
   const cell = node("td");
   cell.append(toggle);
-  const status = {ready: "새 거래", overlap: "중복 가능성", duplicate: "가져온 거래", error: "오류"}[row.status];
+  const status = {ready: "가져올 수 있음", overlap: "중복 가능성", duplicate: "가져온 거래", error: "오류"}[row.status];
   tr.append(cell, ...[
     row.row, row.transaction_date ?? "", kinds[row.kind] ?? "", row.category ?? "", row.account ?? "",
     row.counter_account ?? "", row.memo ?? "", row.amount_krw === undefined ? "" : won(row.amount_krw),
@@ -308,15 +356,53 @@ $("clear-rows").addEventListener("click", () => {
   for (const check of rowChecks()) check.checked = false;
   updateSelection();
 });
+$("separate-import").addEventListener("click", () => {
+  if (!window.confirm("기존 기록과 실제로 다른 구매인가요? 같은 구매를 다시 기록하면 합계가 커집니다.")) return;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  state.preview.separateSource = [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  state.preview.rows = state.preview.rows.map(row => row.status === "duplicate"
+    ? {...row, status: "overlap", message: "실제로 다른 구매인지 확인하고 직접 선택하세요."}
+    : row);
+  $("preview-rows").replaceChildren(...state.preview.rows.map(renderPreviewRow));
+  updateSelection();
+  $("preview-rows").querySelector('input[data-status="overlap"]')?.focus();
+  showNotice("별개 거래로 추가할 행을 각각 선택하세요.");
+});
 $("commit-import").addEventListener("click", () => {
-  const rows = selectedRows();
-  const previewId = state.preview?.preview_id;
-  if (!previewId || !rows.length || state.exchangeBusy) return;
-  if (!window.confirm(`선택한 ${rows.length}건을 가족 장부에 가져올까요?`)) return;
+  const selected = new Set(selectedRows());
+  const legacySource = state.preview?.legacySource;
+  if (!legacySource || !selected.size || state.exchangeBusy) return;
+  if (!window.confirm(`선택한 ${selected.size}건을 서버에 보내 가족 장부에 가져올까요?`)) return;
+  const separateSource = state.preview.separateSource;
+  const reviewed = new Set();
+  const rows = state.preview.rows.filter(row => selected.has(row.row)).map(({status, message, ...fields}) => {
+    if (status === "overlap") reviewed.add(fields.row);
+    return fields;
+  });
   run([$("commit-import")], () => exchangeOperation(async () => {
-    const batch = await api("exchange/commit", {method: "POST", data: {preview_id: previewId, rows}});
+    const source = separateSource ?? await sourceFor(rows, legacySource);
+    const data = separateSource ? {source, rows, separate: true} : {source, rows};
+    const confirmed = await api("exchange/preview", {method: "POST", data});
+    const matches = new Map(confirmed.rows.map(row => [row.row, row]));
+    const newOverlaps = new Set(confirmed.rows.filter(row => row.status === "overlap" && !reviewed.has(row.row)).map(row => row.row));
+    const duplicates = confirmed.rows.filter(row => row.status === "duplicate");
+    if (newOverlaps.size || duplicates.length) {
+      state.preview.rows = state.preview.rows.map(row => ({...row, ...matches.get(row.row)}));
+      $("preview-rows").replaceChildren(...state.preview.rows.map(renderPreviewRow));
+      for (const check of rowChecks()) {
+        const number = Number(check.value);
+        check.checked = selected.has(number) && !newOverlaps.has(number);
+      }
+      return newOverlaps.size
+        ? "중복 가능성이 있는 행은 선택을 해제했습니다. 확인한 뒤 필요한 행만 선택하세요."
+        : "이미 가져온 행을 제외했습니다. 동일한 내용이 별개 구매라면 별개 거래로 가져올 수 있습니다.";
+    }
+    const batch = await api("exchange/commit", {method: "POST", data: {
+      preview_id: confirmed.preview_id, rows: rows.map(row => row.row),
+    }});
     clearPreview();
     if (!state.me) return;
+    rememberSource(legacySource, source);
     receipts.unshift(batch);
     saveReceipts();
   })).finally(updateSelection);

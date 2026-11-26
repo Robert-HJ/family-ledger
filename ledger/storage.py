@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
+from ledger.schema import check_versioned_tables
+
 from fastapi import HTTPException, Request
 from pydantic import (
     BaseModel,
@@ -59,6 +61,29 @@ CREATE TABLE IF NOT EXISTS entries(
   UNIQUE(household_id,author_id,client_id)
 );
 CREATE INDEX IF NOT EXISTS entries_month ON entries(household_id,deleted,transaction_date);
+CREATE TABLE IF NOT EXISTS entry_details(
+  entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+  payer_id TEXT REFERENCES users(id),
+  merchant TEXT NOT NULL,
+  tags_json TEXT NOT NULL,
+  original_entry_id TEXT REFERENCES entries(id)
+);
+CREATE INDEX IF NOT EXISTS entry_details_original ON entry_details(original_entry_id)
+  WHERE original_entry_id IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS protect_refunded_expense
+BEFORE UPDATE OF deleted,kind,category,account,transaction_date,amount_krw ON entries
+WHEN OLD.kind='expense' AND (
+    EXISTS(
+        SELECT 1 FROM entry_details d JOIN entries r ON r.id=d.entry_id
+        WHERE d.original_entry_id=OLD.id AND r.deleted=0
+          AND (NEW.deleted=1 OR NEW.kind!='expense' OR NEW.category!=OLD.category
+               OR NEW.account!=OLD.account OR NEW.transaction_date>r.transaction_date)
+    ) OR (NEW.amount_krw<OLD.amount_krw AND NEW.amount_krw<(
+        SELECT SUM(r.amount_krw) FROM entry_details d JOIN entries r ON r.id=d.entry_id
+        WHERE d.original_entry_id=OLD.id AND r.deleted=0
+    ))
+)
+BEGIN SELECT RAISE(ABORT, 'linked_refunds_prevent_entry_change'); END;
 """
 ENTRY_FIELDS = (
     "transaction_date",
@@ -69,10 +94,16 @@ ENTRY_FIELDS = (
     "counter_account",
     "memo",
 )
+DETAIL_FIELDS = ("payer_id", "merchant", "tags", "original_entry_id")
+LINKED_REFUND_CONFLICT = "linked_refunds_prevent_entry_change"
 PUBLIC_ENTRY = """
   SELECT e.id,e.transaction_date,e.kind,e.amount_krw,e.category,e.account,e.counter_account,
-         e.memo,e.author_id,u.name AS author_name
+         e.memo,e.author_id,u.name AS author_name,COALESCE(d.payer_id,e.author_id) AS payer_id,
+         COALESCE(p.name,u.name) AS payer_name,COALESCE(d.merchant,'') AS merchant,
+         COALESCE(d.tags_json,'[]') AS tags,d.original_entry_id
   FROM entries AS e JOIN users AS u ON u.id=e.author_id
+  LEFT JOIN entry_details AS d ON d.entry_id=e.id
+  LEFT JOIN users AS p ON p.id=d.payer_id
 """
 PUBLIC_USER = """
   SELECT u.id,u.name,u.email,u.household_id,u.role,h.name AS household_name
@@ -99,14 +130,15 @@ def initialize(app):
         db = open_db(path)
         try:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1):
+            if version not in (0, 1, 2):
                 raise RuntimeError(f"지원하지 않는 데이터베이스 버전: {version}")
+            check_versioned_tables(db, version)
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
             with db:
                 if state.extension_init:
                     state.extension_init(db)
-                db.execute("PRAGMA user_version=1")
+                db.execute("PRAGMA user_version=2")
             state.initialized = True
         finally:
             db.close()
@@ -128,40 +160,108 @@ def public_entry(db, household_id, entry_id):
     ).fetchone()
     if row is None:
         raise HTTPException(404, "거래를 찾을 수 없습니다.")
-    return dict(row)
+    return entry_json(row)
+
+
+def entry_json(row):
+    entry = dict(row)
+    entry["tags"] = json.loads(entry["tags"])
+    return entry
+
+
+def resolve_entry_details(db, user, fields, current=None):
+    """Resolve a refund and payer under the transaction that will write it."""
+    household = user["household_id"]
+    author = user["id"]
+    original_id = fields.get("original_entry_id")
+    payer_id = fields.get("payer_id")
+    if original_id:
+        entry_id = current["id"] if current else ""
+        if original_id == entry_id:
+            raise HTTPException(422, "환불을 자기 자신에게 연결할 수 없습니다.")
+        original = public_entry(db, household, original_id)
+        if original["kind"] != "expense" or original["transaction_date"] > fields["transaction_date"]:
+            raise HTTPException(422, "환불일 이전의 지출을 선택하세요.")
+        refunded = db.execute("""
+            SELECT COALESCE(SUM(r.amount_krw),0)
+            FROM entry_details d JOIN entries r ON r.id=d.entry_id
+            WHERE d.original_entry_id=? AND r.household_id=? AND r.id!=? AND r.deleted=0
+        """, (original_id, household, entry_id)).fetchone()[0]
+        if refunded + fields["amount_krw"] > original["amount_krw"]:
+            raise HTTPException(409, "환불 합계는 원래 지출액을 초과할 수 없습니다.")
+        fields = fields | {"category": original["category"], "account": original["account"]}
+        default_payer = original["payer_id"]
+    else:
+        default_payer = author
+    if payer_id and payer_id != author and (not current or payer_id != current["payer_id"]):
+        if not db.execute("""
+            SELECT 1 FROM users AS u WHERE u.id=? AND u.household_id=?
+            AND NOT EXISTS (SELECT 1 FROM revoked_members r WHERE r.user_id=u.id)
+        """, (payer_id, household)).fetchone():
+            raise HTTPException(422, "현재 가구의 결제자를 선택하세요.")
+    return fields | {"payer_id": payer_id or default_payer}
+
+
+def save_entry_details(db, entry_id, author_id, fields):
+    payer_id = fields.get("payer_id")
+    stored_payer = None if payer_id == author_id else payer_id
+    merchant = fields.get("merchant", "")
+    tags = fields.get("tags", [])
+    original_id = fields.get("original_entry_id")
+    if not (stored_payer or merchant or tags or original_id):
+        db.execute("DELETE FROM entry_details WHERE entry_id=?", (entry_id,))
+        return
+    db.execute("""
+        INSERT INTO entry_details(entry_id,payer_id,merchant,tags_json,original_entry_id)
+        VALUES (?,?,?,?,?) ON CONFLICT(entry_id) DO UPDATE SET
+            payer_id=excluded.payer_id,merchant=excluded.merchant,tags_json=excluded.tags_json,
+            original_entry_id=excluded.original_entry_id
+    """, (entry_id, stored_payer, merchant, json.dumps(tags, ensure_ascii=False), original_id))
 
 
 def insert_entry(db, user, client_id, fields):
     """Insert or replay a normalized request within the caller's transaction."""
     values = [fields[key] for key in ENTRY_FIELDS]
+    details = {key: fields[key] for key in DETAIL_FIELDS if fields.get(key)}
+    if not details.get("original_entry_id") and details.get("payer_id") == user["id"]:
+        details.pop("payer_id")
+    # Keep the original fingerprint byte-for-byte for ordinary v1 requests.
+    if details:
+        values.append(details)
     signature = hashlib.sha256(
         json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
-    entry_id = uuid4().hex
-    db.execute(
-        """
-        INSERT INTO entries(id, household_id, author_id, client_id, request_hash,
-                            transaction_date, kind, amount_krw, category, account, counter_account, memo)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(household_id,author_id,client_id) DO NOTHING
-    """,
-        (entry_id, user["household_id"], user["id"], client_id, signature, *values),
-    )
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
     row = db.execute(
         "SELECT id,request_hash,deleted FROM entries WHERE household_id=? AND author_id=? AND client_id=?",
         (user["household_id"], user["id"], client_id),
     ).fetchone()
-    if row["request_hash"] != signature:
-        raise HTTPException(409, "같은 저장 요청의 내용이 달라졌습니다.")
-    if row["deleted"]:
-        raise HTTPException(410, "이미 삭제한 거래입니다.")
-    return public_entry(db, user["household_id"], row["id"])
+    if row:
+        if row["request_hash"] != signature:
+            raise HTTPException(409, "같은 저장 요청의 내용이 달라졌습니다.")
+        if row["deleted"]:
+            raise HTTPException(410, "이미 삭제한 거래입니다.")
+        return public_entry(db, user["household_id"], row["id"])
+    fields = resolve_entry_details(db, user, fields)
+    entry_id = uuid4().hex
+    db.execute("""
+        INSERT INTO entries(id,household_id,author_id,client_id,request_hash,
+                            transaction_date,kind,amount_krw,category,account,counter_account,memo)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (entry_id, user["household_id"], user["id"], client_id, signature,
+          *(fields[key] for key in ENTRY_FIELDS)))
+    save_entry_details(db, entry_id, user["id"], fields)
+    return public_entry(db, user["household_id"], entry_id)
 
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 Kind = Literal["income", "expense", "refund", "transfer", "card_payment"]
 Amount = Annotated[int, Field(strict=True, gt=0, le=9_000_000_000_000_000)]
+DetailID = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+Tags = Annotated[list[Tag], Field(max_length=10)]
 
 
 class EntryFields(BaseModel):
@@ -203,3 +303,35 @@ class EntryFields(BaseModel):
         elif self.counter_account:
             raise ValueError("상대 자산은 이체 또는 카드대금 납부에서 지정하세요.")
         return self
+
+
+class DetailedEntryFields(EntryFields):
+    account: Label = ""
+    payer_id: DetailID | None = None
+    merchant: Label = ""
+    tags: Tags = Field(default_factory=list)
+    original_entry_id: DetailID | None = None
+
+    @field_validator("merchant", mode="before")
+    @classmethod
+    def nullable_merchant(cls, value):
+        return "" if value is None else value
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def nullable_tags(cls, value):
+        return [] if value is None else value
+
+    @model_validator(mode="after")
+    def check_accounts(self):
+        self.tags = list(dict.fromkeys(self.tags))
+        if self.original_entry_id:
+            if self.kind != "refund" or self.counter_account:
+                raise ValueError("환불 거래만 원래 지출에 연결할 수 있습니다.")
+            # These are derived from the original, so omitted and explicit input
+            # yield the same request fingerprint.
+            self.category = self.account = ""
+            return self
+        if not self.account:
+            raise ValueError("거래 자산이 필요합니다.")
+        return super().check_accounts()

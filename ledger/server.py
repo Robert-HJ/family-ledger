@@ -3,6 +3,7 @@
 import importlib
 import os
 import re
+import sqlite3
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date, datetime
@@ -21,27 +22,30 @@ from ledger.auth import current_user
 from ledger.auth import router as auth_router
 from ledger.monthly import Entry, MonthlyTotals, monthly_totals
 from ledger.storage import (
+    DETAIL_FIELDS,
     ENTRY_FIELDS,
+    LINKED_REFUND_CONFLICT,
     PUBLIC_ENTRY,
     Amount,
-    EntryFields,
+    DetailedEntryFields,
+    DetailID,
     Kind,
     Label,
     Note,
+    Tags,
     connection,
+    entry_json,
     initialize,
     insert_entry,
     public_entry,
+    resolve_entry_details,
+    save_entry_details,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-UPLOAD_TYPES = {
-    "application/octet-stream",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-}
 
 
-class NewEntry(EntryFields):
+class NewEntry(DetailedEntryFields):
     client_id: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
     ]
@@ -56,6 +60,10 @@ class EntryChanges(BaseModel):
     account: Label | None = None
     counter_account: Label | None = None
     memo: Note | None = None
+    payer_id: DetailID | None = None
+    merchant: Label | None = None
+    tags: Tags | None = None
+    original_entry_id: DetailID | None = None
 
 
 def selected_month(month: str | None = None):
@@ -118,8 +126,7 @@ def create_app(db_path=None, *, extra_routers=()):
             ) == "cross-site":
                 return JSONResponse({"detail": "이 요청의 출처를 확인할 수 없습니다."}, 403)
             media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
-            spreadsheet = request.url.path == "/api/exchange/preview" and media_type in UPLOAD_TYPES
-            if request.method != "DELETE" and media_type != "application/json" and not spreadsheet:
+            if request.method != "DELETE" and media_type != "application/json":
                 return JSONResponse({"detail": "JSON 요청 형식이 필요합니다."}, 415)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -138,11 +145,17 @@ def create_app(db_path=None, *, extra_routers=()):
         detail = f"입력값을 확인하세요 ({loc})." if loc else "입력값을 확인하세요."
         return JSONResponse({"detail": detail}, 422)
 
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def integrity_error(request, exc):
+        if str(exc) != LINKED_REFUND_CONFLICT:
+            raise exc
+        return JSONResponse({"detail": "연결 환불과 충돌합니다. 연결된 거래를 먼저 확인하세요."}, 409)
+
     app.include_router(auth_router)
 
     @app.get("/api/entries")
     def entries(month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)):
-        return [dict(row) for row in month_rows(db, user["household_id"], month)]
+        return [entry_json(row) for row in month_rows(db, user["household_id"], month)]
 
     @app.get("/api/summary")
     def summary(month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)):
@@ -172,11 +185,12 @@ def create_app(db_path=None, *, extra_routers=()):
         with db:
             db.execute("BEGIN IMMEDIATE")
             current = authored_entry(db, user, entry_id)
-            data = {key: current[key] for key in ENTRY_FIELDS}
+            data = {key: current[key] for key in (*ENTRY_FIELDS, *DETAIL_FIELDS)}
             try:
-                updated = EntryFields.model_validate(data | changes).model_dump(mode="json")
+                updated = DetailedEntryFields.model_validate(data | changes).model_dump(mode="json")
             except ValidationError:
                 raise HTTPException(422, "변경할 거래의 날짜·금액·분류·자산을 확인하세요.")
+            updated = resolve_entry_details(db, user, updated, current=current)
             values = [updated[key] for key in ENTRY_FIELDS]
             db.execute(
                 """
@@ -185,6 +199,7 @@ def create_app(db_path=None, *, extra_routers=()):
             """,
                 (*values, entry_id, user["household_id"], user["id"]),
             )
+            save_entry_details(db, entry_id, user["id"], updated)
             return public_entry(db, user["household_id"], entry_id)
 
     @app.delete("/api/entries/{entry_id}", status_code=204)

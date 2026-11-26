@@ -1,6 +1,8 @@
 """Run the Korean web UI against a disposable local service using real Chromium."""
 
 import os
+from csv import DictReader
+import json
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -11,9 +13,12 @@ import sys
 import tempfile
 import time
 from urllib.request import urlopen
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from openpyxl import Workbook
+from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,50 +56,207 @@ def tools_tab(page, name):
     page.locator("#tabs").get_by_role("link", name=name, exact=True).click()
 
 
-def verify_exchange(page):
-    book = Workbook()
-    book.active.title = "읽어주세요"
-    sheet = book.create_sheet("가상 거래")
-    sheet.append(["거래일", "구분", "자산", "분류", "지출원", "메모"])
-    sheet.append(["2025-01-01", "지출", "카드", "식비", 2000, "간식"])
-    sheet.append(["2025-01-02", "지출", "카드", "식비", 3000, "점심"])
-    sheet.append(["2025-01-03", "지출", "카드", "식비", "=1+1", "수식"])
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+LEGACY_FIXTURE_SOURCE = "16064f3edb934cae7bb0a47435cdc7188a2f29f17fed7825d5c58de6ec276406"
+
+
+def workbook_bytes(book):
     data = BytesIO()
     book.save(data)
+    book.close()
+    return data.getvalue()
+
+
+def local_workbook_probe(page, content):
+    return page.evaluate("""
+      async ([bytes, fileType]) => {
+        const {readWorkbook, previewWorkbook} = await import("/tools/local-xlsx.js");
+        try {
+          const file = new File([Uint8Array.from(bytes)], "synthetic.xlsx", {type: fileType});
+          const preview = await previewWorkbook(await readWorkbook(file));
+          return {source: preview.legacySource, dates: preview.rows.map(row => row.transaction_date)};
+        } catch (error) {
+          return {error: error.message};
+        }
+      }
+    """, [list(content), XLSX_MIME])
+
+
+def verify_spreadsheet_calendar(page, phone):
+    fixture = (ROOT / "fixtures" / "household-example.xlsx").read_bytes()
+    old = local_workbook_probe(page, fixture)
+    assert old["source"] == LEGACY_FIXTURE_SOURCE, old
+    assert local_workbook_probe(phone, fixture) == old
+    for iso_dates in (False, True):
+        book = Workbook(iso_dates=iso_dates)
+        book.epoch = CALENDAR_MAC_1904
+        sheet = book.active
+        sheet.append(["날짜", "구분", "자산", "분류", "금액"])
+        sheet.append([datetime(2025, 3, 1, 23, 30), "지출", "현금", "식비", 1])
+        sheet.append(["2025/03/02", "지출", "현금", "식비", 2])
+        sheet.append(["2025.03.03", "지출", "현금", "식비", 3])
+        sample = workbook_bytes(book)
+        parsed = local_workbook_probe(page, sample)
+        assert parsed["dates"] == ["2025-03-01", "2025-03-02", "2025-03-03"], parsed
+        assert local_workbook_probe(phone, sample) == parsed
+    book = Workbook()
+    book.active.cell(1, 65, "한도 초과")
+    assert "64열" in local_workbook_probe(page, workbook_bytes(book))["error"]
+    bomb = BytesIO()
+    with ZipFile(bomb, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("over-limit.xml", b"x" * (16 * 1024 * 1024 + 1))
+    assert "압축 해제" in local_workbook_probe(page, bomb.getvalue())["error"]
+
+
+def exchange_workbook(hidden_amount, hidden_note):
+    book = Workbook()
+    intro = book.active
+    intro.title = "LOCAL_ONLY_OTHER_TAB"
+    intro.append(["LOCAL_ONLY_OTHER_CELL"])
+    sheet = book.create_sheet("LOCAL_ONLY_SELECTED_TAB")
+    sheet.append(["거래일", "구분", "자산", "분류", "지출원", "메모", "LOCAL_ONLY_COLUMN"])
+    sheet.append([datetime(2025, 1, 1, 21), "지출", "카드", "식비", 2000, "LOCAL_ONLY_UNMAPPED", "LOCAL_ONLY_AUX"])
+    sheet.append(["2025/01/02", "지출", "카드", "식비", hidden_amount, hidden_note, "LOCAL_ONLY_OTHER_AUX"])
+    sheet.append(["2025.01.03", "지출", "카드", "식비", "=1+1", "LOCAL_ONLY_FORMULA", None])
+    return workbook_bytes(book)
+
+
+def open_exchange_workbook(page, data):
     page.locator("#preview-form input").set_input_files({
-        "name": "example.xlsx", "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "buffer": data.getvalue(),
+        "name": "LOCAL_ONLY_ORIGINAL.xlsx", "mimeType": XLSX_MIME, "buffer": data,
     })
-    page.get_by_role("button", name="미리보기", exact=True).click()
-    page.get_by_label("시트", exact=True).select_option("가상 거래")
+    page.get_by_role("button", name="미리보기", exact=True).press("Enter")
+    page.get_by_label("시트", exact=True).select_option("LOCAL_ONLY_SELECTED_TAB")
     amount = page.get_by_role("combobox", name="금액(원)", exact=True)
     expect(amount.locator("option", has_text="지출원")).to_have_count(1)
     amount.select_option("지출원")
+    page.get_by_role("combobox", name="메모", exact=True).select_option("")
     page.get_by_role("button", name="이 연결로 다시 보기").click()
     rows = page.locator("#preview-rows tr")
     expect(rows).to_have_count(3)
+    expect(rows.nth(0)).to_contain_text("2025-01-01")
+    expect(rows.nth(1)).to_contain_text("2025-01-02")
     expect(rows.nth(2)).to_contain_text("수식")
+    return rows
+
+
+def submit_exchange(page, *, confirm=True):
+    page.once("dialog", lambda dialog: dialog.accept() if confirm else dialog.dismiss())
+    page.locator("#commit-import").click()
+
+
+def verify_exchange(page, phone):
+    verify_spreadsheet_calendar(page, phone)
+    requests = []
+    def observe_request(request):
+        requests.append(request)
+
+    page.on("request", observe_request)
+    original = exchange_workbook(3000, "LOCAL_ONLY_UNSELECTED_A")
+    different_hidden = exchange_workbook(9876, "LOCAL_ONLY_UNSELECTED_B")
+    rows = open_exchange_workbook(page, original)
+    assert not requests, [(req.method, req.url) for req in requests]
     page.locator("#select-ready").click()
-    rows.nth(1).get_by_role("checkbox").uncheck()
-    page.once("dialog", lambda confirm: confirm.dismiss())
-    page.locator("#commit-import").click()
+    rows.nth(1).get_by_role("checkbox").press("Space")
+    expect(page.locator("#selection-summary")).to_contain_text("순지출 2,000원")
+    submit_exchange(page, confirm=False)
     expect(page.locator("#preview")).to_be_visible()
-    page.once("dialog", lambda confirm: confirm.accept())
-    page.locator("#commit-import").click()
+    assert not requests, [(req.method, req.url) for req in requests]
+    submit_exchange(page)
     expect(page.locator("#import-result")).to_contain_text("1건")
+    posted = [req for req in requests if req.method == "POST"]
+    assert [req.url.split("/api/")[-1] for req in posted] == ["exchange/preview", "exchange/commit"]
+    first = posted[0].post_data
+    body = json.loads(first)
+    assert set(body) == {"source", "rows"}, body
+    assert body["rows"] == [{"row": 2, "transaction_date": "2025-01-01", "kind": "expense", "account": "카드",
+                             "counter_account": "", "category": "식비", "amount_krw": 2000, "memo": ""}], body
+    assert "LOCAL_ONLY" not in first and posted[0].post_data_buffer != original, first
+    assert base_summary(page) == 2000
     for label, suffix in (("엑셀 다운로드", ".xlsx"), ("CSV 다운로드", ".csv")):
         with page.expect_download() as download:
             page.get_by_role("link", name=label).click()
         assert download.value.suggested_filename == "family-ledger" + suffix
         if suffix == ".csv":
-            csv = download.value.path().read_text(encoding="utf-8-sig")
-            assert "간식" in csv and "점심" not in csv
+            with download.value.path().open(encoding="utf-8-sig", newline="") as csv:
+                exported = [row for row in DictReader(csv) if row["날짜"].startswith("2025-01-")]
+            assert [(row["날짜"], row["금액(원)"], row["메모"]) for row in exported] == [
+                ("2025-01-01", "2000", ""),
+            ]
+
+    requests.clear()
+    rows = open_exchange_workbook(page, different_hidden)
+    assert not [request for request in requests if request.method != "GET"]
+    rows.nth(0).get_by_role("checkbox").check()
+    submit_exchange(page)
+    expect(rows.nth(0)).to_contain_text("가져온 거래")
+    posted = [req for req in requests if req.method == "POST"]
+    assert len(posted) == 1 and posted[0].post_data == first, [(req.url, req.post_data) for req in posted]
+    assert base_summary(page) == 2000
+
+    separate = page.get_by_role("button", name="별개 거래로 가져오기", exact=True)
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    separate.click()
+    expect(rows.nth(0).get_by_role("checkbox")).to_be_disabled()
+    page.once("dialog", lambda dialog: dialog.accept())
+    separate.click()
+    overlap = rows.nth(0).get_by_role("checkbox")
+    expect(overlap).not_to_be_checked()
+    overlap.press("Space")
+    submit_exchange(page)
+    expect(page.locator("#preview")).to_be_hidden()
+    alternate = [req for req in requests if req.url.endswith("/api/exchange/preview")][-1].post_data_json
+    assert alternate["separate"] is True and alternate["source"] != body["source"], alternate
+    assert alternate["rows"] == body["rows"]
+    assert base_summary(page) == 4000
+
+    page.reload()
+    rows = open_exchange_workbook(page, different_hidden)
+    page.locator("#select-ready").click()
+    submit_exchange(page)
+    expect(rows.nth(0)).to_contain_text("가져온 거래")
+    expect(rows.nth(0).get_by_role("checkbox")).to_be_disabled()
+    expect(rows.nth(1).get_by_role("checkbox")).to_be_checked()
+    assert base_summary(page) == 4000
+    submit_exchange(page)
+    expect(page.locator("#preview")).to_be_hidden()
+    assert base_summary(page) == 13876
+
+    page.reload()
+    rows = open_exchange_workbook(page, original)
+    page.locator("#select-ready").click()
+    submit_exchange(page)
+    expect(rows.nth(0)).to_contain_text("가져온 거래")
+    expect(rows.nth(0).get_by_role("checkbox")).to_be_disabled()
+    expect(rows.nth(1).get_by_role("checkbox")).to_be_checked()
+    assert base_summary(page) == 13876
+    submit_exchange(page)
+    expect(page.locator("#preview")).to_be_hidden()
+    assert base_summary(page) == 16876
+
+    phone.goto(page.url)
+    phone_rows = open_exchange_workbook(phone, exchange_workbook(4321, "LOCAL_ONLY_UNSELECTED_C"))
+    phone.locator("#select-ready").click()
+    submit_exchange(phone)
+    expect(phone_rows.nth(0)).to_contain_text("중복 가능성")
+    expect(phone_rows.nth(0).get_by_role("checkbox")).not_to_be_checked()
+    expect(phone_rows.nth(1).get_by_role("checkbox")).to_be_checked()
+    assert base_summary(phone) == 16876
+    phone.get_by_role("link", name="가계부").click()
+
+    assert all(request.url.startswith(page.url.split("/tools/")[0] + "/") for request in requests)
+    page.remove_listener("request", observe_request)
     page.get_by_role("link", name="가계부").click()
     page.locator("#tools-nav").click()
     expect(page.locator("#import-result")).to_contain_text("1건을 가져왔습니다")
     page.once("dialog", lambda confirm: confirm.accept())
-    page.get_by_role("button", name="가져오기 되돌리기").click()
+    page.get_by_role("button", name="가져오기 되돌리기").first.click()
     expect(page.locator("#import-result")).to_contain_text("1건을 되돌렸습니다")
+    assert base_summary(page) == 13876
+
+
+def base_summary(page):
+    return page.request.get(urljoin(page.url, "/api/summary?month=2025-01")).json()["net_expense_krw"]
 
 
 def verify_planning(page, phone):
@@ -195,7 +357,7 @@ def verify(base):
             config["executable_path"] = chromium
         browser = playwright.chromium.launch(**config)
         try:
-            main = browser.new_context(viewport={"width": 1200, "height": 850})
+            main = browser.new_context(viewport={"width": 1200, "height": 850}, locale="en-US", timezone_id="America/Los_Angeles")
             page = main.new_page()
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -211,7 +373,8 @@ def verify(base):
             expect(page.locator("#invite-code")).to_be_visible()
             token = page.locator("#invite-code").input_value()
 
-            mobile = browser.new_context(viewport={"width": 375, "height": 812}, is_mobile=True, has_touch=True)
+            mobile = browser.new_context(viewport={"width": 375, "height": 812}, is_mobile=True,
+                                         has_touch=True, locale="ko-KR", timezone_id="Asia/Seoul")
             phone = mobile.new_page()
             phone.on("pageerror", lambda error: errors.append(str(error)))
             phone.goto(base)
@@ -269,7 +432,7 @@ def verify(base):
             expect(phone.locator("#out-total")).to_have_text("30,000원")
             page.locator("#tools-nav").click()
             expect(page.get_by_role("heading", name="엑셀 가져오기")).to_be_visible()
-            verify_exchange(page)
+            verify_exchange(page, phone)
             verify_planning(page, phone)
             verify_accounts(page, phone)
             assert not errors, errors
@@ -277,7 +440,7 @@ def verify(base):
             browser.close()
 
 
-def main():
+def main(verifier=verify, description="ledger, Excel, planning, family access and recovery"):
     with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -296,8 +459,8 @@ def main():
                         break
                 except OSError:
                     time.sleep(0.05)
-            verify(base)
-            print("PASS: Chromium desktop and mobile with real API (ledger, Excel, planning, family access and recovery)")
+            verifier(base)
+            print(f"PASS: Chromium desktop and mobile with real API ({description})")
         finally:
             server.terminate()
             server.wait(timeout=10)

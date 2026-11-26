@@ -1,32 +1,29 @@
-"""Household-scoped XLSX preview, selective import, reconciliation and export."""
+"""Household-scoped selected rows, import reconciliation, and XLSX export."""
 import csv
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import date
 from hashlib import sha256
 from io import BytesIO, StringIO
 import json
 import re
 import time
 from uuid import uuid4
-from zipfile import BadZipFile, ZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
-from openpyxl.utils.datetime import from_excel
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .auth import current_user
 from .monthly import Entry, monthly_totals
-from .storage import ENTRY_FIELDS, EntryFields, connection, insert_entry
+from .storage import PUBLIC_ENTRY, EntryFields, connection, insert_entry
 
 
 router = APIRouter(prefix='/api/exchange')
-MAX_FILE = 4 * 1024 * 1024
-MAX_INFLATED = 16 * 1024 * 1024
+MAX_REQUEST = 16 * 1024 * 1024
 MAX_ROWS = 3000
-MAX_COLS = 64
+SOURCE_PAGE_SIZE = 256
 PREVIEW_TTL = 20 * 60
 XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 LABELS = {
@@ -40,8 +37,6 @@ LABELS = {
 }
 KIND_LABELS = {'income':'수입', 'expense':'지출', 'refund':'환불', 'transfer':'이체',
                'card_payment':'카드대금납부'}
-KIND_MAP = {**{v:k for k,v in KIND_LABELS.items()}, **{k:k for k in KIND_LABELS}}
-REQUIRED = ('transaction_date', 'kind', 'account', 'amount_krw')
 
 
 def initialize(db):
@@ -70,122 +65,20 @@ def initialize(db):
         OR OLD.account IS NOT NEW.account OR OLD.counter_account IS NOT NEW.counter_account
         OR OLD.memo IS NOT NEW.memo OR OLD.deleted IS NOT NEW.deleted
     BEGIN UPDATE exchange_items SET changed=1 WHERE entry_id=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS exchange_mark_details_added AFTER INSERT ON entry_details
+    BEGIN UPDATE exchange_items SET changed=1 WHERE entry_id=NEW.entry_id; END;
+    CREATE TRIGGER IF NOT EXISTS exchange_mark_details_edited AFTER UPDATE ON entry_details
+    WHEN OLD.payer_id IS NOT NEW.payer_id OR OLD.merchant IS NOT NEW.merchant
+        OR OLD.tags_json IS NOT NEW.tags_json OR OLD.original_entry_id IS NOT NEW.original_entry_id
+    BEGIN UPDATE exchange_items SET changed=1 WHERE entry_id=NEW.entry_id; END;
+    CREATE TRIGGER IF NOT EXISTS exchange_mark_details_removed AFTER DELETE ON entry_details
+    BEGIN UPDATE exchange_items SET changed=1 WHERE entry_id=OLD.entry_id; END;
     """)
 
 
 def fingerprint(value):
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
     return sha256(encoded.encode('utf-8')).hexdigest()
-
-
-def header_mapping(columns, custom):
-    by_name = {c.replace(' ', '').casefold(): c for c in columns}
-    result = {}
-    for key, labels in LABELS.items():
-        if key in custom:
-            column = custom[key]
-            if column and column not in columns:
-                raise HTTPException(422, '지정한 열 제목이 시트에 없습니다.')
-        else:
-            column = next((by_name[label.replace(' ', '').casefold()] for label in (*labels, key)
-                           if label.replace(' ', '').casefold() in by_name), None)
-        if column:
-            if column in result.values():
-                raise HTTPException(422, '한 열을 두 항목에 연결할 수 없습니다.')
-            result[key] = column
-    return result
-
-
-def normalize(cells, positions, epoch):
-    values = {}
-    for field, index in positions.items():
-        cell = cells[index]
-        if cell.data_type in ('f', 'e'):
-            raise ValueError('수식 또는 오류 셀을 값으로 변환한 뒤 다시 시도하세요.')
-        values[field] = cell.value
-    raw_date = values['transaction_date']
-    if isinstance(raw_date, (int, float)) and not isinstance(raw_date, bool):
-        try:
-            raw_date = from_excel(raw_date, epoch)
-        except (ValueError, OverflowError):
-            raise ValueError('거래 날짜가 올바르지 않습니다.') from None
-    if isinstance(raw_date, datetime):
-        raw_date = raw_date.date()
-    if isinstance(raw_date, str):
-        raw_date = raw_date.strip().replace('.', '-').replace('/', '-')
-    amount = values['amount_krw']
-    if isinstance(amount, str) and re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)', amount.strip()):
-        amount = int(amount.strip().replace(',', ''))
-    if isinstance(amount, float) and amount.is_integer():
-        amount = int(amount)
-    kind = str(values['kind'] or '').strip().replace(' ', '').casefold()
-    fields = {f: str(values.get(f) or '').strip() for f in ('category','account','counter_account','memo')}
-    if 'category' not in positions and kind not in ('이체', 'transfer', '카드대금납부', 'card_payment'):
-        fields['category'] = '미분류'
-    fields.update(transaction_date=raw_date, amount_krw=amount, kind=KIND_MAP.get(kind, kind))
-    try:
-        return EntryFields.model_validate(fields).model_dump(mode='json')
-    except ValidationError as exc:
-        error = exc.errors(include_input=False)[0]
-        key = error['loc'][0] if error['loc'] else None
-        if key in LABELS:
-            raise ValueError(f"{LABELS[key][0]} 값을 확인하세요.") from None
-        raise ValueError('거래 종류와 분류, 출금·입금 자산을 확인하세요.') from None
-
-
-def parse_workbook(content, sheet_name, custom):
-    try:
-        with ZipFile(BytesIO(content)) as archive:
-            parts = archive.infolist()
-            if len(parts) > 512 or sum(p.file_size for p in parts) > MAX_INFLATED:
-                raise HTTPException(413, '압축 해제한 파일이 너무 큽니다. 시트를 나눠 주세요.')
-            if len({p.filename for p in parts}) != len(parts):
-                raise ValueError('duplicate ZIP members')
-            if any(part.filename.casefold().endswith('vbaproject.bin') for part in parts):
-                raise HTTPException(422, '매크로 없는 XLSX 파일을 선택하세요.')
-        book = load_workbook(BytesIO(content), read_only=True, data_only=False, keep_links=False)
-        try:
-            sheets = [ws.title for ws in book.worksheets if ws.sheet_state == 'visible']
-            if not sheets or (sheet_name is not None and sheet_name not in sheets):
-                raise HTTPException(422, '표시된 시트 중 하나를 선택하세요.')
-            sheet = book[sheet_name or sheets[0]]
-            if (sheet.max_row or 0) > MAX_ROWS + 1 or (sheet.max_column or 0) > MAX_COLS:
-                raise HTTPException(413, '시트 한도는 거래 3,000행, 64열입니다.')
-            # Some exporters under-report the sheet dimensions. Read within our own bounds.
-            sheet.reset_dimensions()
-            rows = sheet.iter_rows(max_col=MAX_COLS+1)
-            headers = next(rows, ())
-            names = [str(cell.value or '').strip() for cell in headers]
-            if names and names[-1]:
-                raise HTTPException(413, '시트 한도는 64열입니다.')
-            columns = [n for n in names if n]
-            if len(set(columns)) != len(columns):
-                raise HTTPException(422, '서로 다른 열 제목을 사용해 주세요.')
-            mapping = header_mapping(columns, custom)
-            missing = [k for k in REQUIRED if k not in mapping]
-            result = dict(sheets=sheets, sheet=sheet.title, columns=columns, mapping=mapping,
-                          missing=missing, preview_id=None, rows=[], totals={})
-            if missing:
-                return result
-            positions = {field: names.index(col) for field,col in mapping.items()}
-            for number, cells in enumerate(rows, start=2):
-                if number > MAX_ROWS+1:
-                    raise HTTPException(413, '시트 한도는 거래 3,000행입니다.')
-                if not any(c.value is not None for c in cells):
-                    continue
-                try:
-                    fields = normalize(cells, positions, book.epoch)
-                    result['rows'].append(dict(row=number, **fields, status='ready', message=''))
-                except ValueError as e:
-                    result['rows'].append(dict(row=number, status='error', message=str(e)))
-            return result
-        finally:
-            book.close()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        # openpyxl and its XML backend expose different errors for malformed OOXML.
-        raise HTTPException(422, '읽을 수 있는 XLSX 파일과 첫 행의 열 제목을 확인하세요.') from exc
 
 
 def imported_rows(db, household, source):
@@ -198,6 +91,17 @@ def imported_rows(db, household, source):
     }
 
 
+@router.get('/sources')
+def sources(after: str = Query('', pattern='^(?:[a-f0-9]{64})?$'),
+            user=Depends(current_user), db=Depends(connection)):
+    values = [row['source'] for row in db.execute("""
+        SELECT DISTINCT source FROM exchange_items
+        WHERE household_id=? AND source>? ORDER BY source LIMIT ?
+    """, (user['household_id'], after, SOURCE_PAGE_SIZE + 1))]
+    page = values[:SOURCE_PAGE_SIZE]
+    return {'sources': page, 'next': page[-1] if len(values) > SOURCE_PAGE_SIZE else None}
+
+
 def has_overlap(db, household, row):
     return db.execute("""
         SELECT 1 FROM entries WHERE household_id=? AND deleted=0
@@ -205,57 +109,65 @@ def has_overlap(db, household, row):
     """, (household, row['transaction_date'], row['kind'], row['amount_krw'], row['account'])).fetchone() is not None
 
 
-def prepare_preview(content, sheet, custom, user, db):
-    result = parse_workbook(content, sheet, custom)
-    if result['missing']:
-        return result
-    rows = result['rows']
-    valid = [row for row in rows if row['status'] != 'error']
-    if not valid:
-        return result
+class ImportRow(EntryFields):
+    row: int = Field(strict=True, ge=2, le=MAX_ROWS + 1)
+
+
+class ImportPreview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    source: str = Field(min_length=64, max_length=64, pattern='^[a-f0-9]+$')
+    rows: list[ImportRow] = Field(min_length=1, max_length=MAX_ROWS)
+    separate: StrictBool = False
+
+
+def prepare_preview(payload, user, db):
     household = user['household_id']
-    fields_by_row = {str(row['row']): {k: row[k] for k in ENTRY_FIELDS} for row in valid}
-    source = fingerprint(fields_by_row)
-    summary_entries = (Entry(household,date.fromisoformat(r['transaction_date']),r['kind'],r['amount_krw'])
-                       for r in valid)
-    result['totals'] = {m: asdict(t) for m,t in monthly_totals(summary_entries, household_id=household).items()}
+    fields_by_row = {str(row.row): row.model_dump(mode='json', exclude={'row'}) for row in payload.rows}
+    if len(fields_by_row) != len(payload.rows):
+        raise HTTPException(422, '선택한 행 번호가 중복됩니다.')
+    summary_entries = (
+        Entry(household, row.transaction_date, row.kind, row.amount_krw) for row in payload.rows
+    )
+    totals = {month: asdict(total) for month, total in
+              monthly_totals(summary_entries, household_id=household).items()}
     preview_id = uuid4().hex
     now = int(time.time())
+    results = []
     with db:
         db.execute('BEGIN IMMEDIATE')
-        imported = imported_rows(db, household, source)
-        for row in valid:
-            if row['row'] in imported:
-                row.update(status='duplicate', message='이 시트에서 이미 가져온 행입니다.')
-            elif has_overlap(db, household, row):
-                row.update(status='overlap', message='같은 날짜·자산·금액의 기존 거래가 있습니다.')
-            fields_by_row[str(row['row'])]['status'] = row['status']
+        imported = imported_rows(db, household, payload.source)
+        if not imported and not payload.separate and payload.source != fingerprint(fields_by_row):
+            raise HTTPException(422, '선택한 거래와 가져오기 지문이 일치하지 않습니다.')
+        for number, fields in fields_by_row.items():
+            status, message = 'ready', ''
+            if int(number) in imported:
+                status, message = 'duplicate', '이 시트에서 이미 가져온 행입니다.'
+            elif has_overlap(db, household, fields):
+                status, message = 'overlap', '같은 날짜·자산·금액의 기존 거래가 있습니다.'
+            fields['status'] = status
+            results.append(dict(row=int(number), status=status, message=message))
         db.execute('DELETE FROM exchange_previews WHERE expires_at<=?', (now,))
         db.execute("""DELETE FROM exchange_previews WHERE id IN
           (SELECT id FROM exchange_previews WHERE user_id=? ORDER BY rowid DESC LIMIT -1 OFFSET 3)""",
           (user['id'],))
         db.execute('INSERT INTO exchange_previews VALUES (?,?,?,?,?,?)', (
-            preview_id,household,user['id'],source,json.dumps(fields_by_row,ensure_ascii=False),now+PREVIEW_TTL))
-    result['preview_id'] = preview_id
-    return result
+            preview_id, household, user['id'], payload.source,
+            json.dumps(fields_by_row, ensure_ascii=False), now + PREVIEW_TTL))
+    return dict(preview_id=preview_id, rows=results, totals=totals)
 
 
 @router.post('/preview')
-async def preview(request: Request, sheet: str | None = Query(None, max_length=128),
-                  mapping: str = Query('{}', max_length=3000), db=Depends(connection), user=Depends(current_user)):
-    try:
-        custom = json.loads(mapping)
-    except ValueError:
-        raise HTTPException(422, '열 연결 형식을 확인하세요.') from None
-    if not isinstance(custom, dict) or set(custom).difference(LABELS) or not all(
-            isinstance(value,str) for value in custom.values()):
-        raise HTTPException(422, '열 연결 형식을 확인하세요.')
+async def preview(request: Request, db=Depends(connection), user=Depends(current_user)):
     content = bytearray()
     async for chunk in request.stream():
-        if len(content)+len(chunk) > MAX_FILE:
-            raise HTTPException(413, '4MB 이하의 XLSX 파일을 선택하세요.')
+        if len(content) + len(chunk) > MAX_REQUEST:
+            raise HTTPException(413, '선택한 거래 데이터가 너무 큽니다. 나누어 가져오세요.')
         content.extend(chunk)
-    return await run_in_threadpool(prepare_preview, bytes(content), sheet, custom, user, db)
+    try:
+        payload = ImportPreview.model_validate_json(content)
+    except ValidationError:
+        raise HTTPException(422, '선택한 거래의 날짜, 종류, 자산과 금액을 확인하세요.') from None
+    return await run_in_threadpool(prepare_preview, payload, user, db)
 
 
 class Selection(BaseModel):
@@ -331,12 +243,30 @@ def undo(batch_id: str, user=Depends(current_user), db=Depends(connection)):
     return {'removed':count}
 
 
+# Represent non-printable characters unsupported by Excel without losing the whole workbook.
+UNSUPPORTED_EXCEL_TEXT = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
 def export_rows(db, user):
-    yield [names[0] for names in LABELS.values()]
-    rows = db.execute('SELECT * FROM entries WHERE household_id=? AND deleted=0 ORDER BY transaction_date,id',
-                      (user['household_id'],))
+    detail_labels = {
+        'author_name': '작성자',
+        'payer_name': '결제자',
+        'merchant': '거래처',
+        'tags': '태그',
+        'id': '거래 ID',
+        'original_entry_id': '원거래 ID',
+    }
+    yield [names[0] for names in LABELS.values()] + list(detail_labels.values())
+    rows = db.execute(
+        PUBLIC_ENTRY + """
+        WHERE e.household_id=? AND e.deleted=0 ORDER BY e.transaction_date,e.id
+        """,
+        (user['household_id'],),
+    )
     for row in rows:
-        yield [KIND_LABELS[row[f]] if f=='kind' else row[f] for f in LABELS]
+        base = [KIND_LABELS[row[field]] if field == 'kind' else row[field] for field in LABELS]
+        values = base + [row[field] for field in detail_labels]
+        yield [UNSUPPORTED_EXCEL_TEXT.sub("�", value) if isinstance(value, str) else value for value in values]
 
 
 @router.get('/export.{fmt}')
@@ -344,10 +274,15 @@ def export(fmt: str, user=Depends(current_user), db=Depends(connection)):
     rows = export_rows(db,user)
     if fmt == 'csv':
         target = StringIO(newline='')
-        writer = csv.writer(target)
+        writer = csv.writer(target, quoting=csv.QUOTE_NONNUMERIC)
+        formula_prefixes = ('=', '+', '-', '@', '＝', '＋', '－', '＠')
         for row in rows:
-            writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(('=', '+', '-', '@')) else v
-                             for v in row])
+            writer.writerow([
+                "'" + value if isinstance(value, str) and (
+                    value.startswith(('\t', '\r', '\n')) or value.lstrip().startswith(formula_prefixes)
+                ) else value
+                for value in row
+            ])
         content = target.getvalue().encode('utf-8-sig')
         media = 'text/csv'
     elif fmt == 'xlsx':

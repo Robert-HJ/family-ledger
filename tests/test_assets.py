@@ -7,9 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
 
 from ledger.server import create_app
-
-
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "household-example.xlsx"
+from test_exchange import fixture_packet
 
 
 class AssetTests(unittest.TestCase):
@@ -96,8 +94,7 @@ class AssetTests(unittest.TestCase):
         self.assertNotIn("여비", self.assets("2026-11-30"))
 
     def test_imported_entries_show_both_transfer_legs_and_refund(self):
-        preview = self.owner.post("/api/exchange/preview", content=FIXTURE.read_bytes(),
-                                  headers={"content-type": "application/octet-stream"})
+        preview = self.owner.post("/api/exchange/preview", json=fixture_packet())
         self.assertEqual(preview.status_code, 200, preview.text)
         packet = preview.json()
         committed = self.owner.post("/api/exchange/commit", json={
