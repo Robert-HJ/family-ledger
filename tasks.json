@@ -69,7 +69,7 @@
   {
     "id": "details",
     "title": "거래 실제 결제자·거래처·태그와 연결 환불",
-    "state": "ready",
+    "state": "active",
     "needs": [
       "rules"
     ],
