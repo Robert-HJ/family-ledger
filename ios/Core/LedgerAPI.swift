@@ -9,6 +9,11 @@ struct HTTPFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
+enum HouseholdDeparture: Equatable {
+    case completed
+    case requiresSignIn
+}
+
 private final class RedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -80,6 +85,34 @@ final class LedgerAPI {
         return try decode(await data("auth/register", method: "POST", body: LedgerJSON.encoder.encode(body)))
     }
     func logout() async throws { _ = try await data("auth/logout", method: "POST") }
+
+    func leaveHousehold(password: String) async throws -> HouseholdDeparture {
+        struct Confirmation: Encodable {
+            let password: String
+            let confirm = true
+        }
+        let confirmation = try LedgerJSON.encoder.encode(Confirmation(password: password))
+        do {
+            _ = try await data("me/leave", method: "POST", body: confirmation)
+        } catch let failure as HTTPFailure where [400, 403, 409, 415, 422, 429].contains(failure.status) {
+            throw failure
+        } catch {
+            // The server may have accepted the request before the response was lost.
+            clearSessionCookie()
+            return .requiresSignIn
+        }
+        clearSessionCookie()
+        return .completed
+    }
+
+    func clearSessionCookie() {
+        let url = address.url.appendingPathComponent("api").appendingPathComponent("me")
+        guard let storage = session.configuration.httpCookieStorage else { return }
+        for cookie in storage.cookies(for: url) ?? [] where cookie.name == "family_session" {
+            storage.deleteCookie(cookie)
+        }
+    }
+
     func entries(month: String) async throws -> [LedgerEntry] {
         try decode(await data("entries", query: [URLQueryItem(name: "month", value: month)]))
     }

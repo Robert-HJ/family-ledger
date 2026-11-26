@@ -107,13 +107,20 @@ final class LedgerStore: ObservableObject {
         try await client.logout()
         user = nil
     }
+    func leaveHousehold(password: String) async throws {
+        guard let client else { return }
+        let departure = try await client.leaveHousehold(password: password)
+        user = nil
+        switch departure {
+        case .completed:
+            error = "가구에서 나왔습니다. 다시 참여하려면 새 초대 코드와 현재 비밀번호가 필요합니다."
+        case .requiresSignIn:
+            error = "가구 나가기 결과를 확인하지 못했습니다. 다시 로그인해 주세요. 이미 가구에서 나왔다면 새 초대 코드가 필요합니다."
+        }
+    }
     func forgetServer() {
         guard user == nil else { return }
-        if let client {
-            let cookieURL = client.address.url.appendingPathComponent("api/me")
-            let cookies = client.session.configuration.httpCookieStorage
-            for cookie in cookies?.cookies(for: cookieURL) ?? [] { cookies?.deleteCookie(cookie) }
-        }
+        client?.clearSessionCookie()
         client = nil
         UserDefaults.standard.removeObject(forKey: "ledger.server")
     }
@@ -213,6 +220,9 @@ struct SignInView: View {
                     .disabled(email.isEmpty || password.isEmpty || (mode == 1 && (name.isEmpty || (joining ? invite.isEmpty : household.isEmpty))))
                 }.disabled(busy)
                 Section {
+                    if let recoveryURL = client.address.recoveryURL {
+                        Link("계정 복구", destination: recoveryURL).disabled(busy)
+                    }
                     Button("서버 변경") { issue = nil; password = ""; store.forgetServer() }.disabled(busy)
                 } footer: { Text(client.address.url.absoluteString) }
             } else {

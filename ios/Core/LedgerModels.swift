@@ -22,6 +22,14 @@ struct LedgerMessage: LocalizedError {
 struct ServerAddress: Equatable {
     let url: URL
 
+    var recoveryURL: URL? {
+        guard url.scheme?.lowercased() == "https",
+              var recovery = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        recovery.path = "/tools/"
+        recovery.fragment = "recover"
+        return recovery.url
+    }
+
     init(_ input: String, allowLocalHTTP: Bool = false) throws {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidate = value.contains("://") ? value : "https://" + value

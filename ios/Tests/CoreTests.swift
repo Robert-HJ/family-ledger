@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import LedgerCore
 
@@ -12,6 +15,29 @@ final class CoreTests: XCTestCase {
         }
         XCTAssertNoThrow(try ServerAddress("http://localhost:8000", allowLocalHTTP: true))
         XCTAssertThrowsError(try ServerAddress("http://localhost:8000", allowLocalHTTP: false))
+    }
+
+    func testRecoveryLinkUsesSameHTTPSOriginAndNoCredentials() throws {
+        XCTAssertEqual(try ServerAddress("https://ledger.example.test:8443/").recoveryURL?.absoluteString,
+                       "https://ledger.example.test:8443/tools/#recover")
+        XCTAssertNil(try ServerAddress("http://localhost:8000", allowLocalHTTP: true).recoveryURL)
+    }
+
+    func testUnansweredDepartureEndsLocalSessionAndRequiresSignIn() async throws {
+        let address = try ServerAddress("https://ledger.example.test")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DroppedDepartureResponse.self]
+        let client = LedgerAPI(address: address, configuration: configuration)
+        let storage = try XCTUnwrap(client.session.configuration.httpCookieStorage)
+        for name in ["family_session", "other_cookie"] {
+            let cookie = try XCTUnwrap(HTTPCookie(properties: [
+                .domain: "ledger.example.test", .path: "/", .name: name, .value: "synthetic",
+            ]))
+            storage.setCookie(cookie)
+        }
+        let outcome = try await client.leaveHousehold(password: "synthetic password")
+        XCTAssertEqual(outcome, .requiresSignIn)
+        XCTAssertEqual(storage.cookies(for: address.url)?.map(\.name), ["other_cookie"])
     }
 
     func testKoreanDateAndYearBoundary() throws {
@@ -195,4 +221,13 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(body["amount_krw"] as? Int, 10000)
         XCTAssertEqual(body["client_id"] as? String, draft.clientId)
     }
+}
+
+private final class DroppedDepartureResponse: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+    }
+    override func stopLoading() {}
 }

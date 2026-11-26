@@ -215,6 +215,61 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertTrue(distantPresets.isEmpty)
     }
 
+    func testNativeMemberCanLeaveWithoutDeletingHistory() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let member = LedgerAPI(address: address, configuration: .ephemeral)
+        let secondDevice = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString
+        let password = "test-only-password"
+        _ = try await owner.register(email: "owner-\(suffix)@example.test", password: password,
+                                     name: "관리자", household: "가족 장부", invite: "")
+        let invite = try await owner.invite()
+        let email = "member-\(suffix)@example.test"
+        let profile = try await member.register(email: email, password: password,
+                                                name: "구성원", household: "", invite: invite)
+        _ = try await secondDevice.login(email: email, password: password)
+
+        var draft = EntryDraft(date: try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30")))
+        draft.amountText = "2800"
+        draft.account = "현금"
+        try await member.save(draft)
+        do {
+            _ = try await owner.leaveHousehold(password: password)
+            XCTFail("The owner left the household.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 409)
+        }
+        do {
+            _ = try await member.leaveHousehold(password: "incorrect password")
+            XCTFail("Departure accepted an incorrect password.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 403)
+        }
+        let signedIn = try await member.me()
+        XCTAssertEqual(signedIn.id, profile.id)
+
+        let outcome = try await member.leaveHousehold(password: password)
+        XCTAssertEqual(outcome, .completed)
+        XCTAssertFalse(member.session.configuration.httpCookieStorage?.cookies(for: address.url)?
+            .contains { $0.name == "family_session" } ?? true)
+        for device in [member, secondDevice] {
+            do {
+                _ = try await device.me()
+                XCTFail("An old session still worked after departure.")
+            } catch let failure as HTTPFailure {
+                XCTAssertEqual(failure.status, 401)
+            }
+        }
+        let members = try await owner.members()
+        XCTAssertFalse(members.contains { $0.id == profile.id })
+        let entries = try await owner.entries(month: "2026-11")
+        let retained = try XCTUnwrap(entries.first)
+        XCTAssertEqual(retained.authorId, profile.id)
+        XCTAssertEqual(retained.authorName, "구성원")
+        XCTAssertEqual(retained.amountKrw, 2800)
+    }
+
     private func integrationAddress() throws -> ServerAddress {
         guard let origin = ProcessInfo.processInfo.environment["LEDGER_IOS_TEST_ORIGIN"] else {
             throw XCTSkip("Set LEDGER_IOS_TEST_ORIGIN for the disposable local test server.")

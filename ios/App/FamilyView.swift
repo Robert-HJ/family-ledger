@@ -11,6 +11,8 @@ struct FamilyView: View {
     @State private var issue: String?
     @State private var busy = false
     @State private var copied = false
+    @State private var leavePassword = ""
+    @State private var confirmLeave = false
     var body: some View {
         NavigationStack {
             Form {
@@ -41,9 +43,27 @@ struct FamilyView: View {
                 Section("계정") {
                     Text(user.email)
                     Text(client.address.url.absoluteString).font(.footnote).foregroundStyle(.secondary)
+                    if let recoveryURL = client.address.recoveryURL {
+                        Link("계정 복구", destination: recoveryURL).disabled(busy)
+                    }
                     Button("로그아웃", role: .destructive) {
                         run { try await store.signOut(); dismiss() }
                     }.disabled(busy)
+                }
+                if user.role == "member" {
+                    Section("가구 나가기") {
+                        Text("기존 거래와 작성자 기록은 가족 장부에 남습니다. 모든 기기에서 로그아웃되고 복구 코드는 만료됩니다. 다시 참여하려면 새 초대 코드와 현재 비밀번호가 필요합니다.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        SecureField("현재 비밀번호", text: $leavePassword)
+                            .textContentType(.password)
+                        Button("이 가구 나가기", role: .destructive) { confirmLeave = true }
+                            .disabled(leavePassword.isEmpty)
+                    }.disabled(busy)
+                } else if user.role == "owner" {
+                    Section {
+                        Text("가구 관리자는 가구에서 나갈 수 없습니다.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
                 if busy { ProgressView() }
                 if let issue {
@@ -53,9 +73,28 @@ struct FamilyView: View {
                     }
                 }
             }.navigationTitle("가족 및 계정").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("닫기") { dismiss() }.disabled(busy)
+                    }
+                }
+                .confirmationDialog("이 가구에서 나갈까요?", isPresented: $confirmLeave, titleVisibility: .visible) {
+                    Button("가구 나가기", role: .destructive) {
+                        let password = leavePassword
+                        leavePassword = ""
+                        run {
+                            try await store.leaveHousehold(password: password)
+                            dismiss()
+                        }
+                    }
+                    Button("취소", role: .cancel) { leavePassword = "" }
+                } message: {
+                    Text("모든 기기에서 로그아웃됩니다.")
+                }
                 .task { run { members = try await client.members() } }
         }
+        .interactiveDismissDisabled(busy)
+        .onDisappear { leavePassword = "" }
     }
     private func run(_ operation: @escaping () async throws -> Void) {
         guard !busy else { return }
