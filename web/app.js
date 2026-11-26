@@ -21,15 +21,21 @@ function today() {
 }
 const transfer = kind => kind === "transfer" || kind === "card_payment";
 const state = {
-  me: null, month: today().slice(0, 7), entries: [], categories: [], view: "list", section: "ledger",
-  filterDate: "", filterCategory: "", edit: null, clientId: null, fetchId: 0, registration: false, session: 0
+  me: null, month: today().slice(0, 7), entries: [], categories: [], members: [], view: "list", section: "ledger",
+  filterDate: "", filterCategory: "", edit: null, openedEntry: null, refundSource: null, entryTags: [],
+  clientId: null, fetchId: 0, membersFetchId: 0, registration: false, session: 0
 };
 let saving = false;
+let monthRequest = null;
+let foregroundTimer = 0;
+let foregroundHandled = false;
+let entryOpener = null;
 function message(id, value) {
   text(id, value);
   shown(id, Boolean(value));
 }
 async function api(path, options = {}) {
+  const session = state.session;
   const method = options.method || "GET";
   const init = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
   if (method !== "GET") {
@@ -49,7 +55,7 @@ async function api(path, options = {}) {
   };
   const error = new Error(typeof json?.detail === "string" ? json.detail : (fallback[res.status] || "요청을 처리하지 못했습니다. 잠시 후 다시 시도하세요."));
   error.status = res.status;
-  if (res.status === 401 && state.me && !path.startsWith("auth/")) {
+  if (res.status === 401 && state.me && session === state.session && !path.startsWith("auth/")) {
     resetSession();
     message("auth-error", "로그인이 만료됐습니다. 다시 로그인해 주세요.");
   }
@@ -59,9 +65,11 @@ function showAuth() {
   shown("loading", false); shown("workspace", false); shown("main-nav", false); shown("logout", false); shown("auth", true);
 }
 function resetSession() {
-  state.session++; state.fetchId++; state.me = null; state.entries = []; state.categories = [];
+  state.session++; state.fetchId++; state.me = null; state.entries = []; state.categories = []; state.members = [];
   state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; state.filterDate = ""; state.filterCategory = "";
-  state.edit = null; state.clientId = null;
+  state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
+  monthRequest = null; entryOpener = null;
+  resetForegroundRefresh();
   $("entry-list").replaceChildren(); $("category-list").replaceChildren(); $("calendar-grid").replaceChildren(); $("members").replaceChildren();
   $("invite-code").value = ""; shown("invite-panel", false); $("entry-form").reset();
   if ($("entry-dialog").open) $("entry-dialog").close();
@@ -93,6 +101,7 @@ async function enter(me) {
   showLedgerNav(true);
   $("kind-filter").value = ""; $("search").value = ""; setView("list"); message("notice", "");
   api("categories").then(value => { if (session === state.session && Array.isArray(value)) { state.categories = value; entryFields(); } }).catch(() => {});
+  fetchMembers().catch(() => {});
   await loadMonth();
   if (session === state.session) await openLinkedPreset(session);
 }
@@ -134,26 +143,66 @@ $("month").addEventListener("change", () => changeMonth($("month").value));
 $("prev-month").addEventListener("click", () => nudge(-1));
 $("next-month").addEventListener("click", () => nudge(1));
 $("current-month").addEventListener("click", () => changeMonth(today().slice(0, 7)));
-$("refresh").addEventListener("click", loadMonth);
+$("refresh").addEventListener("click", () => {
+  if (monthRequest?.month !== state.month) loadMonth();
+});
 function clearFocus() { state.filterDate = ""; state.filterCategory = ""; }
-async function loadMonth() {
-  const id = ++state.fetchId;
-  setPeriodLabel(); message("workspace-error", "");
-  state.entries = []; renderViews(true);
-  for (const key of ["out-total","in-total","transfer-total"]) text(key, "—");
+async function loadMonth({quiet = false} = {}) {
+  const request = {id: ++state.fetchId, month: state.month};
+  monthRequest = request;
+  if (!quiet) {
+    setPeriodLabel(); message("workspace-error", "");
+    state.entries = []; renderViews(true);
+    for (const key of ["out-total","in-total","transfer-total"]) text(key, "—");
+  }
   try {
-    const qs = "?month=" + encodeURIComponent(state.month);
+    const qs = "?month=" + encodeURIComponent(request.month);
     const [entries, summary] = await Promise.all([api("entries" + qs), api("summary" + qs)]);
-    if (id !== state.fetchId) return;
-    state.entries = entries.slice().sort((a,b) => b.transaction_date.localeCompare(a.transaction_date));
+    if (request.id !== state.fetchId || (quiet && state.section !== "ledger")) return;
+    entries.sort((a,b) => b.transaction_date.localeCompare(a.transaction_date));
     text("out-total", won(summary.net_expense_krw)); text("in-total", won(summary.income_krw)); text("transfer-total", won(summary.transfers_krw));
+    if (quiet && $("workspace-error").hidden && JSON.stringify(entries) === JSON.stringify(state.entries)) return;
+    state.entries = entries;
+    message("workspace-error", "");
+    const focused = document.activeElement;
     renderViews(false);
+    if (quiet) restoreLedgerFocus(focused);
   } catch(err) {
-    if (id === state.fetchId && state.me) {
+    if (!quiet && request.id === state.fetchId && state.me) {
       renderViews(true); text("entry-list","거래를 불러오지 못했습니다."); message("workspace-error", err.message);
     }
+  } finally {
+    if (monthRequest === request) monthRequest = null;
   }
 }
+function restoreLedgerFocus(previous) {
+  if (!previous?.id || previous.isConnected || !state.me || state.section !== "ledger") return;
+  const fallback = document.querySelector('[data-view][aria-pressed="true"]');
+  ($(previous.id) || fallback)?.focus({preventScroll: true});
+}
+function canRefreshOnReturn() {
+  return state.me && state.section === "ledger" && document.visibilityState === "visible";
+}
+function resetForegroundRefresh() {
+  foregroundHandled = false;
+  clearTimeout(foregroundTimer);
+  foregroundTimer = 0;
+}
+function refreshOnReturn() {
+  if (foregroundHandled || !canRefreshOnReturn()) return;
+  foregroundHandled = true;
+  foregroundTimer = setTimeout(() => {
+    foregroundTimer = 0;
+    if (!canRefreshOnReturn() || saving || monthRequest?.month === state.month) return;
+    loadMonth({quiet: true});
+  }, 120);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshOnReturn();
+  else resetForegroundRefresh();
+});
+window.addEventListener("blur", resetForegroundRefresh);
+window.addEventListener("focus", refreshOnReturn);
 function setView(view) {
   if (view !== state.view && (view === "calendar" || state.view === "calendar")) clearFocus();
   state.view = view;
@@ -183,20 +232,29 @@ function dateTitle(iso) {
   const date = new Date(iso + "T12:00:00Z");
   return new Intl.DateTimeFormat("ko-KR",{month:"long",day:"numeric",weekday:"short",timeZone:"Asia/Seoul"}).format(date);
 }
+function entryTitle(item) {
+  return item.memo || item.merchant || (transfer(item.kind) ? kindNames[item.kind] : item.category) || kindNames[item.kind];
+}
 function entryRow(item) {
   const editable = item.author_id === state.me?.id;
-  const row = el(editable ? "button" : "div", undefined, `entry-row ${item.kind}${editable ? " edit" : ""}`);
+  const canOpen = editable || item.kind === "expense";
+  const row = el(canOpen ? "button" : "div", undefined, `entry-row ${item.kind}${editable ? " edit" : ""}`);
   const kind = el("span", kindNames[item.kind], "entry-kind");
   const details = el("span",undefined,"entry-details");
   const route = transfer(item.kind) ? [item.account, item.counter_account].filter(Boolean).join(" → ") : item.account;
-  const title = item.memo || item.category || route || kindNames[item.kind];
-  const meta = el("span", [item.memo && item.category, route, item.author_name].filter(Boolean).join(" · "), "entry-meta");
+  const title = entryTitle(item);
+  const payer = item.payer_id && item.payer_id !== item.author_id && item.payer_name ? `결제 ${item.payer_name}` : "";
+  const tags = (item.tags ?? []).map(tag => `#${tag}`).join(" ");
+  const meta = el("span", [title !== item.category && !transfer(item.kind) && item.category,
+    title !== item.merchant && item.merchant, route, item.author_name, payer, tags, item.original_entry_id && "연결 환불"
+  ].filter(Boolean).join(" · "), "entry-meta");
   const amount = el("span", won(item.amount_krw), "entry-value");
   details.append(el("span", title, "entry-title"), meta);
   row.append(kind, details, amount);
-  if (editable) {
+  if (canOpen) {
+    row.id = `ledger-entry-${item.id}`;
     row.type = "button";
-    row.setAttribute("aria-label", `${title} 수정`);
+    row.setAttribute("aria-label", `${title} ${editable ? "수정" : "보기"}`);
     for (const [suffix, part] of [["kind", kind], ["meta", meta], ["amount", amount]]) part.id = `entry-${item.id}-${suffix}`;
     row.setAttribute("aria-describedby", `${kind.id} ${meta.id} ${amount.id}`);
     row.addEventListener("click", () => openEntry(item));
@@ -212,7 +270,9 @@ function renderList() {
   const filtered = state.entries.filter(item => (!kind || item.kind === kind)
     && (!state.filterDate || state.filterDate === item.transaction_date)
     && (!state.filterCategory || ((item.kind === "expense" || item.kind === "refund") && item.category === state.filterCategory))
-    && (!needle || [item.category,item.account,item.counter_account,item.memo,item.author_name,item.amount_krw].some(v => String(v??"").toLocaleLowerCase().includes(needle))));
+    && (!needle || [item.category, item.account, item.counter_account, item.memo, item.author_name, item.amount_krw,
+      item.merchant, item.payer_name, ...(item.tags ?? []).map(tag => `#${tag}`)
+    ].some(value => String(value ?? "").toLocaleLowerCase().includes(needle))));
   if (!filtered.length) {
     root.append(empty(state.filterDate ? "이날 기록한 거래가 없습니다."
       : focus || kind || needle ? "조건에 맞는 거래가 없습니다." : "이번 달에 기록한 거래가 없습니다."));
@@ -258,6 +318,7 @@ function renderCalendar() {
   for (let n=1; n<=days; n++) {
     const date = state.month + "-" + String(n).padStart(2,"0"), data = counts.get(date);
     const button = el("button",undefined,"day-button" + (date===currentDate ? " today" : "")); button.type = "button";
+    button.id = `ledger-day-${date}`;
     const label = [dateTitle(date), data ? `거래 ${data.count}건` : "거래 없음"];
     if (data?.income) label.push(`수입 ${won(data.income)}`);
     if (data?.expense) label.push(`순지출 ${won(data.expense)}`);
@@ -284,6 +345,7 @@ function renderCategories() {
   const max = Math.max(1,...[...totals.values()].map(v=>Math.abs(v)));
   for (const [name, amount] of [...totals].sort((a,b)=>b[1]-a[1])) {
     const button = el("button",undefined,"category-row"); button.type = "button";
+    button.id = `ledger-category-${name}`;
     const bar = el("progress"); bar.max=max; bar.value=Math.abs(amount); bar.setAttribute("aria-hidden","true");
     button.append(el("span",name),el("strong",won(amount)),bar); button.addEventListener("click",()=>focusCategory(name)); root.append(button);
   }
@@ -325,36 +387,150 @@ async function openLinkedPreset(session) {
   }
 }
 
+function updatePayerOptions(selected = $("entry-payer").value) {
+  const payer = $("entry-payer");
+  const origin = state.refundSource;
+  const item = state.openedEntry;
+  const linked = Boolean(origin || item?.original_entry_id);
+  let defaultName = `나 (${state.me.name})`;
+  if (linked) {
+    const originPayer = origin?.payer_name || origin?.author_name;
+    defaultName = originPayer ? `원거래 결제자 (${originPayer})` : "원거래 결제자";
+  }
+  const choices = [new Option(defaultName, "")];
+  const members = state.members.filter(member => member.id !== state.me.id);
+  if (linked) choices.push(new Option(`${state.me.name} (나)`, state.me.id));
+  for (const member of members) choices.push(new Option(member.name, member.id));
+  if (item?.payer_id && item.payer_id !== state.me.id && !choices.some(choice => choice.value === item.payer_id)) {
+    choices.push(new Option(item.payer_name || "기존 결제자", item.payer_id));
+  }
+  payer.replaceChildren(...choices);
+  payer.value = choices.some(choice => choice.value === selected) ? selected : "";
+}
+
+function draftTags() {
+  const typed = $("entry-tag").value.split(",").map(tag => tag.trim().replace(/^#/, "").trim()).filter(Boolean);
+  const tags = [...new Set([...state.entryTags, ...typed])];
+  if (tags.length > 10 || tags.some(tag => [...tag].length > 40)) {
+    $("entry-extra").open = true;
+    $("entry-tag").focus();
+    throw new Error("태그는 10개까지, 각 태그는 40자까지 입력할 수 있습니다.");
+  }
+  return tags;
+}
+
+function renderTags(readOnly = $("entry-fields").disabled) {
+  const tags = state.entryTags.map((tag, index) => {
+    const pill = el(readOnly ? "span" : "button", `#${tag}${readOnly ? "" : " ×"}`, "entry-tag");
+    if (!readOnly) {
+      pill.type = "button";
+      pill.setAttribute("aria-label", `${tag} 태그 삭제`);
+      pill.addEventListener("click", () => {
+        state.entryTags.splice(index, 1);
+        renderTags();
+        $("entry-tag").focus();
+      });
+    }
+    return pill;
+  });
+  $("entry-tags").replaceChildren(...tags);
+}
+
+function addTags() {
+  message("entry-error", "");
+  try {
+    state.entryTags = draftTags();
+    $("entry-tag").value = "";
+    renderTags();
+    $("entry-tag").focus();
+  } catch (error) { message("entry-error", error.message); }
+}
+
+function populateEntry(item, preset, origin) {
+  const readOnly = Boolean(item && item.author_id !== state.me.id);
+  const linked = Boolean(origin || item?.original_entry_id);
+  state.edit = readOnly ? null : item;
+  state.openedEntry = item;
+  state.refundSource = origin;
+  state.entryTags = [...(item?.tags ?? preset?.tags ?? [])];
+  state.clientId = item ? null : clientId();
+  $("entry-form").reset();
+  text("dialog-title", origin ? "부분 환불 기록" : readOnly ? "거래 보기" : item ? "거래 수정" : "거래 입력");
+  text("save-entry", item ? "변경 저장" : "저장");
+  shown("save-entry", !readOnly);
+  shown("delete-entry", Boolean(state.edit));
+  shown("entry-refund", item?.kind === "expense");
+  message("entry-error", "");
+  message("entry-link", origin ? `원거래 ${origin.transaction_date} · ${entryTitle(origin)} · ${won(origin.amount_krw)}`
+    : linked ? "원거래에 연결된 환불" : "");
+
+  const fields = item || preset || origin;
+  $("entry-fields").disabled = readOnly;
+  $("entry-kind").value = origin ? "refund" : fields?.kind || "expense";
+  $("entry-kind").disabled = linked;
+  const date = today();
+  const defaultDate = state.filterDate || (date.startsWith(state.month) ? date : `${state.month}-01`);
+  const refundDate = origin ? (state.filterDate >= origin.transaction_date ? state.filterDate : date) : "";
+  $("entry-date").min = origin?.transaction_date || "";
+  $("entry-date").value = origin ? (refundDate < origin.transaction_date ? origin.transaction_date : refundDate)
+    : item?.transaction_date || defaultDate;
+  $("entry-category").readOnly = linked;
+  $("entry-account").readOnly = linked;
+  $("entry-category").value = fields?.category || "";
+  $("entry-amount").value = origin ? "" : fields?.amount_krw ?? "";
+  $("entry-account").value = fields?.account || "";
+  $("entry-counter").value = fields?.counter_account || "";
+  $("entry-memo").value = origin ? "" : fields?.memo || "";
+  $("entry-merchant").value = origin ? "" : fields?.merchant || "";
+  const hasDetails = Boolean($("entry-merchant").value || state.entryTags.length || (item?.payer_id && item.payer_id !== item.author_id));
+  shown("entry-extra", !readOnly || hasDetails);
+  $("entry-extra").open = hasDetails;
+  shown("entry-tag", !readOnly);
+  shown("add-tag", !readOnly);
+  updatePayerOptions(item?.payer_id || preset?.payer_id || "");
+  renderTags(readOnly);
+  entryFields();
+}
+
 function openEntry(item = null, preset = null) {
   if (!state.me || saving || $("entry-dialog").open) return;
-  state.edit = item; state.clientId = item ? null : clientId(); $("entry-form").reset();
-  text("dialog-title",item ? "거래 수정" : "거래 입력"); text("save-entry",item ? "변경 저장" : "저장");
-  shown("delete-entry", Boolean(item)); message("entry-error","");
-  const fields = item || preset;
-  $("entry-kind").value = fields?.kind || "expense";
-  const date = today();
-  $("entry-date").value = item?.transaction_date || state.filterDate || (date.startsWith(state.month) ? date : state.month+"-01");
-  $("entry-category").value = fields?.category || "";
-  $("entry-amount").value = fields?.amount_krw ?? "";
-  $("entry-account").value = fields?.account || "";
-  $("entry-counter").value = fields?.counter_account || ""; $("entry-memo").value = fields?.memo || "";
-  entryFields(); $("entry-dialog").showModal();
+  entryOpener = document.activeElement;
+  populateEntry(item, preset, null);
+  $("entry-dialog").showModal();
   if (!item) $("entry-amount").focus();
+  fetchMembers().catch(() => {});
 }
+
+$("entry-refund").addEventListener("click", () => {
+  if (saving || state.openedEntry?.kind !== "expense") return;
+  populateEntry(null, null, state.openedEntry);
+  $("entry-amount").focus();
+});
+$("add-tag").addEventListener("click", addTags);
+$("entry-tag").addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  addTags();
+});
 $("entry-kind").addEventListener("change",entryFields);
 $("new-entry").addEventListener("click",()=>openEntry());
 $("close-dialog").addEventListener("click",()=>{ if (!saving) $("entry-dialog").close(); });
 $("entry-dialog").addEventListener("cancel",e=>{ if (saving) e.preventDefault(); });
+$("entry-dialog").addEventListener("close", () => {
+  restoreLedgerFocus(entryOpener);
+  entryOpener = null;
+});
 function setSaving(value) {
   saving=value;
-  for (const id of ["save-entry","delete-entry","close-dialog"]) $(id).disabled=value;
+  for (const id of ["save-entry","delete-entry","close-dialog","entry-refund"]) $(id).disabled=value;
 }
 $("entry-form").addEventListener("submit",async e=>{
-  e.preventDefault(); if (saving) return; message("entry-error","");
+  e.preventDefault(); if (saving || $("entry-fields").disabled) return; message("entry-error","");
   const kind = $("entry-kind").value, isTransfer = transfer(kind);
   const amount = Number($("entry-amount").value.replaceAll(",",""));
   const account = $("entry-account").value.trim(), counter = $("entry-counter").value.trim();
   if (!Number.isSafeInteger(amount) || amount <= 0) { message("entry-error","금액은 1원 이상의 정수로 입력해 주세요."); return; }
+  if (state.refundSource && amount > state.refundSource.amount_krw) { message("entry-error", "환불 금액은 원거래 금액 이하여야 합니다."); return; }
   if (!account || (!isTransfer && !$("entry-category").value.trim()) || (isTransfer && !counter)) { message("entry-error","분류와 결제수단, 이체 자산을 확인해 주세요."); return; }
   if (isTransfer && account===counter) { message("entry-error","서로 다른 두 자산을 선택하세요."); return; }
   const body = {
@@ -362,6 +538,17 @@ $("entry-form").addEventListener("submit",async e=>{
     account, counter_account: isTransfer ? counter : null, memo: $("entry-memo").value.trim()
   };
   const editing = Boolean(state.edit);
+  const merchant = $("entry-merchant").value.trim();
+  const payerId = $("entry-payer").value;
+  let tags;
+  try { tags = draftTags(); }
+  catch (error) { message("entry-error", error.message); return; }
+  if (merchant !== (state.edit?.merchant ?? "")) body.merchant = merchant;
+  if (JSON.stringify(tags) !== JSON.stringify(state.edit?.tags ?? [])) body.tags = tags;
+  const previousPayer = state.edit?.payer_id;
+  const previousDefault = previousPayer === state.me.id && !state.edit?.original_entry_id;
+  if (payerId !== (previousDefault ? "" : previousPayer ?? "")) body.payer_id = payerId || null;
+  if (state.refundSource) body.original_entry_id = state.refundSource.id;
   if (!editing) body.client_id = state.clientId;
   setSaving(true);
   try {
@@ -369,7 +556,7 @@ $("entry-form").addEventListener("submit",async e=>{
     $("entry-dialog").close(); state.month=body.transaction_date.slice(0,7); clearFocus();
     if (state.view === "calendar") state.filterDate = body.transaction_date;
     $("search").value=""; $("kind-filter").value="";
-    message("notice",editing?"거래를 수정했습니다.":"거래를 저장했습니다.");
+    message("notice", editing ? "거래를 수정했습니다." : state.refundSource ? "부분 환불을 기록했습니다." : "거래를 저장했습니다.");
     await loadMonth();
   } catch(err) { message("entry-error",err.message); }
   finally { setSaving(false); }
@@ -402,12 +589,21 @@ function switchSection(name) {
 }
 $("ledger-nav").addEventListener("click",()=>switchSection("ledger"));
 $("members-nav").addEventListener("click",()=>switchSection("family"));
+async function fetchMembers() {
+  const session = state.session;
+  const request = ++state.membersFetchId;
+  const members = await api("members");
+  if (session !== state.session || request !== state.membersFetchId) return;
+  state.members = members;
+  if ($("entry-dialog").open) updatePayerOptions();
+  return members;
+}
 async function loadMembers() {
   const session=state.session;
   shown("create-invite",state.me?.role==="owner"); text("members","불러오는 중…");
   try {
-    const members=await api("members");
-    if (session!==state.session || state.section!=="family") return;
+    const members = await fetchMembers();
+    if (!members || session !== state.session || state.section !== "family") return;
     const ul = $("members"); ul.replaceChildren();
     for (const person of members) {
       const li=el("li"); li.append(el("strong",person.name),el("span",(person.role==="owner"?"관리자":"구성원")+(String(person.id)===String(state.me.id)?" · 나":""),"entry-meta")); ul.append(li);

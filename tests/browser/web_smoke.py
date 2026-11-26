@@ -322,7 +322,7 @@ def verify_accounts(page, phone):
     tools_tab(phone, "계정·가족")
     expect(phone.locator("#members-list")).to_contain_text("둘째")
     expect(phone.get_by_role("button", name="접근 해제")).to_have_count(0)
-    phone.get_by_label("현재 비밀번호").fill("Test-only-password")
+    phone.locator("#code-form").get_by_label("현재 비밀번호").fill("Test-only-password")
     phone.get_by_role("button", name="복구 코드 발급").click()
     expect(phone.locator("#new-code")).not_to_be_empty()
     code = phone.locator("#new-code").inner_text()

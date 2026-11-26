@@ -150,8 +150,8 @@ small, .muted { color: var(--muted); }
   background: var(--surface);
   border-bottom: 1px solid var(--rule);
 }
-.entry-row.edit:hover { background: #f8f2eb; }
-.entry-row.edit:focus-visible { position: relative; outline-offset: -2px; }
+button.entry-row:hover { background: #f8f2eb; }
+button.entry-row:focus-visible { position: relative; outline-offset: -2px; }
 .entry-kind { color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .entry-details { min-width: 0; overflow-wrap: anywhere; }
 .entry-title { display: block; font-weight: 680; font-size: 15px; }
@@ -193,10 +193,20 @@ body:has(dialog[open]) { overflow: hidden; }
 .close { height: 44px; width: 44px; line-height: 1; font-size: 23px; border-radius: 5px; }
 .close:hover { background: var(--soft); }
 .entry-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+fieldset.entry-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .entry-fields .field { margin-bottom: 12px; }
 .two { grid-column: 1/-1; }
 .amount-field input { font-size: 29px; font-weight: 720; font-variant-numeric: tabular-nums; }
-.dialog-actions { margin-top: 2px; gap: 10px; }
+.link-note { margin-bottom: 12px; padding: 8px 10px; background: var(--soft); overflow-wrap: anywhere; }
+.entry-fields :is(input,select):disabled, .entry-fields input:read-only { opacity: 1; background: var(--soft); }
+.entry-extra { margin-bottom: 9px; border-top: 1px solid var(--line); }
+.entry-extra summary { min-height: 44px; padding-block: 10px; color: var(--muted); cursor: pointer; }
+.tag-editor { display: flex; gap: 6px; }
+.tag-editor input { flex: 1; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.entry-tag { min-height: 44px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); color: var(--muted); overflow-wrap: anywhere; }
+span.entry-tag { min-height: 0; }
+.dialog-actions { margin-top: 2px; gap: 8px; flex-wrap: wrap; }
 #save-entry { margin-left: auto; min-width: 95px; }
 @media (max-width: 650px) {
   .wrap { width: calc(100% - 32px); }

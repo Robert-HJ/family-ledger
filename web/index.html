@@ -77,7 +77,7 @@
         <section id="calendar-area" aria-label="월별 거래 달력" hidden><div id="calendar-grid" class="calendar"></div></section>
         <section id="ledger-list" aria-label="거래 내역">
           <div class="list-filters" id="list-filters">
-            <input id="search" class="search" type="search" aria-label="거래 검색" placeholder="분류, 메모, 결제수단, 작성자 검색">
+            <input id="search" class="search" type="search" aria-label="거래 검색" placeholder="거래처, 태그, 결제자, 메모 검색">
             <select id="kind-filter" aria-label="거래 종류 선택"><option value="">모든 거래</option><option value="expense">지출</option><option value="income">수입</option><option value="refund">환불</option><option value="transfer">이체</option><option value="card_payment">카드대금 납부</option></select>
           </div>
           <div id="date-filter" hidden><button class="chip" id="clear-date" type="button"></button></div>
@@ -99,17 +99,26 @@
   <dialog id="entry-dialog" aria-labelledby="dialog-title">
     <form id="entry-form" autocomplete="off">
       <div class="dialog-head"><h2 id="dialog-title">거래 입력</h2><button class="close" id="close-dialog" type="button" aria-label="닫기">×</button></div>
-      <div class="entry-fields">
+      <p id="entry-link" class="link-note" hidden></p>
+      <fieldset id="entry-fields" class="entry-fields">
         <div class="field two amount-field"><label for="entry-amount">금액 (원)</label><input id="entry-amount" required type="text" inputmode="numeric" pattern="[0-9,]+" placeholder="0" maxlength="18" autofocus></div>
         <div class="field"><label for="entry-kind">거래 종류</label><select id="entry-kind" required><option value="expense">지출</option><option value="income">수입</option><option value="refund">환불</option><option value="transfer">계좌 간 이체</option><option value="card_payment">카드대금 납부</option></select></div>
         <div class="field"><label for="entry-date">날짜</label><input id="entry-date" required type="date"></div>
-        <div class="field" id="category-field"><label for="entry-category">분류</label><input id="entry-category" list="categories" required maxlength="64"><datalist id="categories"></datalist></div>
-        <div class="field"><label for="entry-account" id="account-label">결제수단</label><input id="entry-account" list="accounts" required maxlength="64" placeholder="예: 생활비 카드"><datalist id="accounts"></datalist></div>
-        <div class="field" id="counter-field" hidden><label for="entry-counter">받는 자산</label><input id="entry-counter" list="accounts" maxlength="64"></div>
-        <div class="field two"><label for="entry-memo">메모 <small>선택</small></label><input id="entry-memo" maxlength="240" placeholder="예: 주말 장보기"></div>
-      </div>
+        <div class="field" id="category-field"><label for="entry-category">분류</label><input id="entry-category" list="categories" required maxlength="100"><datalist id="categories"></datalist></div>
+        <div class="field"><label for="entry-account" id="account-label">결제수단</label><input id="entry-account" list="accounts" required maxlength="100" placeholder="예: 생활비 카드"><datalist id="accounts"></datalist></div>
+        <div class="field" id="counter-field" hidden><label for="entry-counter">받는 자산</label><input id="entry-counter" list="accounts" maxlength="100"></div>
+        <div class="field two"><label for="entry-memo">메모 <small>선택</small></label><input id="entry-memo" maxlength="1000" placeholder="예: 주말 장보기"></div>
+        <details class="two entry-extra" id="entry-extra">
+          <summary>거래 상세</summary>
+          <div class="entry-fields">
+            <div class="field"><label for="entry-merchant">거래처</label><input id="entry-merchant" maxlength="100"></div>
+            <div class="field"><label for="entry-payer">결제자</label><select id="entry-payer"></select></div>
+            <div class="field two"><label for="entry-tag">태그</label><div class="tag-editor"><input id="entry-tag" placeholder="쉼표로 구분해 입력" maxlength="410"><button class="secondary" type="button" id="add-tag">추가</button></div><div id="entry-tags" class="tag-list"></div></div>
+          </div>
+        </details>
+      </fieldset>
       <p class="form-error" id="entry-error" role="alert" hidden></p>
-      <div class="dialog-actions"><button id="delete-entry" class="danger" type="button" hidden>거래 삭제</button><button id="save-entry" class="primary">저장</button></div>
+      <div class="dialog-actions"><button id="delete-entry" class="danger" type="button" hidden>거래 삭제</button><button id="entry-refund" class="secondary" type="button" hidden>부분 환불 기록</button><button id="save-entry" class="primary">저장</button></div>
     </form>
   </dialog>
 </body>
