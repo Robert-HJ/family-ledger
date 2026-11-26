@@ -1,0 +1,13 @@
+name: iPhone simulator build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check ledger client
+        run: swift test --package-path ios
+      - name: Build the iPhone app without signing
+        run: xcodebuild -project ios/HouseholdLedger.xcodeproj -scheme HouseholdLedger -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

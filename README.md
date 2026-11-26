@@ -1,7 +1,29 @@
 # 가족 가계부
 
-가족이 각자 아이폰과 웹으로 같은 가계부를 쓰도록 새로 개발하는 저장소다. Realbyte 편한가계부의 기본 기능과 입력 흐름을 기준으로 삼는다. Sure는 추가 기능 아이디어를 얻을 때 참고한다. “가계부 만들어줘” 또는 “이어서 해”라고 요청하면 주담당이 저장된 진행 상태와 작업 규칙을 읽고 이어간다.
+여러 가구원이 로그인해 각자의 거래를 입력하고 웹과 아이폰에서 같은 장부를 보는 한국어 가계부다. 기본 기능과 입력 흐름은 편한가계부를 참고해 자체 개발한다. Sure는 추가 기능을 검토할 때 참고한다.
 
-개발 환경과 GitHub 비공개 저장소를 연결하면 작업 브랜치와 자동 검사 결과를 원격에도 보관할 수 있다. 비용, 운영 배포, 실데이터 이전이나 가족이 볼 수 있는 정보의 범위는 사용자에게 권장안과 함께 확인한다.
+## 웹 실행
 
-현재 준비된 것은 개발과 검증을 시작하기 위한 구성이다. 가계부 운영 주소와 아이폰 배포 상태는 [진행 기록](STATUS.md)에 남긴다.
+Python 3.12에서 다음 명령을 실행한 뒤 브라우저에서 http://127.0.0.1:3000 을 연다. 가입할 때 가상 가족을 만들고, 가족 메뉴에서 다른 구성원을 초대할 수 있다. 아래 개발용 서버는 이 컴퓨터에서만 접속할 수 있다.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+mkdir -p .local
+LEDGER_DB="$PWD/.local/development.sqlite3" LEDGER_INSECURE_DEV=1 python -m uvicorn ledger.server:app --host 127.0.0.1 --port 3000
+```
+
+[가상 엑셀 장부](fixtures/household-example.xlsx)로 이관과 월별 합계를 확인할 수 있다. 개발·자동 검사에는 가상 거래를 쓴다. 개인 원본 장부를 저장소에 포함하지 않는다.
+
+## 개발과 검증
+
+```sh
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests -v
+python tools/queue.py
+```
+
+실제 웹 화면 검사는 Playwright와 Chromium을 사용한다. `python -m pip install playwright`, `python -m playwright install chromium` 후 `python tests/browser/web_smoke.py`를 실행한다. iOS 공통 코드는 `swift test --package-path ios`로 검사한다. 설치형 앱은 macOS의 Xcode에서 `ios/HouseholdLedger.xcodeproj`의 HouseholdLedger 스킴을 선택해 빌드한다.
+
+제품 범위와 판단 근거는 [결정 기록](DECISIONS.md), 검증된 기능과 남은 일은 [진행 기록](STATUS.md), 컨테이너 운영과 가구 데이터 복원 방법은 [운영 문서](docs/operations.md)에 있다.

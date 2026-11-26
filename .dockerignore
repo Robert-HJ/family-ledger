@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!requirements.txt
+!ledger
+!ledger/**
+!web
+!web/**
+!tools
+!tools/backup.py
+**/__pycache__
+**/*.pyc
