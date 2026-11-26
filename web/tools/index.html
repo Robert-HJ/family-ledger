@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>장부 관리 · 가족 가계부</title><link rel="stylesheet" href="/tools/tools.css"><script type="module" src="/tools/tools.js"></script></head>
+<body>
+<header><div class="wrap top"><a class="back" href="/">← 가계부</a><div class="top-actions"><span id="household"></span><a id="assets-link" href="/assets/" hidden>자산</a></div></div></header>
+<main class="wrap">
+  <h1>장부 관리</h1>
+  <nav id="tabs" aria-label="장부 관리">
+    <a href="#exchange">엑셀 이관</a><a href="#budgets">예산</a><a href="#schedules">반복·할부</a><a href="#presets">자주 쓰는 거래</a><a href="#categories">분류</a><a href="#account">계정·가족</a>
+  </nav>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <section id="exchange" hidden>
+    <h2>엑셀 가져오기</h2>
+    <p>미리보기를 누르면 선택한 파일을 이 가계부 서버에서 읽습니다. 장부에는 선택하고 확인한 거래만 기록됩니다.</p>
+    <form id="preview-form"><label>엑셀 파일<input name="file" type="file" accept=".xlsx" required></label><button>미리보기</button></form>
+    <div id="preview" hidden>
+      <form id="mapping-form"><label>시트<select id="sheet" name="sheet"></select></label><fieldset><legend>열 연결</legend><div id="mapping" class="grid"></div></fieldset><button>이 연결로 다시 보기</button></form>
+      <div id="preview-totals"></div><div class="row"><button id="select-ready" type="button" class="secondary">새 거래 모두 선택</button><button id="clear-rows" type="button" class="secondary">선택 해제</button></div>
+      <div class="scroll" tabindex="0" aria-label="엑셀 거래 미리보기"><table><thead><tr><th>선택</th><th>행</th><th>날짜</th><th>종류</th><th>분류</th><th>결제수단·출금 자산</th><th>입금 자산</th><th>메모</th><th>금액</th><th>확인</th></tr></thead><tbody id="preview-rows"></tbody></table></div>
+      <button id="commit-import" type="button">선택한 거래 가져오기</button>
+    </div>
+    <div id="import-result"></div>
+    <h2>장부 내보내기</h2><div class="row"><a class="chip" href="/api/exchange/export.xlsx" download>엑셀 다운로드</a><a class="chip" href="/api/exchange/export.csv" download>CSV 다운로드</a></div>
+  </section>
+  <section id="budgets" hidden><h2>월 예산</h2><label>조회할 월<input id="budget-month" type="month" required></label><div id="budget-list"></div>
+    <form id="budget-form"><h3>예산 설정</h3><div class="grid"><label>지출 분류<input name="category" list="category-names" maxlength="100" placeholder="비워 두면 가구 전체"></label><label>한도(원)<input name="amount_krw" type="number" min="1" max="9000000000000000" step="1" required></label></div><button>예산 저장</button></form></section>
+  <section id="schedules" hidden><h2>반복·할부</h2><div id="schedule-list"></div><form id="schedule-form"><h3>일정 추가</h3><div class="grid"><label>일정 이름<input name="name" maxlength="40" required></label><label>방식<select name="mode"><option value="monthly">매월 반복</option><option value="installment">할부</option></select></label><label>처음 기록할 날짜<input name="start_date" type="date" min="1900-01-01" max="2200-12-31" required></label><label>횟수<input name="count" type="number" min="1" max="120" placeholder="월 반복은 선택"></label></div><div class="entry-fields grid"></div><button>일정 저장</button></form></section>
+  <section id="presets" hidden><h2>자주 쓰는 거래</h2><div id="preset-list"></div><form id="preset-form"><h3>새 항목</h3><label>이름<input name="name" maxlength="40" required></label><div class="entry-fields grid"></div><button>항목 저장</button></form></section>
+  <section id="categories" hidden><h2>분류 관리</h2><div id="category-list"></div><form id="category-form"><h3>분류 추가</h3><div class="grid"><label>종류<select name="kind"><option value="expense">지출</option><option value="income">수입</option></select></label><label>상위 분류<select name="parent_id"></select></label><label>이름<input name="name" maxlength="40" required></label></div><button>분류 추가</button></form></section>
+  <section id="account" hidden><h2>계정·가족</h2><div id="members-list"></div><form id="code-form"><h3>개인 복구 코드 발급</h3><p>발급한 코드는 안전한 곳에 보관하세요. 재발급하면 이전 코드가 만료됩니다.</p><label>현재 비밀번호<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label><button>복구 코드 발급</button><output id="new-code"></output></form></section>
+  <section id="recover" hidden><h2>계정 복구</h2><form id="recover-form"><label>이메일<input name="email" type="email" autocomplete="username" maxlength="254" required></label><label>복구 코드<input name="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="128" required></label><label>새 비밀번호<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><button>비밀번호 재설정</button></form></section>
+  <datalist id="category-names"></datalist>
+</main></body></html>

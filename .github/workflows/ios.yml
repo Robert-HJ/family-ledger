@@ -7,7 +7,21 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check ledger client
-        run: swift test --package-path ios
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ledger server
+        run: python -m pip install -r requirements.txt
+      - name: Exercise the Swift client against a disposable household database
+        env:
+          LEDGER_INSECURE_DEV: '1'
+          LEDGER_IOS_TEST_ORIGIN: http://127.0.0.1:8194
+        run: |
+          export LEDGER_DB="$RUNNER_TEMP/ios-integration.sqlite3"
+          python -m uvicorn ledger.server:app --host 127.0.0.1 --port 8194 --log-level warning &
+          ledger_pid=$!
+          trap 'kill "$ledger_pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 --fail --silent --output /dev/null "$LEDGER_IOS_TEST_ORIGIN/"
+          swift test --package-path ios
       - name: Build the iPhone app without signing
         run: xcodebuild -project ios/HouseholdLedger.xcodeproj -scheme HouseholdLedger -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

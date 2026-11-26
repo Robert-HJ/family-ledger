@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>자산 잔액 · 가족 가계부</title>
+  <link rel="stylesheet" href="/assets/assets.css">
+  <script type="module" src="/assets/assets.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a href="/tools/">← 장부 관리</a>
+      <span id="household"></span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <h1>자산 잔액</h1>
+      <button id="add-asset" type="button" hidden>자산 추가</button>
+    </div>
+    <p id="notice" role="status"></p>
+    <a id="login-link" href="/" hidden>가계부에서 로그인하기</a>
+    <section id="ledger" aria-label="자산 원장" hidden>
+      <form class="date-form" id="date-form">
+        <label for="as-of">기준일</label>
+        <input id="as-of" type="date" required>
+        <button type="submit" class="secondary">조회</button>
+        <button id="today" type="button" class="text-button">오늘</button>
+      </form>
+      <p class="hint">기준일까지 기록된 거래가 잔액에 반영됩니다.</p>
+      <p id="empty" hidden>기록된 자산이 없습니다.</p>
+      <ul id="asset-list" class="asset-list" aria-label="자산별 잔액"></ul>
+    </section>
+  </main>
+  <dialog id="settings">
+    <form id="settings-form" aria-labelledby="settings-title">
+      <h2 id="settings-title">자산 설정</h2>
+      <label for="asset-name">자산 이름</label>
+      <input id="asset-name" name="name" maxlength="100" required>
+      <p class="hint">기존 거래와 연결하려면 거래에 기록된 이름을 그대로 사용하세요.</p>
+      <label for="asset-kind">자산 종류</label>
+      <select id="asset-kind" name="kind" required>
+        <option value="">종류를 선택하세요</option>
+        <option value="cash">현금</option>
+        <option value="bank">은행 계좌</option>
+        <option value="savings">저축</option>
+        <option value="credit_card">신용카드</option>
+      </select>
+      <label for="opening">기초잔액 (원)</label>
+      <input id="opening" name="opening_balance_krw" type="number" step="1" required
+             min="-9000000000000000" max="9000000000000000">
+      <p class="hint">첫 기록 직전 잔액을 입력하세요. 카드 미납액이나 마이너스 잔액은 음수로 입력하세요.</p>
+      <p id="settings-error" role="alert"></p>
+      <div class="actions">
+        <button id="cancel-settings" type="button" class="secondary">취소</button>
+        <button id="save-settings" type="submit">저장</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fbf9f5">
+  <title>가족 가계부</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 이동</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a href="/" class="wordmark"><span class="book-mark" aria-hidden="true"></span>가족 가계부</a>
+      <nav id="main-nav" aria-label="주 메뉴" hidden>
+        <button class="nav-btn active" id="ledger-nav" type="button" aria-current="page">장부</button>
+        <button class="nav-btn" id="members-nav" type="button">가족</button>
+        <a class="nav-btn" id="tools-nav" href="/tools/" hidden>도구</a>
+      </nav>
+      <button class="plain" id="logout" type="button" hidden>로그아웃</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <p id="loading" class="loading" role="status">가계부를 여는 중…</p>
+    <section id="auth" class="auth-wrap" aria-labelledby="auth-title" hidden>
+      <div class="auth-form">
+        <h1 id="auth-title">로그인</h1>
+        <p class="muted" id="auth-intro">가족과 함께 쓰는 가계부에 로그인하세요.</p>
+        <form id="auth-form">
+          <div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+          <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" maxlength="128" autocomplete="current-password" required></div>
+          <div id="registration" hidden>
+            <div class="field"><label for="person-name">내 이름</label><input id="person-name" name="name" autocomplete="name" maxlength="60"></div>
+            <div class="field"><label for="join-type">가계부 선택</label><select id="join-type"><option value="new">새 가족 장부 만들기</option><option value="invite">초대 코드로 참여</option></select></div>
+            <div class="field" id="house-name-field"><label for="house-name">가족 장부 이름</label><input id="house-name" name="household_name" maxlength="80" placeholder="예: 우리집 가계부"></div>
+            <div class="field" id="join-code-field" hidden><label for="join-code">초대 코드</label><input id="join-code" name="invite_code" autocapitalize="none" spellcheck="false"></div>
+          </div>
+          <p class="form-error" id="auth-error" role="alert" hidden></p>
+          <button class="primary full" id="auth-submit">로그인</button>
+        </form>
+        <a class="auth-recovery" href="/tools/#recover">비밀번호 복구</a>
+        <button class="text-button" id="auth-switch" type="button">처음이신가요? 계정 만들기</button>
+      </div>
+    </section>
+
+    <div id="workspace" class="wrap" hidden>
+      <div class="page-heading">
+        <h1 id="house-title"></h1>
+        <div class="ledger-heading" id="ledger-controls">
+          <div class="month-nav">
+            <button class="arrow" id="prev-month" aria-label="이전 달" type="button">‹</button>
+            <label class="month-picker"><span id="period"></span><input type="month" id="month" aria-label="조회할 달" min="1000-01" max="9999-12"></label>
+            <button class="arrow" id="next-month" aria-label="다음 달" type="button">›</button>
+            <button class="this-month" id="current-month" type="button">이번 달</button>
+          </div>
+          <button id="new-entry" class="primary" type="button"><span aria-hidden="true">＋</span> 거래 입력</button>
+        </div>
+      </div>
+      <div class="notice" id="notice" role="status" hidden></div>
+      <div class="error-banner" id="workspace-error" role="alert" hidden></div>
+      <section id="ledger-section" aria-label="가구 장부">
+        <dl class="summary" aria-label="선택한 달 요약">
+          <div class="metric income"><dt>수입</dt><dd id="in-total">—</dd></div>
+          <div class="metric expense"><dt>순지출</dt><dd id="out-total">—</dd></div>
+          <div class="metric"><dt>이체·카드 납부</dt><dd id="transfer-total">—</dd></div>
+        </dl>
+        <div class="view-bar">
+          <div class="view-switch" role="group" aria-label="장부 보기">
+            <button data-view="list" aria-pressed="true">일별</button>
+            <button data-view="calendar" aria-pressed="false">달력</button>
+            <button data-view="category" aria-pressed="false">분류별</button>
+          </div>
+          <button id="refresh" class="plain" type="button">새로고침</button>
+        </div>
+        <section id="calendar-area" aria-label="월별 거래 달력" hidden><div id="calendar-grid" class="calendar"></div></section>
+        <section id="ledger-list" aria-label="거래 내역">
+          <div class="list-filters" id="list-filters">
+            <input id="search" class="search" type="search" aria-label="거래 검색" placeholder="분류, 메모, 결제수단, 작성자 검색">
+            <select id="kind-filter" aria-label="거래 종류 선택"><option value="">모든 거래</option><option value="expense">지출</option><option value="income">수입</option><option value="refund">환불</option><option value="transfer">이체</option><option value="card_payment">카드대금 납부</option></select>
+          </div>
+          <div id="date-filter" hidden><button class="chip" id="clear-date" type="button"></button></div>
+          <div id="entry-list"></div>
+        </section>
+        <section id="category-area" aria-label="분류별 순지출" hidden>
+          <h2>분류별 순지출</h2><div id="category-list"></div>
+        </section>
+      </section>
+      <section id="family-section" aria-label="가족 구성원" hidden>
+        <div class="family-card"><div class="family-heading"><h2>가족 구성원</h2><button class="secondary" type="button" id="create-invite" hidden>초대 코드 만들기</button></div>
+          <div id="invite-panel" class="invite-panel" hidden><label for="invite-code">새 가족 구성원에게 전달할 초대 코드</label><div><input id="invite-code" readonly><button id="copy-code" class="secondary" type="button">복사</button></div></div>
+          <ul id="members"></ul>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="entry-dialog" aria-labelledby="dialog-title">
+    <form id="entry-form" autocomplete="off">
+      <div class="dialog-head"><h2 id="dialog-title">거래 입력</h2><button class="close" id="close-dialog" type="button" aria-label="닫기">×</button></div>
+      <div class="entry-fields">
+        <div class="field two amount-field"><label for="entry-amount">금액 (원)</label><input id="entry-amount" required type="text" inputmode="numeric" pattern="[0-9,]+" placeholder="0" maxlength="18" autofocus></div>
+        <div class="field"><label for="entry-kind">거래 종류</label><select id="entry-kind" required><option value="expense">지출</option><option value="income">수입</option><option value="refund">환불</option><option value="transfer">계좌 간 이체</option><option value="card_payment">카드대금 납부</option></select></div>
+        <div class="field"><label for="entry-date">날짜</label><input id="entry-date" required type="date"></div>
+        <div class="field" id="category-field"><label for="entry-category">분류</label><input id="entry-category" list="categories" required maxlength="64"><datalist id="categories"></datalist></div>
+        <div class="field"><label for="entry-account" id="account-label">결제수단</label><input id="entry-account" list="accounts" required maxlength="64" placeholder="예: 생활비 카드"><datalist id="accounts"></datalist></div>
+        <div class="field" id="counter-field" hidden><label for="entry-counter">받는 자산</label><input id="entry-counter" list="accounts" maxlength="64"></div>
+        <div class="field two"><label for="entry-memo">메모 <small>선택</small></label><input id="entry-memo" maxlength="240" placeholder="예: 주말 장보기"></div>
+      </div>
+      <p class="form-error" id="entry-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button id="delete-entry" class="danger" type="button" hidden>거래 삭제</button><button id="save-entry" class="primary">저장</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
