@@ -673,5 +673,33 @@
       }
     ],
     "evidence": "웹과 Swift 실제 서버 검사에서 다음 예정일, 현재 장부에 남은 기록 개수와 최근 회차를 대조했다. 거래 수정·삭제는 현재 장부 상태를 반영했고, 작성자 세션 두 개의 재시도 및 다른 가구원의 시도 뒤 같은 회차는 한 건만 남았다. tests/test_planning.py, tests/browser/scheduled_posting_smoke.py, ios/Tests/ServerIntegrationTests.swift."
+  },
+  {
+    "id": "daily_ledger_visual_review",
+    "title": "일별 거래가 바로 보이는 모바일·데스크톱 장부와 독립 기획·성능 점검",
+    "state": "active",
+    "needs": [
+      "household_month_close"
+    ],
+    "branch": "design/ledger-daily-view",
+    "checkpoint": "/workspace/ledger-daily-view에서 첫 화면의 거래·입력·장부 선택을 점검하고 합성 장부로 열기 및 상세 응답을 측정한다.",
+    "assignments": [
+      {
+        "role": "웹 디자인 및 구현",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "기획·사용성 독립 검토",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "성능 독립 측정",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "acceptance": "390px 모바일과 데스크톱에서 거래 입력·장부 전환·월말 결산을 직접 확인한다. 월별 거래 수와 브라우저·서버 측정 조건을 기록하고 비공개 주소에서 조작을 확인한다."
   }
 ]
