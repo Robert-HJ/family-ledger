@@ -52,6 +52,53 @@ class ServerTests(unittest.TestCase):
             **fields,
         )
 
+    def context_header(self, profile):
+        return {"X-Ledger-Context": f"{profile['id']}/{profile['household_id']}"}
+
+    def assert_context_changed(self, reply):
+        self.assertEqual(reply.status_code, 409, reply.text)
+        self.assertEqual(reply.headers.get("X-Ledger-Context-Changed"), "1")
+        self.assertEqual(set(reply.json()), {"detail"})
+
+    def test_stale_household_context_cannot_read_or_post_to_current_household(self):
+        owner = self.owner.get("/api/me").raise_for_status().json()
+        outsider = self.client()
+        other = self.new_user(outsider, "other-household")
+        other_entry = outsider.post("/api/entries", json=self.entry(client_id="existing")).raise_for_status().json()
+        stale = self.context_header(owner)
+
+        for path in ("/api/members", "/api/entries?month=2026-11", "/api/summary?month=2026-11"):
+            with self.subTest(path=path):
+                self.assert_context_changed(outsider.get(path, headers=stale))
+        self.assert_context_changed(outsider.post("/api/entries", headers=stale, json=self.entry()))
+        month = "/api/entries?month=2026-11"
+        self.assertEqual(outsider.get(month, headers=self.context_header(other)).raise_for_status().json(), [other_entry])
+        self.assertEqual(outsider.get(month).raise_for_status().json(), [other_entry])
+        self.assertEqual(self.owner.get(month).raise_for_status().json(), [])
+        self.assert_context_changed(outsider.get("/api/me", headers=self.context_header(other | {"household_id": owner["household_id"]})))
+
+    def test_stale_account_in_same_household_cannot_logout_current_session(self):
+        owner = self.owner.get("/api/me").raise_for_status().json()
+        invite = self.owner.post("/api/invites", json={}).raise_for_status().json()["code"]
+        member = self.new_user(self.client(), "same-household", invite_code=invite)
+        stale = self.context_header(member)
+        matching = self.context_header(owner)
+
+        self.assertEqual(owner["household_id"], member["household_id"])
+        self.assert_context_changed(self.owner.get("/api/me", headers=stale))
+        self.assert_context_changed(self.owner.post("/api/entries", headers=stale, json=self.entry()))
+        self.assertEqual(self.owner.get("/api/entries?month=2026-11").raise_for_status().json(), [])
+        rejected = self.owner.post("/api/auth/logout", headers=stale, json={})
+        self.assert_context_changed(rejected)
+        self.assertNotIn("Set-Cookie", rejected.headers)
+        self.assertEqual(self.owner.get("/api/me", headers=matching).raise_for_status().json(), owner)
+
+        self.assertEqual(self.owner.post("/api/auth/logout", headers=matching, json={}).status_code, 204)
+        self.assertEqual(self.owner.post("/api/auth/logout", headers=matching, json={}).status_code, 204)
+        anonymous = self.owner.get("/api/me", headers=matching)
+        self.assertEqual(anonymous.status_code, 401)
+        self.assertNotIn("X-Ledger-Context-Changed", anonymous.headers)
+
     def test_household_roles_and_one_time_invites(self):
         member, third, outsider = self.client(), self.client(), self.client()
         code = self.owner.post("/api/invites", json={}).json()["code"]

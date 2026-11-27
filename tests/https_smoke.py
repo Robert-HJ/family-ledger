@@ -98,6 +98,12 @@ def exercise(owner, member, other, origin, http_origin):
     invited.raise_for_status()
     register(member, "member", invite_code=invited.json()["code"])
     register(other, "other")
+    profile = login.json()
+    expected_context = {"X-Ledger-Context": f"{profile['id']}/{profile['household_id']}"}
+    assert owner.get("/api/assets/options", headers=expected_context).status_code == 200
+    stale_view = other.get("/api/assets/options", headers=expected_context)
+    assert stale_view.status_code == 409, stale_view
+    assert stale_view.headers.get("X-Ledger-Context-Changed") == "1", stale_view.headers
     fields = {
         "client_id": "https-rehearsal", "kind": "expense", "transaction_date": f"{MONTH}-30",
         "account": "현금", "category": "식비", "amount_krw": 13000,

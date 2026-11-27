@@ -23,6 +23,8 @@ from ledger.storage import PUBLIC_USER, connection
 router = APIRouter(prefix="/api")
 COOKIE = "family_session"
 SESSION_AGE = 14 * 24 * 60 * 60
+CONTEXT_HEADER = "X-Ledger-Context"
+CONTEXT_CHANGED_HEADER = "X-Ledger-Context-Changed"
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Email = Annotated[
     str,
@@ -116,6 +118,12 @@ def current_user(request: Request, db=Depends(connection)):
         ).fetchone()
     if row is None:
         raise HTTPException(401, "로그인이 필요합니다.")
+    expected = request.headers.get(CONTEXT_HEADER)
+    if expected is not None and expected != f"{row['id']}/{row['household_id']}":
+        raise HTTPException(
+            409, "로그인 정보가 변경되었습니다. 현재 계정을 확인해 주세요.",
+            headers={CONTEXT_CHANGED_HEADER: "1"},
+        )
     return row
 
 
@@ -283,6 +291,8 @@ def logout(request: Request, response: Response, db=Depends(connection)):
     token = request.cookies.get(COOKIE)
     if token:
         with db:
+            if CONTEXT_HEADER in request.headers:
+                current_user(request, db)
             db.execute("DELETE FROM sessions WHERE digest=?", (digest(token),))
     clear_session_cookie(request, response)
 
