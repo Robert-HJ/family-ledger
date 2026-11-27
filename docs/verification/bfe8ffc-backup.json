@@ -1,0 +1,32 @@
+{
+  "backup_file": "daily-20261127T022846852759Z.sqlite3",
+  "backup_time_utc": "2026-11-27T02:28:46.852759+00:00",
+  "household_isolation_verified": true,
+  "image": "family-ledger:candidate-bfe8ffc",
+  "membership_preserved": true,
+  "original_household": {
+    "net_expense_krw": 17200,
+    "transaction_count": 2
+  },
+  "original_sessions_preserved": true,
+  "restore_time_utc": "2026-11-27T02:28:49.551426+00:00",
+  "restored_after_write": {
+    "net_expense_krw": 16100,
+    "transaction_count": 2
+  },
+  "restored_household": {
+    "net_expense_krw": 13000,
+    "transaction_count": 1
+  },
+  "restored_logins_verified": 3,
+  "restored_other_household": {
+    "net_expense_krw": 2100,
+    "transaction_count": 1
+  },
+  "restored_sessions_invalidated": 3,
+  "revision": "bfe8ffcba89e641aa3cb556182ca331d62d177a8",
+  "image_id": "sha256:88a2b25bbcea435c21e8337ba7a34cb3743adc4e3c8ec3bb1e27af69e339d153",
+  "command": "python3 tests/https_smoke.py --caddy caddy --image family-ledger:candidate-bfe8ffc",
+  "systemd_calendar": "*-*-* 03:10:00 Asia/Seoul",
+  "production_timer_started": false
+}

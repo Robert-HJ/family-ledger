@@ -333,7 +333,7 @@
       "reference"
     ],
     "acceptance": "지정된 비공개 저장소에 승인된 범위에서 동기화한 후 커밋을 다시 조회한다.",
-    "reason": "사용할 비공개 원격 저장소 및 쓰기 권한이 필요하다. 웹 개발과 배포는 독립적으로 진행한다."
+    "reason": "사용자 소유 GitHub 계정 연결은 확인했다. 가계부 전용 비공개 저장소 생성을 요청했으나 연동의 생성 권한이 거부됐다. 사용자가 비공개 family-ledger 저장소를 만들면 소유자·공개 범위·쓰기 권한을 확인하고 기존 main 이력 전체를 전송한 뒤 원격 커밋을 대조한다."
   },
   {
     "id": "recover_import_history",
@@ -424,13 +424,25 @@
   {
     "id": "container_daily_restore",
     "title": "운영 이미지에서 일일 백업 생성과 별도 서버 복원",
-    "state": "active",
+    "state": "done",
     "needs": [
       "recovery",
       "household_restore"
     ],
     "acceptance": "새 Docker 관리 볼륨에서 실제 운영 계정으로 일일 백업을 만든다. 복원본을 별도 컨테이너에서 열어 가구원이 재로그인하고 백업 당시 합계를 확인한다. 백업 뒤에 추가한 거래는 원본에만 남고 다른 가구의 장부는 분리된다.",
-    "checkpoint": "f9290c3 이미지를 새 /backups 관리 볼륨으로 실행했을 때 폴더가 0:0, 0755여서 앱 계정 65532의 쓰기가 PermissionError로 실패했다. Dockerfile의 폴더 소유권과 tests/https_smoke.py의 운영 백업·복원 검사를 이어간다."
+    "assignments": [
+      {
+        "role": "컨테이너 백업·복원 구현",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "별도 볼륨의 금액·권한 복원 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "evidence": "기존 이미지의 새 백업 볼륨에서 PermissionError를 재현했다. 전용 계정 65532로 새 관리 볼륨에 일일 스냅숏을 저장하고 읽기 전용 백업에서 별도 원장을 복원했다. 가상 가구의 세션 3개를 무효화하고 재로그인, 가구별 접근과 금액, 원본에만 남은 후속 거래를 확인했다. 시스템 타이머는 정적으로 검증했고 운영 호스트 실행은 배포 후 별도로 확인한다. bfe8ffc, docs/verification/bfe8ffc-backup.json."
   },
   {
     "id": "release",
@@ -453,5 +465,27 @@
     ],
     "acceptance": "달력에서 날짜를 고르면 그날 전체의 수입·순지출·이체를 원 단위로 확인하고, 날짜 버튼의 VoiceOver 설명에서도 거래가 있는 날의 금액을 확인한다. 다음 날을 선택하거나 환불만 있는 날, 빈 날, 월 변경, 목록 검색을 구별한다.",
     "evidence": "웹과 Swift의 같은 가상 장부에서 11월 5일 장보기 두 건·37,000원, 11월 28일 카드대금 50,000원(순지출 0), 12월 2일 환불 −10,000원을 대조했다. SwiftUI 날짜별 표시와 VoiceOver 값의 기기 검증은 Xcode 실행 대기다. fecbcad, docs/verification/fecbcad.json."
+  },
+  {
+    "id": "realbyte_export_layout",
+    "title": "편한가계부 내보내기 형식의 원화 환산액과 양쪽 이체를 검증",
+    "state": "active",
+    "needs": [
+      "excel_split_categories"
+    ],
+    "acceptance": "같은 제목의 자산 열과 원화·원금 열을 구분한다. 지출, 수입, 상호 확인된 이체를 가상 파일에서 검증한다. 음수 지출과 짝이 모호한 이체는 검토로 남긴다. 선택하지 않은 열과 원본 명세는 가족 장부에 전송하지 않는다.",
+    "checkpoint": "기존 후보 bfe8ffc의 브라우저가 중복 자산 열 때문에 읽기를 거부했다. 작업 브랜치 work/realbyte-export의 web/tools/local-xlsx.js와 tests/browser/excel_formats_smoke.py를 확인한다. 재현 명령은 python3 tests/browser/excel_formats_smoke.py.",
+    "assignments": [
+      {
+        "role": "가져오기 구현 및 브라우저 검사",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "금액·중복·개인정보 독립 검토",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ]
   }
 ]
