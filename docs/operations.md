@@ -33,9 +33,18 @@ docker run -d --name "$ledger_container" --restart unless-stopped \
 curl --fail --silent --show-error "$ledger_origin/" --output /dev/null
 ```
 
-`/srv/family-ledger`와 HTTPS 주소는 배포 환경에 맞춘다. 예시는 일반 Linux Docker의 컨테이너 UID/GID `65532:65532`를 사용한다. 루트리스 Docker에서 호스트 바인드 마운트를 쓸 때는 매핑된 UID/GID로 소유권을 맞춘다. 쓰기 가능한 Docker 관리 볼륨도 사용할 수 있다.
+`/srv/family-ledger`와 HTTPS 주소는 배포 환경에 맞춘다. 예시는 일반 Linux Docker의 컨테이너 UID/GID `65532:65532`를 사용한다. 루트리스 Docker에서 호스트 바인드 마운트를 쓸 때는 매핑된 UID/GID로 소유권을 맞춘다.
 
-[Caddy 설정 예시](../ops/proxy/Caddyfile)에서 `LEDGER_PROXY_HOST`에 가구의 실제 도메인을 지정해 호스트 Caddy 서비스 환경에 둔다. HTTPS 원본은 같은 호스트의 `LEDGER_PUBLIC_ORIGIN`과 일치해야 한다. 예시에서 공개 HTTPS는 Caddy가 제공하고, 원장은 루프백 포트 8000으로만 조작할 수 있다. 프록시가 다른 네트워크에 있으면 Uvicorn이 실제로 연결을 받는 신뢰된 프록시의 IP를 지정한다. 운영 연결 전 `docker build -t family-ledger:https-rehearsal .`과 `python3 tests/https_smoke.py --caddy caddy`로 로컬 임시 인증서, Secure 쿠키, 다른 출처의 쓰기 거절, 재시작 후 월 합계를 대조할 수 있다. 이 검사는 Caddy 2, Docker와 개발용 테스트 의존성이 있는 컴퓨터에서 합성 장부만 쓴다.
+Docker 관리 볼륨을 쓰는 경우에는 위 `docker run` 명령의 두 마운트를 아래 옵션으로 교체한다. 새 빈 볼륨은 이미지에서 전용 계정의 0700 디렉터리 권한을 이어받는다. 이후 백업·복원 명령에도 같은 볼륨 이름을 지정하고, 복원 시에는 백업 볼륨을 읽기 전용으로 연결한다.
+
+```sh
+--mount type=volume,src=family-ledger-data,dst=/var/lib/family-ledger
+--mount type=volume,src=family-ledger-backups,dst=/backups
+```
+
+기존 볼륨을 다시 연결할 때는 운영 계정으로 `docker exec "$ledger_container" sh -c 'test -w /backups'`를 실행해 쓰기 권한을 확인한다.
+
+[Caddy 설정 예시](../ops/proxy/Caddyfile)에서 `LEDGER_PROXY_HOST`에 가구의 실제 도메인을 지정해 호스트 Caddy 서비스 환경에 둔다. HTTPS 원본은 같은 호스트의 `LEDGER_PUBLIC_ORIGIN`과 일치해야 한다. 예시에서 공개 HTTPS는 Caddy가 제공하고, 원장은 루프백 포트 8000으로만 조작할 수 있다. 프록시가 다른 네트워크에 있으면 Uvicorn이 실제로 연결을 받는 신뢰된 프록시의 IP를 지정한다. 운영 연결 전 `docker build -t family-ledger:https-rehearsal .`과 `python3 tests/https_smoke.py --caddy caddy`로 로컬 HTTPS 로그인과 재시작 후 월 합계를 확인한다. 같은 검사에서 서비스 계정으로 일일 백업을 만든 뒤 별도 컨테이너에 복원한다. 가족이 다시 로그인해 백업 당시 금액을 확인하고, 원본에는 백업 이후의 거래가 남는지 대조한다. 이 검사는 Caddy 2, Docker와 개발용 테스트 의존성이 있는 컴퓨터에서 합성 장부만 쓴다.
 
 서비스 업데이트 전에는 백업을 만든 뒤 격리 환경에서 후보 이미지로 복원과 로그인을 확인한다. 운영 프로세스를 중지한 상태에서 다음 버전으로 교체하고, 같은 DB 경로에서 기존 가구의 거래와 합계를 대조한다.
 

@@ -1,6 +1,7 @@
-"""Rehearse the Dockerfile and host Caddy over loopback with a temporary CA and ledger."""
+"""Rehearse HTTPS, scheduled backups and isolated recovery with disposable Docker volumes."""
 
 import argparse
+import json
 import os
 import socket
 import ssl
@@ -8,7 +9,8 @@ import subprocess
 import tempfile
 import time
 from contextlib import ExitStack, contextmanager
-from pathlib import Path
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 import httpx
@@ -18,6 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "ops/proxy/Caddyfile"
 MONTH = "2026-11"
 PASSWORD = "synthetic rehearsal password"
+DATA_DIR = "/var/lib/family-ledger"
+RESTORE_DB = f"{DATA_DIR}/recovery.sqlite3"
+BACKUP_DIR = "/backups"
+ENTRIES = f"/api/entries?month={MONTH}"
+SUMMARY = f"/api/summary?month={MONTH}"
 
 
 def docker(*args):
@@ -36,23 +43,40 @@ def loopback_ports():
 
 
 @contextmanager
-def ledger_container(image, volume, port, origin, forwarded_ips):
+def temporary_volume(label):
+    volume = docker("volume", "create", f"family-ledger-https-{label}-{uuid4().hex[:12]}")
+    try:
+        yield volume
+    finally:
+        docker("volume", "rm", volume)
+
+
+@contextmanager
+def ledger_container(image, volume, port, origin, forwarded_ips, *, backups=None, database=None):
     name = f"{volume}-{uuid4().hex[:8]}"
+    extra_args = []
+    if backups is not None:
+        extra_args += ["--mount", f"type=volume,src={backups},dst={BACKUP_DIR}"]
+    if database is not None:
+        extra_args += ["-e", f"LEDGER_DB={database}"]
     docker(
-        "run", "-d", "--name", name,
+        "create", "--name", name,
         "-p", f"127.0.0.1:{port}:8000",
-        "--mount", f"type=volume,src={volume},dst=/var/lib/family-ledger",
+        "--mount", f"type=volume,src={volume},dst={DATA_DIR}",
         "-e", f"LEDGER_PUBLIC_ORIGIN={origin}", "-e", f"FORWARDED_ALLOW_IPS={forwarded_ips}",
-        image,
+        *extra_args, image,
     )
     try:
-        yield
+        docker("start", name)
+        yield name
     except Exception:
         print(docker("logs", "--tail", "20", name), flush=True)
         raise
     finally:
-        docker("stop", "--time", "5", name)
-        docker("rm", name)
+        try:
+            docker("stop", "--time", "5", name)
+        finally:
+            docker("rm", "--force", name)
 
 
 def wait_for_server(client):
@@ -78,6 +102,19 @@ def verified_tls(proxy, root_cert):
     raise RuntimeError("Caddy did not generate the rehearsal CA")
 
 
+def login_as(client, label):
+    return client.post(
+        "/api/auth/login", json={"email": f"{label}@example.test", "password": PASSWORD},
+    ).raise_for_status()
+
+
+def expense(client_id, amount):
+    return {
+        "client_id": client_id, "kind": "expense", "transaction_date": f"{MONTH}-30",
+        "account": "현금", "category": "식비", "amount_krw": amount,
+    }
+
+
 def exercise(owner, member, other, origin, http_origin):
     def register(client, label, **extra):
         response = client.post("/api/auth/register", json={
@@ -87,8 +124,7 @@ def exercise(owner, member, other, origin, http_origin):
 
     register(owner, "owner")
     owner.post("/api/auth/logout", json={}).raise_for_status()
-    login = owner.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD})
-    login.raise_for_status()
+    login = login_as(owner, "owner")
     cookie_attributes = login.headers["set-cookie"].lower().split("; ")
     assert {"secure", "httponly", "samesite=lax"}.issubset(cookie_attributes), cookie_attributes
     assert login.headers["cache-control"] == "no-store", login.headers
@@ -104,10 +140,7 @@ def exercise(owner, member, other, origin, http_origin):
     stale_view = other.get("/api/assets/options", headers=expected_context)
     assert stale_view.status_code == 409, stale_view
     assert stale_view.headers.get("X-Ledger-Context-Changed") == "1", stale_view.headers
-    fields = {
-        "client_id": "https-rehearsal", "kind": "expense", "transaction_date": f"{MONTH}-30",
-        "account": "현금", "category": "식비", "amount_krw": 13000,
-    }
+    fields = expense("https-rehearsal", 13000)
     denied = owner.post("/api/entries", json=fields, headers={"origin": "https://other.example.test"})
     assert denied.status_code == 403 and "access-control-allow-origin" not in denied.headers, denied
     accepted = owner.post("/api/entries", json=fields, headers={"origin": origin})
@@ -128,6 +161,85 @@ def exercise(owner, member, other, origin, http_origin):
     return accepted.json()["id"]
 
 
+def assert_ledger(client, entry_ids, net_expense):
+    entries = client.get(ENTRIES).raise_for_status().json()
+    assert {entry["id"] for entry in entries} == entry_ids, entries
+    summary = client.get(SUMMARY).raise_for_status().json()
+    assert summary["transaction_count"] == len(entry_ids), summary
+    assert summary["net_expense_krw"] == net_expense, summary
+    return {key: summary[key] for key in ("transaction_count", "net_expense_krw")}
+
+
+def rehearse_backup(image, backend_port, origin, http_origin, forwarded_ips, tls):
+    with ExitStack() as stack:
+        live_volume, backups, recovery_volume = [
+            stack.enter_context(temporary_volume(label)) for label in ("live", "backups", "recovery")
+        ]
+
+        def client(**kwargs):
+            return stack.enter_context(httpx.Client(base_url=origin, verify=tls, trust_env=False, **kwargs))
+
+        visitor, owner, member, other = [client() for _ in range(4)]
+        server_args = (backend_port, origin, forwarded_ips)
+        with ledger_container(image, live_volume, *server_args, backups=backups) as live:
+            wait_for_server(visitor)
+            entry_id = exercise(owner, member, other, origin, http_origin)
+            profiles = [session.get("/api/me").raise_for_status().json() for session in (owner, member, other)]
+            members = owner.get("/api/members").raise_for_status().json()
+            other_id = other.post("/api/entries", json=expense("other-household", 2100)).raise_for_status().json()["id"]
+            output = docker("exec", live, "sh", "-c", 'exec python tools/backup.py daily "$LEDGER_DB" /backups')
+            snapshot = PurePosixPath(output.partition(": ")[2])
+            assert snapshot.parent == PurePosixPath(BACKUP_DIR) and snapshot.match("daily-*.sqlite3"), output
+            backup_time = datetime.strptime(snapshot.stem, "daily-%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+            permissions = docker("exec", live, "stat", "-c", "%u:%g:%a", BACKUP_DIR)
+            assert permissions == "65532:65532:700", permissions
+            later_id = owner.post("/api/entries", json=expense("after-backup", 4200)).raise_for_status().json()["id"]
+
+        docker(
+            "run", "--rm",
+            "--mount", f"type=volume,src={backups},dst={BACKUP_DIR},readonly",
+            "--mount", f"type=volume,src={recovery_volume},dst={DATA_DIR}",
+            image, "python", "tools/backup.py", "restore", str(snapshot), RESTORE_DB,
+        )
+        restore_time = datetime.now(timezone.utc)
+        restored_owner, restored_member, restored_other = [
+            client(cookies=session.cookies) for session in (owner, member, other)
+        ]
+        with ledger_container(image, recovery_volume, *server_args, database=RESTORE_DB):
+            wait_for_server(visitor)
+            recovered_sessions = (restored_owner, restored_member, restored_other)
+            for session, label, profile in zip(recovered_sessions, ("owner", "member", "other"), profiles):
+                stale = session.get("/api/me")
+                assert "cookie" in stale.request.headers and stale.status_code == 401, stale
+                login_as(session, label)
+                assert session.get("/api/me").raise_for_status().json() == profile
+            assert restored_owner.get("/api/members").raise_for_status().json() == members
+            recovered = assert_ledger(restored_owner, {entry_id}, 13000)
+            assert_ledger(restored_member, {entry_id}, 13000)
+            other_recovered = assert_ledger(restored_other, {other_id}, 2100)
+            assert restored_other.get(f"/api/entries/{entry_id}").status_code == 404
+            assert restored_owner.get(f"/api/entries/{other_id}").status_code == 404
+            recovered_id = restored_member.post(
+                "/api/entries", json=expense("after-recovery", 3100),
+            ).raise_for_status().json()["id"]
+            recovered_after_write = assert_ledger(restored_owner, {entry_id, recovered_id}, 16100)
+
+        with ledger_container(image, live_volume, *server_args):
+            wait_for_server(visitor)
+            assert owner.get("/api/me").raise_for_status().json() == profiles[0]
+            original = assert_ledger(owner, {entry_id, later_id}, 17200)
+            assert_ledger(member, {entry_id, later_id}, 17200)
+            assert_ledger(other, {other_id}, 2100)
+        return {
+            "image": image, "backup_file": snapshot.name, "backup_time_utc": backup_time.isoformat(),
+            "restore_time_utc": restore_time.isoformat(), "restored_household": recovered,
+            "restored_other_household": other_recovered, "restored_after_write": recovered_after_write,
+            "original_household": original, "original_sessions_preserved": True,
+            "restored_sessions_invalidated": len(profiles), "restored_logins_verified": len(profiles),
+            "membership_preserved": True, "household_isolation_verified": True,
+        }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="family-ledger:https-rehearsal")
@@ -140,48 +252,31 @@ def main():
     http_port, https_port, backend_port = loopback_ports()
     origin = f"https://127.0.0.1:{https_port}"
     http_origin = f"http://127.0.0.1:{http_port}"
-    volume = docker("volume", "create", f"family-ledger-https-{uuid4().hex[:12]}")
-    try:
-        with tempfile.TemporaryDirectory(prefix="family-ledger-https-") as directory:
-            storage = Path(directory)
-            env = os.environ | {
-                "XDG_CONFIG_HOME": str(storage / "config"), "XDG_DATA_HOME": str(storage / "data"),
-                "LEDGER_PROXY_HOST": "127.0.0.1", "LEDGER_PROXY_BIND": "127.0.0.1",
-                "LEDGER_PROXY_HTTP_PORT": f":{http_port}", "LEDGER_PROXY_HTTPS_PORT": f":{https_port}",
-                "LEDGER_PROXY_UPSTREAM": f"127.0.0.1:{backend_port}",
-            }
-            with (storage / "caddy.log").open("w+") as proxy_log:
-                proxy = subprocess.Popen(
-                    [args.caddy, "run", "--config", str(CONFIG), "--adapter", "caddyfile"],
-                    env=env, stdout=proxy_log, stderr=proxy_log,
-                )
-                try:
-                    ca = storage / "data/caddy/pki/authorities/local/root.crt"
-                    tls = verified_tls(proxy, ca)
-                    with ExitStack() as stack:
-                        owner, member, other = [
-                            stack.enter_context(httpx.Client(base_url=origin, verify=tls, trust_env=False))
-                            for _ in range(3)
-                        ]
-                        with ledger_container(args.image, volume, backend_port, origin, forwarded_ips):
-                            wait_for_server(owner)
-                            entry_id = exercise(owner, member, other, origin, http_origin)
-                        with ledger_container(args.image, volume, backend_port, origin, forwarded_ips):
-                            visitor = stack.enter_context(httpx.Client(base_url=origin, verify=tls, trust_env=False))
-                            wait_for_server(visitor)
-                            assert owner.get("/api/me").status_code == 200
-                            assert owner.get(f"/api/summary?month={MONTH}").json()["net_expense_krw"] == 13000
-                            assert member.get(f"/api/entries?month={MONTH}").json()[0]["id"] == entry_id
-                            assert other.get(f"/api/entries?month={MONTH}").json() == []
-                except Exception:
-                    proxy_log.seek(0)
-                    print("\n".join(proxy_log.read().splitlines()[-20:]), flush=True)
-                    raise
-                finally:
-                    proxy.terminate()
-                    proxy.wait(timeout=10)
-    finally:
-        docker("volume", "rm", volume)
+    with tempfile.TemporaryDirectory(prefix="family-ledger-https-") as directory:
+        storage = Path(directory)
+        env = os.environ | {
+            "XDG_CONFIG_HOME": str(storage / "config"), "XDG_DATA_HOME": str(storage / "data"),
+            "LEDGER_PROXY_HOST": "127.0.0.1", "LEDGER_PROXY_BIND": "127.0.0.1",
+            "LEDGER_PROXY_HTTP_PORT": f":{http_port}", "LEDGER_PROXY_HTTPS_PORT": f":{https_port}",
+            "LEDGER_PROXY_UPSTREAM": f"127.0.0.1:{backend_port}",
+        }
+        with (storage / "caddy.log").open("w+") as proxy_log:
+            proxy = subprocess.Popen(
+                [args.caddy, "run", "--config", str(CONFIG), "--adapter", "caddyfile"],
+                env=env, stdout=proxy_log, stderr=proxy_log,
+            )
+            try:
+                ca = storage / "data/caddy/pki/authorities/local/root.crt"
+                tls = verified_tls(proxy, ca)
+                result = rehearse_backup(args.image, backend_port, origin, http_origin, forwarded_ips, tls)
+            except Exception:
+                proxy_log.seek(0)
+                print("\n".join(proxy_log.read().splitlines()[-20:]), flush=True)
+                raise
+            finally:
+                proxy.terminate()
+                proxy.wait(timeout=10)
+    print("Daily restore: " + json.dumps(result, sort_keys=True))
     print(f"HTTPS, secure cookies, isolation, HTTP write rejection and recreated container verified ({forwarded_ips})")
 
 
