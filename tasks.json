@@ -453,7 +453,8 @@
       "parity_review",
       "web_deploy",
       "ios",
-      "ios_install"
+      "ios_install",
+      "ios_family_entry_detail"
     ],
     "acceptance": "검증한 운영 주소·iPhone 설치 및 업데이트, 월 대사와 복원 자료를 인계한다. 각각의 실제 구현·검증 상태를 구분한다."
   },
@@ -528,19 +529,20 @@
   {
     "id": "ios_family_entry_detail",
     "title": "아이폰에서 다른 가구원의 거래 상세와 기록 시각 조회",
-    "state": "active",
+    "state": "done",
     "needs": [
-      "parity_review"
+      "details",
+      "recorded_time"
     ],
     "branch": "work/ios-family-entry-detail",
     "acceptance": "다른 가족이 작성한 거래를 선택해 금액, 거래일, 최초 기록 시각, 결제자·작성자와 거래 상세를 읽는다. 기존 작성자 수정, 환불 입력과 즐겨찾기는 그대로 동작한다. 다른 가구 접근 차단과 작성자 수정 권한을 유지한다.",
-    "checkpoint": "현재 웹은 가족 거래의 읽기 전용 상세가 있지만 iPhone LedgerHomeView는 타인 거래를 선택할 수 없고 recordedAtTitle은 작성자 편집에만 보인다. LedgerHomeView·공통 모델·XCUITest 및 실제 서버 읽기를 대조한다.",
     "assignments": [
       {
         "role": "iPhone 가족 거래 읽기 화면과 검증",
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
       }
-    ]
+    ],
+    "evidence": "648197e의 iPhone 읽기 화면과 가상 가족 간 API 응답을 별도로 대조했다. 다른 가족이 결제한 3,000원의 작성자·결제자, 기록 시각과 세부 항목을 확인했다. Swift 실서버 검사에서 정정 뒤에도 최초 기록 시각이 같았고 다른 가구의 직접 조회는 404였다. Swift 43개와 Chromium 가족 조회 시나리오를 통과했다. XCUITest에 가족 조회와 작성자 편집을 등록했다. Apple SDK에서의 실제 화면 검증은 ios에서 이어간다."
   }
 ]
