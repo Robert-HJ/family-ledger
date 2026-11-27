@@ -510,19 +510,19 @@
   {
     "id": "resume_task_worktree",
     "title": "개발 담당이 종료됐을 때 별도 작업 폴더에서 마지막 변경 찾기",
-    "state": "active",
+    "state": "done",
     "needs": [
       "resume_work"
     ],
     "branch": "work/recover-worktree",
     "acceptance": "새 점검 프로세스가 활성 작업에 명시된 Git 브랜치의 마지막 커밋과 실제 작업 폴더의 미커밋 변경 유무를 확인한다. 경과 시간만으로 작업자 생존 여부를 판단하지 않는다.",
-    "checkpoint": "현재 watch_progress.py는 main의 커밋과 문서 체크포인트만 보고해 별도 브랜치의 코드를 놓친다. tools/watch_progress.py와 tests/test_watch_progress.py에서 새 프로세스로 재현한다.",
     "assignments": [
       {
         "role": "재개 지점 관측 및 재시작 검증",
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
       }
-    ]
+    ],
+    "evidence": "6988789의 재시작 검사에서 연속된 별도 점검 프로세스가 main의 커밋이 같은 상태로 작업 브랜치 커밋과 미커밋 변경을 구별했다. 작업 폴더가 사라져도 브랜치의 복구 가능한 커밋을 찾았고, 실제 클라우드 작업 폴더에서도 같은 검사를 통과했다. python3 -m unittest discover -s tests -p test_watch_progress.py."
   }
 ]
