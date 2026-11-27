@@ -1,3 +1,6 @@
+import {applyLedgerContext, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
+  watchLedgerSessionChanges} from "./session.js";
+
 const $ = (id) => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value; };
 const shown = (id, visible) => { $(id).hidden = !visible; };
@@ -29,6 +32,9 @@ let saving = false;
 let monthRequest = null;
 let categoryRequest = null;
 let assetOptionsRequest = null;
+let contextProbe = null;
+let restarting = false;
+let restoring = false;
 let foregroundTimer = 0;
 let foregroundHandled = false;
 let entryOpener = null;
@@ -39,18 +45,31 @@ function message(id, value) {
   text(id, value);
   shown(id, Boolean(value));
 }
+const changedSessionError = () => new Error("로그인 상태가 바뀌었습니다.");
+
 async function api(path, options = {}) {
+  if (restarting) throw changedSessionError();
   const session = state.session;
   const method = options.method || "GET";
-  const init = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
+  const headers = applyLedgerContext({Accept: "application/json"}, state.me);
+  const init = { method, credentials: "same-origin", headers };
   if (method !== "GET") {
     init.headers["Content-Type"] = "application/json";
     if (options.body !== undefined) init.body = JSON.stringify(options.body);
   }
   let res;
   try { res = await fetch("/api/" + path, init); }
-  catch { throw new Error("서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요."); }
+  catch {
+    if (session !== state.session) throw changedSessionError();
+    throw new Error("서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요.");
+  }
+  if (session !== state.session) throw changedSessionError();
+  if (ledgerContextChanged(res)) {
+    restartLedger();
+    throw changedSessionError();
+  }
   const json = res.status === 204 ? null : await res.json().catch(() => null);
+  if (session !== state.session) throw changedSessionError();
   if (res.ok) return json;
   const fallback = {
     400: "입력 내용을 확인해 주세요.", 401: "로그인이 필요하거나 로그인 정보가 맞지 않습니다.",
@@ -60,8 +79,9 @@ async function api(path, options = {}) {
   };
   const error = new Error(typeof json?.detail === "string" ? json.detail : (fallback[res.status] || "요청을 처리하지 못했습니다. 잠시 후 다시 시도하세요."));
   error.status = res.status;
-  if (res.status === 401 && state.me && session === state.session && !path.startsWith("auth/")) {
+  if (res.status === 401 && state.me) {
     resetSession();
+    history.replaceState(null, "", "/");
     message("auth-error", "로그인이 만료됐습니다. 다시 로그인해 주세요.");
   }
   throw error;
@@ -75,16 +95,55 @@ function resetSession() {
   state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; clearFocus();
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
   entryPresets = []; presetRequest = null; favoriteRequests.clear();
-  $("preset-picker").replaceChildren();
-  $("accounts").replaceChildren();
-  $("counter-accounts").replaceChildren();
+  for (const id of ["preset-picker", "categories", "accounts", "counter-accounts", "entry-payer", "entry-tags"]) {
+    $(id).replaceChildren();
+  }
+  for (const id of ["house-title", "out-total", "in-total", "transfer-total"]) text(id, "");
+  $("search").value = ""; $("kind-filter").value = "";
+  $("workspace").inert = false; $("logout").disabled = false; setSaving(false);
   monthRequest = null; categoryRequest = null; assetOptionsRequest = null; entryOpener = null;
   resetForegroundRefresh();
   $("entry-list").replaceChildren(); $("category-list").replaceChildren(); $("calendar-grid").replaceChildren(); $("members").replaceChildren();
   $("invite-code").value = ""; shown("invite-panel", false); $("entry-form").reset();
   if ($("entry-dialog").open) $("entry-dialog").close();
+  shown("entry-dialog", true);
   $("auth-form").reset(); setRegistration(false); showAuth();
 }
+function restartLedger() {
+  if (restarting) return;
+  restarting = true;
+  resetSession();
+  shown("auth", false);
+  shown("loading", true);
+  location.replace("/");
+}
+
+function checkLedgerContext(signalled = false) {
+  if (restarting || $("logout").disabled) return;
+  const session = state.session;
+  if (contextProbe?.session === session) {
+    if (signalled) contextProbe.repeat = true;
+    return contextProbe.task;
+  }
+  const expected = ledgerContext(state.me);
+  if (!expected && (!signalled || $("auth").hidden || $("auth-submit").disabled ||
+      $("email").value || $("password").value)) return;
+  const probe = {session, repeat: false};
+  contextProbe = probe;
+  probe.task = api("me").then(current => {
+    if (session === state.session && ledgerContext(current) !== expected) restartLedger();
+  }).catch(() => {
+    // The authenticated request handles expired and changed sessions.
+  }).finally(() => {
+    if (contextProbe !== probe) return;
+    contextProbe = null;
+    if (probe.repeat) checkLedgerContext(true);
+  });
+  return probe.task;
+}
+
+watchLedgerSessionChanges(() => checkLedgerContext(true));
+
 function setRegistration(on) {
   state.registration = on;
   text("auth-title", on ? "계정 만들기" : "로그인");
@@ -128,13 +187,30 @@ $("auth-form").addEventListener("submit", async (e) => {
   }
   try {
     const me = await api(state.registration ? "auth/register" : "auth/login", { method: "POST", body });
+    signalLedgerSessionChange();
     await enter(me);
   } catch (err) { message("auth-error", err.message); }
   finally { $("auth-submit").disabled = false; $("auth-switch").disabled = false; }
 });
 $("logout").addEventListener("click", async () => {
-  try { await api("auth/logout", { method: "POST", body: {} }); resetSession(); }
-  catch (err) { message("workspace-error", err.message); }
+  if (!state.me || restarting || $("logout").disabled) return;
+  const session = ++state.session;
+  state.fetchId++;
+  monthRequest = null;
+  $("logout").disabled = true;
+  $("workspace").inert = true;
+  try {
+    await api("auth/logout", { method: "POST", body: {} });
+    resetSession();
+    signalLedgerSessionChange();
+  } catch (err) {
+    if (session === state.session) message("workspace-error", err.message);
+  } finally {
+    if (session === state.session) {
+      $("logout").disabled = false;
+      $("workspace").inert = false;
+    }
+  }
 });
 function setPeriodLabel() {
   const [y, m] = state.month.split("-");
@@ -216,11 +292,32 @@ function refreshOnReturn() {
   }, 120);
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refreshOnReturn();
+  if (document.visibilityState === "visible") {
+    checkLedgerContext();
+    refreshOnReturn();
+  }
   else resetForegroundRefresh();
 });
 window.addEventListener("blur", resetForegroundRefresh);
-window.addEventListener("focus", refreshOnReturn);
+window.addEventListener("focus", () => {
+  checkLedgerContext();
+  refreshOnReturn();
+});
+window.addEventListener("pageshow", async event => {
+  if (!event.persisted || !state.me || restarting || restoring || $("logout").disabled) return;
+  const session = state.session;
+  const focused = document.activeElement;
+  const showing = ["workspace", "main-nav", "logout", "entry-dialog"].filter(id => !$(id).hidden);
+  restoring = true;
+  for (const id of showing) shown(id, false);
+  shown("loading", true);
+  await checkLedgerContext();
+  restoring = false;
+  if (session !== state.session) return;
+  shown("loading", false);
+  for (const id of showing) shown(id, true);
+  if (focused?.isConnected) focused.focus({preventScroll: true});
+});
 function setView(view) {
   if (view !== state.view && (view === "calendar" || state.view === "calendar")) clearFocus();
   state.view = view;
@@ -590,7 +687,7 @@ $("save-preset").addEventListener("click", async () => {
     if (session !== state.session) return;
     if (error.status === 410) favoriteRequests.delete(signature);
     message("preset-save-error", error.message);
-  } finally { setSaving(false); }
+  } finally { if (session === state.session) setSaving(false); }
 });
 $("favorite-name").addEventListener("keydown", event => {
   if (event.key !== "Enter" || event.isComposing) return;
@@ -752,7 +849,10 @@ function setSaving(value) {
   for (const id of ["save-entry","delete-entry","close-dialog","entry-refund","save-preset"]) $(id).disabled=value;
 }
 $("entry-form").addEventListener("submit",async e=>{
-  e.preventDefault(); if (saving || $("entry-fields").disabled) return; message("entry-error","");
+  e.preventDefault();
+  if (!state.me || restarting || saving || $("entry-fields").disabled) return;
+  const session = state.session;
+  message("entry-error","");
   const kind = $("entry-kind").value, isTransfer = transfer(kind);
   const amount = Number($("entry-amount").value.replaceAll(",",""));
   const account = $("entry-account").value.trim(), counter = $("entry-counter").value.trim();
@@ -785,17 +885,18 @@ $("entry-form").addEventListener("submit",async e=>{
     $("search").value=""; $("kind-filter").value="";
     message("notice", editing ? "거래를 수정했습니다." : state.refundSource ? "부분 환불을 기록했습니다." : "거래를 저장했습니다.");
     await loadMonth();
-  } catch(err) { message("entry-error",err.message); }
-  finally { setSaving(false); }
+  } catch(err) { if (session === state.session) message("entry-error",err.message); }
+  finally { if (session === state.session) setSaving(false); }
 });
 $("delete-entry").addEventListener("click",async()=>{
   if (!state.edit || saving || !window.confirm("이 거래를 삭제할까요? 가족의 장부와 합계에 바로 반영됩니다.")) return;
+  const session = state.session;
   setSaving(true); message("entry-error","");
   try {
     await api("entries/"+encodeURIComponent(state.edit.id),{method:"DELETE"});
     $("entry-dialog").close(); message("notice","거래를 삭제했습니다."); await loadMonth();
-  } catch(err) { message("entry-error",err.message); }
-  finally { setSaving(false); }
+  } catch(err) { if (session === state.session) message("entry-error",err.message); }
+  finally { if (session === state.session) setSaving(false); }
 });
 function showLedgerNav(ledger) {
   for (const [id, active] of [["ledger-nav", ledger], ["members-nav", !ledger]]) {
