@@ -114,7 +114,7 @@
       "reference"
     ],
     "acceptance": "새 프로세스가 진행 중 작업의 체크포인트를 읽고 선택한다. 대기열이 비고 출시 근거가 없으면 제품 요구를 재대조한다. 웹·iPhone 배포는 각각 풀 수 있다.",
-    "evidence": "8ac861a의 새 체크아웃에서 resume_work 체크포인트와 독립 실행 후보 9개 복구. tests/test_queue.py 12건 및 tests/test_watch_progress.py의 런타임 재시작·중복 호출·정체 관측 3건 통과."
+    "evidence": "8ac861a의 새 체크아웃에서 resume_work 체크포인트와 독립 실행 후보 9개 복구. tests/test_queue.py 12건 및 tests/test_watch_progress.py의 런타임 재시작·중복 호출·정체 관측 3건 통과. 15057d4에서 정식판과 별도 원격 보존 구분 및 외부 조건 감지 검사까지 포함. 최종 큐 12건, 시간별 관측 4건."
   },
   {
     "id": "month_end_web",
@@ -162,12 +162,12 @@
   {
     "id": "excel_formats",
     "title": "부호 금액과 기간 선택, 이체 양쪽의 중복 방지",
-    "state": "active",
+    "state": "done",
     "needs": [
       "local_excel"
     ],
     "acceptance": "부호만 있는 가상 파일의 매핑·양수와 음수, 기간 선택과 양쪽 이체 확인을 실제 브라우저에서 검사한다. 기존 파일 및 미선택 행의 비전송을 함께 검사한다.",
-    "checkpoint": "web/tools/local-xlsx.js 및 엑셀 화면 담당이 기존 가져오기 식별 규칙을 보존하면서 작업 중이다."
+    "evidence": "c69cdd2 및 f99abda. Chromium에서 부호·기간·양쪽 이체 선택, 구형 거래 재이관 시 양방향 중복 후보 보류와 금액/날짜만 같은 별개 거래 보존 확인. 미선택 행·시트·참조번호 비전송 검사."
   },
   {
     "id": "preset_from_entry",
@@ -194,17 +194,17 @@
   {
     "id": "debit_link",
     "title": "체크카드와 연결 통장 잔액 대조",
-    "state": "active",
+    "state": "done",
     "needs": [
       "assets"
     ],
     "acceptance": "연결 통장을 지정한 체크카드로 결제 후 통장만 한 번 차감된다. 월 순지출·환불과 기존 신용카드 납부에서 중복 효과가 없는지 검증한다.",
-    "checkpoint": "f56b932부터 스키마 v4와 입출금 반영 시점의 연결 통장 기록, 웹 자산 설정·Swift 표시, 가구 백업 및 연동 검증을 진행한다. tests/test_debit_cards.py와 tests/browser/debit_card_smoke.py부터 확인한다."
+    "evidence": "5141424 및 fa44dbf. 웹·Swift에 카드와 연결 통장 표시. 재연결 뒤 과거 구매와 환불은 원래 통장, 새 구매는 새 통장. Chromium, v4 백업 격리·복원, 동시 저장/재시도 12회에서 444원 1회분씩 반영 확인."
   },
   {
     "id": "parity_review",
     "title": "제품 인수 시나리오와 실제 검증 결과 최종 대조",
-    "state": "ready",
+    "state": "done",
     "needs": [
       "resume_work",
       "month_end_web",
@@ -216,7 +216,8 @@
       "recorded_time",
       "debit_link"
     ],
-    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다."
+    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다.",
+    "evidence": "fa44dbf 깨끗한 복제본에서 Linux 검증 전체 통과. docs/verification/fa44dbf.json. DECISIONS.md 1–8 대조는 STATUS.md 참조. Apple SDK·실기기와 운영 HTTPS 검사는 별도 게이트로 남아 있다."
   },
   {
     "id": "web_deploy",
@@ -248,6 +249,16 @@
     ],
     "acceptance": "승인된 서명·설치 경로와 실제 기기에서 업데이트 후 장부 기록과 서버 연결을 확인한다.",
     "reason": "실제 iPhone 및 해당 서명·설치 경로가 필요하다."
+  },
+  {
+    "id": "first_scheduled_resume",
+    "title": "변경한 예약이 실제 정기 실행에서 체크포인트를 읽는지 확인",
+    "state": "blocked",
+    "needs": [
+      "resume_work"
+    ],
+    "acceptance": "변경한 지시가 담긴 첫 실제 예약 메시지에서 관측 시각과 Git 커밋, 선택한 후속 작업 또는 검증된 외부 대기 이유를 STATUS.md에 기록한다. 수동 테스트는 이 근거를 대신하지 않는다.",
+    "reason": "예약 규칙 저장은 확인했다. 즉시 실행 API가 HTTP 404를 반환해 실제 정기 호출을 기다린다. 새 예약 메시지가 이 프로젝트를 열면 같은 호출 안에서 검증하고 기록한다."
   },
   {
     "id": "private_remote",
