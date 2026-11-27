@@ -38,19 +38,24 @@ let foregroundHandled = false;
 let entryOpener = null;
 let entryPresets = [];
 let presetRequest = null;
+let signupCheckEmail = "";
+let signupLoginEmail = "";
 const favoriteRequests = new Map();
 function message(id, value) {
   text(id, value);
   shown(id, Boolean(value));
 }
 const changedSessionError = () => new Error("로그인 상태가 바뀌었습니다.");
+const connectionError = () => Object.assign(
+  new Error("서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요."), {status: 0}
+);
 
 async function api(path, options = {}) {
   if (restarting) throw changedSessionError();
   const session = state.session;
   const method = options.method || "GET";
   const headers = applyLedgerContext({Accept: "application/json"}, state.me);
-  const init = { method, credentials: "same-origin", headers };
+  const init = { method, credentials: "same-origin", headers, redirect: options.redirect, signal: options.signal };
   if (method !== "GET") {
     init.headers["Content-Type"] = "application/json";
     if (options.body !== undefined) init.body = JSON.stringify(options.body);
@@ -59,7 +64,7 @@ async function api(path, options = {}) {
   try { res = await fetch("/api/" + path, init); }
   catch {
     if (session !== state.session) throw changedSessionError();
-    throw new Error("서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요.");
+    throw connectionError();
   }
   if (session !== state.session) throw changedSessionError();
   if (ledgerContextChanged(res)) {
@@ -73,6 +78,7 @@ async function api(path, options = {}) {
     400: "입력 내용을 확인해 주세요.", 401: "로그인이 필요하거나 로그인 정보가 맞지 않습니다.",
     403: "이 작업을 수행할 권한이 없습니다.", 404: "대상을 찾을 수 없습니다.",
     409: "이미 처리되었거나 다른 변경과 겹쳤습니다. 내역을 확인해 주세요.",
+    410: "초대가 만료되었거나 이미 사용되었습니다.",
     422: "입력값 형식을 확인해 주세요.", 429: "요청이 너무 많습니다. 잠시 후 다시 시도하세요."
   };
   const error = new Error(typeof json?.detail === "string" ? json.detail : (fallback[res.status] || "요청을 처리하지 못했습니다. 잠시 후 다시 시도하세요."));
@@ -144,17 +150,26 @@ installLedgerRestoreGuard({
   getProfile: () => state.me, onChanged: restartLedger, onAnonymousSignal: () => checkLedgerContext(true),
 });
 
+function clearAuthFeedback() {
+  signupCheckEmail = "";
+  $("signup-check").type = "button";
+  shown("signup-check", false);
+  $("auth-submit").classList.replace("secondary", "primary");
+  text("auth-submit", state.registration ? "계정 만들기" : "로그인");
+  message("auth-error", "");
+}
 function setRegistration(on) {
   state.registration = on;
+  signupLoginEmail = "";
+  $("email").readOnly = false;
   text("auth-title", on ? "계정 만들기" : "로그인");
   text("auth-intro", on ? "새 장부를 만들거나 가족의 초대로 참여하세요." : "가족과 함께 쓰는 가계부에 로그인하세요.");
-  text("auth-submit", on ? "계정 만들기" : "로그인");
   text("auth-switch", on ? "이미 계정이 있나요? 로그인" : "처음이신가요? 계정 만들기");
   $("password").autocomplete = on ? "new-password" : "current-password";
   $("password").minLength = on ? 8 : 1;
   shown("registration", on);
   $("person-name").disabled = !on; $("person-name").required = on;
-  updateJoinFields(); message("auth-error", "");
+  updateJoinFields(); clearAuthFeedback();
 }
 function updateJoinFields() {
   const invite = $("join-type").value === "invite";
@@ -164,7 +179,7 @@ function updateJoinFields() {
 }
 async function enter(me) {
   state.me = me; const session = ++state.session;
-  $("password").value = ""; $("join-code").value = "";
+  $("auth-form").reset(); setRegistration(false);
   text("house-title", me.household_name);
   shown("auth", false); shown("loading", false); shown("workspace", true); shown("main-nav", true); shown("logout", true); shown("tools-nav", true);
   showLedgerNav(true);
@@ -174,23 +189,95 @@ async function enter(me) {
   await loadMonth();
   if (session === state.session) await openLinkedPreset(session);
 }
-$("auth-switch").addEventListener("click", () => setRegistration(!state.registration));
+function showSignupUncertainty(email) {
+  signupCheckEmail = email;
+  message("auth-error", "가입 결과를 확인하지 못했습니다. 같은 이메일로 로그인해 확인해 주세요.");
+  $("signup-check").type = "submit";
+  shown("signup-check", true);
+  $("auth-submit").classList.replace("primary", "secondary");
+  text("auth-submit", "가입 다시 시도");
+  $("signup-check").focus();
+}
+function validAuthProfile(profile, email) {
+  // The server owns Unicode case folding. Only compare the local canonical form for ASCII email.
+  const asciiEmail = /^[\x00-\x7f]+$/.test(email);
+  return ledgerContext(profile) && profile.id.trim() && profile.household_id.trim() &&
+    typeof profile.email === "string" && profile.email.trim() &&
+    (!asciiEmail || profile.email === email.toLowerCase()) &&
+    typeof profile.name === "string" && profile.name.trim() &&
+    typeof profile.household_name === "string" && profile.household_name.trim() &&
+    ["member", "owner"].includes(profile.role);
+}
+$("auth-switch").addEventListener("click", () => {
+  if (signupLoginEmail) $("email").value = signupLoginEmail;
+  setRegistration(!state.registration);
+});
 $("join-type").addEventListener("change", updateJoinFields);
 $("auth-form").addEventListener("submit", async (e) => {
-  e.preventDefault(); message("auth-error", "");
-  $("auth-submit").disabled = true; $("auth-switch").disabled = true;
-  const body = { email: $("email").value.trim(), password: $("password").value };
-  if (state.registration) {
-    body.name = $("person-name").value.trim();
-    if ($("join-type").value === "invite") body.invite_code = $("join-code").value.trim();
-    else body.household_name = $("house-name").value.trim();
+  e.preventDefault();
+  if (restarting || $("auth-submit").disabled) return;
+  if (e.submitter === $("signup-check") && signupCheckEmail) {
+    const email = signupCheckEmail;
+    const sameEmail = $("email").value.trim() === email;
+    setRegistration(false);
+    signupLoginEmail = email;
+    $("email").value = email;
+    $("email").readOnly = true;
+    if (!sameEmail) $("password").value = "";
+    $("password").focus();
+    text("auth-switch", "계정 만들기로 돌아가기");
+    return;
   }
+  clearAuthFeedback();
+  const session = state.session;
+  const register = state.registration;
+  const invite = register && $("join-type").value === "invite";
+  if (signupLoginEmail) $("email").value = signupLoginEmail;
+  const body = { email: $("email").value.trim(), password: $("password").value };
+  if (register) {
+    const fields = [
+      ["person-name", "name", "내 이름을 입력해 주세요."],
+      invite ? ["join-code", "invite_code", "초대 코드를 입력해 주세요."] :
+        ["house-name", "household_name", "가족 장부 이름을 입력해 주세요."],
+    ];
+    for (const [id, key, prompt] of fields) {
+      body[key] = $(id).value.trim();
+      if (!body[key]) {
+        message("auth-error", prompt);
+        $(id).focus();
+        return;
+      }
+    }
+  }
+  $("auth-draft").disabled = true; $("auth-submit").disabled = true; $("auth-switch").disabled = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const me = await api(state.registration ? "auth/register" : "auth/login", { method: "POST", body });
+    const me = await api(register ? "auth/register" : "auth/login", {
+      method: "POST", body, redirect: "error", signal: controller.signal
+    });
+    if (!validAuthProfile(me, body.email) || (register && me.role !== (invite ? "member" : "owner"))) {
+      if (register) showSignupUncertainty(body.email);
+      else message("auth-error", "로그인 결과를 확인하지 못했습니다. 다시 시도해 주세요.");
+      return;
+    }
     signalLedgerSessionChange();
     await enter(me);
-  } catch (err) { message("auth-error", err.message); }
-  finally { $("auth-submit").disabled = false; $("auth-switch").disabled = false; }
+  } catch (err) {
+    if (session !== state.session) return;
+    if (register && (err.status === 0 || err.status >= 500)) showSignupUncertainty(body.email);
+    else if (invite && err.status === 410) {
+      message("auth-error", err.message + " 장부 관리자에게 새 초대 코드를 받아 다시 시도해 주세요.");
+      $("auth-draft").disabled = false;
+      $("join-code").focus();
+    } else if (err.status === 0 && controller.signal.aborted) {
+      message("auth-error", "로그인 결과를 확인하지 못했습니다. 다시 시도해 주세요.");
+    } else message("auth-error", err.message);
+  }
+  finally {
+    clearTimeout(timeout);
+    $("auth-draft").disabled = false; $("auth-submit").disabled = false; $("auth-switch").disabled = false;
+  }
 });
 $("logout").addEventListener("click", async () => {
   if (!state.me || restarting || $("logout").disabled) return;

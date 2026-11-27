@@ -29,16 +29,19 @@
         <h1 id="auth-title">로그인</h1>
         <p class="muted" id="auth-intro">가족과 함께 쓰는 가계부에 로그인하세요.</p>
         <form id="auth-form">
-          <div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
-          <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" maxlength="128" autocomplete="current-password" required></div>
-          <div id="registration" hidden>
-            <div class="field"><label for="person-name">내 이름</label><input id="person-name" name="name" autocomplete="name" maxlength="60"></div>
-            <div class="field"><label for="join-type">가계부 선택</label><select id="join-type"><option value="new">새 가족 장부 만들기</option><option value="invite">초대 코드로 참여</option></select></div>
-            <div class="field" id="house-name-field"><label for="house-name">가족 장부 이름</label><input id="house-name" name="household_name" maxlength="80" placeholder="예: 우리집 가계부"></div>
-            <div class="field" id="join-code-field" hidden><label for="join-code">초대 코드</label><input id="join-code" name="invite_code" autocapitalize="none" spellcheck="false"></div>
-          </div>
+          <fieldset id="auth-draft">
+            <div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254"></div>
+            <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" maxlength="128" autocomplete="current-password" required></div>
+            <div id="registration" hidden>
+              <div class="field"><label for="person-name">내 이름</label><input id="person-name" name="name" autocomplete="name" maxlength="60"></div>
+              <div class="field"><label for="join-type">가계부 선택</label><select id="join-type"><option value="new">새 가족 장부 만들기</option><option value="invite">초대 코드로 참여</option></select></div>
+              <div class="field" id="house-name-field"><label for="house-name">가족 장부 이름</label><input id="house-name" name="household_name" maxlength="80" placeholder="예: 우리집 가계부"></div>
+              <div class="field" id="join-code-field" hidden><label for="join-code">초대 코드</label><input id="join-code" name="invite_code" autocapitalize="none" spellcheck="false"></div>
+            </div>
+          </fieldset>
           <p class="form-error" id="auth-error" role="alert" hidden></p>
-          <button class="primary full" id="auth-submit">로그인</button>
+          <button class="primary full" id="signup-check" type="button" formnovalidate hidden>로그인으로 확인</button>
+          <button class="primary full" id="auth-submit" type="submit">로그인</button>
         </form>
         <a class="auth-recovery" href="/tools/#recover">비밀번호 복구</a>
         <button class="text-button" id="auth-switch" type="button">처음이신가요? 계정 만들기</button>

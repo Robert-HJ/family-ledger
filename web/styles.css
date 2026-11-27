@@ -97,6 +97,8 @@ small, .muted { color: var(--muted); }
 .auth-form { padding: clamp(20px, 5vw, 36px); border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .auth-form h1 { margin-bottom: 7px; }
 #auth-form { margin-top: 22px; }
+#auth-draft { min-width: 0; margin: 0; padding: 0; border: 0; }
+#signup-check:not([hidden]) + #auth-submit { margin-top: 8px; }
 .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 15px; }
 .field label { font-size: 14px; font-weight: 650; }
 .auth-recovery { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; }
