@@ -1,0 +1,164 @@
+"""Reconcile three household members across Chromium, Swift LedgerCore and a temporary SQLite server.
+
+Run from the repository root with Python test requirements, Chromium and swiftc installed.
+Set SWIFTC to the compiler path if it is outside PATH.
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+from web_smoke import ROOT, main, register
+
+
+OWNER = "groceries@example.test"
+MEMBER = "transport@example.test"
+OBSERVER = "observer@example.test"
+OUTSIDER = "other-household@example.test"
+MONTH, FOLLOWING_MONTH = "2025-11", "2025-12"
+GROCERIES, TRANSPORT, TRANSFER, NEXT_MONTH = "가족 장보기", "가족 버스", "가족 저축", "다음 달 장보기"
+
+
+def invite(owner):
+    owner.locator("#members-nav").click()
+    code = owner.locator("#invite-code")
+    previous = code.input_value()
+    owner.locator("#create-invite").click()
+    expect(code).not_to_have_value(previous)
+    return code.input_value()
+
+
+def month(page, key):
+    page.locator("#ledger-nav").click()
+    page.locator("#month").fill(key)
+    expect(page.locator("#month")).to_have_value(key)
+
+
+def record(page, day, kind, amount, account, memo, *, category=None, destination=None):
+    page.locator("#new-entry").click()
+    page.locator("#entry-date").fill(day)
+    page.locator("#entry-kind").select_option(kind)
+    page.locator("#entry-amount").fill(str(amount))
+    page.locator("#entry-account").fill(account)
+    page.locator("#entry-memo").fill(memo)
+    if category:
+        page.locator("#entry-category").fill(category)
+    if destination:
+        page.locator("#entry-counter").fill(destination)
+    page.locator("#save-entry").click()
+    expect(page.locator("#entry-dialog")).not_to_be_visible()
+
+
+def verify_three_member_flow(base, browser, swift_client):
+    def native(email, *arguments):
+        result = subprocess.run([swift_client, base, email, *arguments],
+                                check=True, capture_output=True, text=True, timeout=30)
+        return json.loads(result.stdout) if result.stdout else None
+
+    def check_total(expected, count, transfers=0):
+        observer.locator("#refresh").click()
+        expect(observer.locator("#out-total")).to_have_text(f"{expected:,}원")
+        expect(observer.locator("#transfer-total")).to_have_text(f"{transfers:,}원")
+        expect(observer.locator("#entry-list .entry-row")).to_have_count(count)
+        result = native(OBSERVER, "month", MONTH)
+        assert (result["expense"], len(result["transactions"]), result["transfers"]) == (expected, count, transfers), result
+        return result["transactions"]
+
+    owner = browser.new_page()
+    member = browser.new_page(viewport={"width": 390, "height": 842}, is_mobile=True, has_touch=True)
+    observer = browser.new_page()
+    outsider = browser.new_page()
+    for page in (owner, member, observer, outsider):
+        page.goto(base)
+    register(owner, "첫째", OWNER)
+    register(member, "둘째", MEMBER, invite=invite(owner))
+    register(observer, "셋째", OBSERVER, invite=invite(owner))
+    register(outsider, "다른 가구원", OUTSIDER)
+    family = observer.request.get(base + "/api/members").json()
+    assert {user["name"] for user in family} == {"첫째", "둘째", "셋째"}, family
+    assert observer.request.get(base + "/api/me").json()["household_id"] != (
+        outsider.request.get(base + "/api/me").json()["household_id"]
+    )
+    for page in (owner, member, observer, outsider):
+        month(page, MONTH)
+
+    native(OWNER, "expense", MONTH + "-20", "35000", "식비", "생활비 카드", GROCERIES)
+    record(member, MONTH + "-21", "expense", 5000, "현금", TRANSPORT, category="교통")
+    rows = check_total(40000, 2)
+    assert {(row["memo"], row["author"], row["amount"]) for row in rows} == {
+        (GROCERIES, "첫째", 35000), (TRANSPORT, "둘째", 5000),
+    }, rows
+    groceries = next(row for row in rows if row["memo"] == GROCERIES)
+    assert (groceries["category"], groceries["account"]) == ("식비", "생활비 카드"), groceries
+    grocery_id = groceries["id"]
+    url = base + "/api/entries/" + grocery_id
+    assert member.request.patch(url, data={"amount_krw": 1}).status == 403
+
+    owner.locator("#refresh").click()
+    owner.get_by_role("button", name=GROCERIES + " 수정", exact=True).click()
+    owner.locator("#entry-amount").fill("30000")
+    owner.locator("#save-entry").click()
+    expect(owner.locator("#out-total")).to_have_text("35,000원")
+    rows = check_total(35000, 2)
+    assert any(row["id"] == grocery_id and row["amount"] == 30000 for row in rows), rows
+
+    member.get_by_role("button", name=TRANSPORT + " 수정", exact=True).click()
+    member.once("dialog", lambda dialog: dialog.accept())
+    member.locator("#delete-entry").click()
+    expect(member.locator("#out-total")).to_have_text("30,000원")
+    check_total(30000, 1)
+
+    record(owner, MONTH + "-30", "transfer", 100000, "생활비 통장", TRANSFER, destination="저축 통장")
+    check_total(30000, 2, transfers=100000)
+    assets = native(OBSERVER, "assets", MONTH + "-30")
+    assert (assets["생활비 통장"], assets["저축 통장"]) == (-100000, 100000), assets
+
+    native(OWNER, "expense", FOLLOWING_MONTH + "-01", "7000", "식비", "생활비 카드", NEXT_MONTH)
+    check_total(30000, 2, transfers=100000)
+    month(observer, FOLLOWING_MONTH)
+    expect(observer.locator("#out-total")).to_have_text("7,000원")
+    expect(observer.locator("#entry-list .entry-row")).to_have_count(1)
+    following = native(OBSERVER, "month", FOLLOWING_MONTH)
+    assert following["expense"] == 7000 and following["transfers"] == 0, following
+    assert [row["date"] for row in following["transactions"]] == [FOLLOWING_MONTH + "-01"], following
+
+    record(outsider, MONTH + "-18", "expense", 9000, "현금", "별도 가구 거래", category="식비")
+    expect(outsider.locator("#out-total")).to_have_text("9,000원")
+    outsider.get_by_role("searchbox", name="거래 검색").fill(GROCERIES)
+    expect(outsider.locator("#entry-list .entry-row")).to_have_count(0)
+    assert outsider.request.get(url).status in (404, 405)
+    assert outsider.request.patch(url, data={"amount_krw": 1}).status == 404
+    assert outsider.request.delete(url).status == 404
+    export = outsider.request.get(base + "/api/exchange/export.csv")
+    assert export.ok and "별도 가구 거래" in export.text() and GROCERIES not in export.text() and grocery_id not in export.text()
+    unrelated = native(OUTSIDER, "month", MONTH)
+    assert unrelated["expense"] == 9000, unrelated
+    assert [row["memo"] for row in unrelated["transactions"]] == ["별도 가구 거래"], unrelated
+
+
+def verify(base):
+    with tempfile.TemporaryDirectory(prefix="three-member-swift-") as build:
+        swift_client = str(Path(build) / "ledger-client")
+        subprocess.run([
+            os.environ.get("SWIFTC", "swiftc"), "-module-cache-path", build,
+            str(ROOT / "ios/Core/LedgerAPI.swift"), str(ROOT / "ios/Core/LedgerModels.swift"),
+            str(Path(__file__).with_name("ThreeMemberLedgerClient.swift")), "-o", swift_client,
+        ], check=True, timeout=120)
+        with sync_playwright() as playwright:
+            options = {"headless": True}
+            if chromium := os.environ.get("CHROMIUM") or shutil.which("chromium"):
+                options["executable_path"] = chromium
+            browser = playwright.chromium.launch(**options)
+            try:
+                verify_three_member_flow(base, browser, swift_client)
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    main(verify, "three household members, Swift and browser agreement, month boundary and household isolation")
