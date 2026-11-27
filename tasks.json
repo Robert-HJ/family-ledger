@@ -303,7 +303,7 @@
       "rules"
     ],
     "acceptance": "공유 API의 쿠키, 재시도, 세 구성원 동기화, 달력 날짜 입력을 확인한다. macOS의 Xcode와 시뮬레이터에서 앱을 빌드하고 주요 화면 흐름을 실행한다.",
-    "reason": "설치형 프로젝트·Swift 실서버 검사와 XCUITest 준비 완료. 실제 iOS SDK·시뮬레이터와 사용자 iPhone은 클라우드 Linux에서 사용할 수 없다. Mac/Xcode 또는 승인된 macOS 실행 환경이 연결되면 ios/run-ui-tests.sh를 실행하고 실제 기기를 확인한다."
+    "reason": "GitHub의 iPhone simulator checks 워크플로를 사용할 수 있다. 비공개 저장소의 macOS 사용량 및 비용은 현재 연동 권한으로 조회할 수 없어, 해당 실행 승인 또는 사용자의 Mac/Xcode 환경이 필요하다. 실기기 설치는 별도 작업이다."
   },
   {
     "id": "ios_install",
@@ -328,13 +328,13 @@
   {
     "id": "private_remote",
     "title": "비공개 원격 저장소에 변경 이력 동기화",
-    "state": "blocked",
+    "state": "done",
     "needs": [
       "reference"
     ],
     "acceptance": "지정된 비공개 저장소에 승인된 범위에서 동기화한 후 커밋을 다시 조회한다.",
-    "reason": "Robert-HJ 소유로 지정한 family-ledger의 생성 요청에 GitHub가 403을 반환했다. 현재 작업 폴더에는 origin 주소가 설정되어 있다. 예약 점검에서 이 저장소가 비공개이고 쓰기 가능한지 확인한다. 비공개 저장소가 준비되면 전체 main 이력을 동기화하고 원격 커밋을 대조한다.",
-    "destination": "https://github.com/Robert-HJ/family-ledger.git"
+    "destination": "https://github.com/Robert-HJ/family-ledger.git",
+    "evidence": "소유자 Robert-HJ의 비공개 family-ledger 저장소에 main을 전송했다. 원격에서 새 폴더로 다시 복제해 커밋 6efaee5와 그때의 111개 커밋, 전체 Git 객체 목록을 대조하고 git fsck를 통과했다. 실제 원본 엑셀은 이력에서 제외했다."
   },
   {
     "id": "recover_import_history",
@@ -495,9 +495,8 @@
     "needs": [
       "realbyte_export_layout"
     ],
-    "state": "active",
+    "state": "done",
     "acceptance": "원본 거래는 사용하지 않는다. 가상 거래 3,000행의 공식 형식을 실제 웹 화면에서 선택하고 두 달의 기대 금액, 다른 구성원, 새 브라우저 재시도와 이관 되돌리기를 확인한다. 별도 입력한 기존 거래를 보존한다.",
-    "checkpoint": "work/large-workbook에서 tests/browser/max_workbook_smoke.py의 미커밋 변경과 담당을 확인한다. python3 tests/browser/max_workbook_smoke.py로 실제 브라우저·임시 원장의 지원 상한 이관과 되돌리기를 검증한다.",
     "assignments": [
       {
         "role": "브라우저를 사용한 대용량 이관과 복구 검증",
@@ -505,24 +504,25 @@
         "reasoning": "medium"
       }
     ],
-    "branch": "work/large-workbook"
+    "branch": "work/large-workbook",
+    "evidence": "지원 상한인 3,000행의 가상 장부를 Chromium에서 열어 2,995건을 기록했다. 다른 가구원의 두 달 월 합계를 대조하고, 새 브라우저 재시도에서는 2,995건이 중복으로 표시되어 추가 요청을 보내지 않았다. 묶음을 되돌리자 다른 가구원이 직접 입력한 731원만 남았다. 테스트 커밋 af66075, tests/browser/max_workbook_smoke.py."
   },
   {
     "id": "resume_task_worktree",
     "title": "개발 담당이 종료됐을 때 별도 작업 폴더에서 마지막 변경 찾기",
-    "state": "active",
+    "state": "done",
     "needs": [
       "resume_work"
     ],
     "branch": "work/recover-worktree",
     "acceptance": "새 점검 프로세스가 활성 작업에 명시된 Git 브랜치의 마지막 커밋과 실제 작업 폴더의 미커밋 변경 유무를 확인한다. 경과 시간만으로 작업자 생존 여부를 판단하지 않는다.",
-    "checkpoint": "현재 watch_progress.py는 main의 커밋과 문서 체크포인트만 보고해 별도 브랜치의 코드를 놓친다. tools/watch_progress.py와 tests/test_watch_progress.py에서 새 프로세스로 재현한다.",
     "assignments": [
       {
         "role": "재개 지점 관측 및 재시작 검증",
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
       }
-    ]
+    ],
+    "evidence": "6988789의 재시작 검사에서 연속된 별도 점검 프로세스가 main의 커밋이 같은 상태로 작업 브랜치 커밋과 미커밋 변경을 구별했다. 작업 폴더가 사라져도 브랜치의 복구 가능한 커밋을 찾았고, 실제 클라우드 작업 폴더에서도 같은 검사를 통과했다. python3 -m unittest discover -s tests -p test_watch_progress.py."
   }
 ]

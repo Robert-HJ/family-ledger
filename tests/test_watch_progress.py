@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -53,6 +55,7 @@ class WatchProgressTests(unittest.TestCase):
             command = [sys.executable, str(copy / "tools/watch_progress.py")]
             first = json.loads(subprocess.check_output(command, cwd=copy, text=True))
             self.assertEqual(first["recheck"], [])
+            self.assertEqual(first["recovery"], [])
             subprocess.run(["git", "remote", "add", "test", "local-test-only"], cwd=copy, check=True)
             saved = copy / ".git/family-ledger-observation.json"
             first["slot"] = "2000-01-01T00"
@@ -64,6 +67,75 @@ class WatchProgressTests(unittest.TestCase):
             self.assertEqual(second["runnable"], ["ledger"])
             self.assertEqual(second["recheck"], ["private_remote"])
             self.assertIn("작업자", result.stderr)
+
+    def test_new_processes_find_branch_progress_outside_the_main_checkout(self):
+        root = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory() as folder:
+            main = Path(folder) / "main"
+            main.mkdir()
+            worker = Path(folder) / "worker checkouts" / "large workbook"
+            worker.parent.mkdir()
+
+            def git(*args, checkout=main):
+                return subprocess.check_output(["git", "-C", str(checkout), *args], text=True).strip()
+
+            def watch():
+                command = [sys.executable, str(main / "tools/watch_progress.py")]
+                return json.loads(subprocess.check_output(command, cwd=main, text=True))
+
+            (main / "tools").mkdir()
+            for name in ("queue.py", "watch_progress.py"):
+                shutil.copyfile(root / "tools" / name, main / "tools" / name)
+            (main / "tasks.json").write_text(json.dumps([
+                {"id": "legacy", "state": "active", "checkpoint": "already in progress"},
+                {"id": "worker", "state": "active", "branch": "work/large-workbook"},
+                {"id": "missing", "state": "active", "branch": "work/missing"},
+                {"id": "waiting", "state": "ready", "branch": "work/large-workbook"},
+            ]), encoding="utf-8")
+            (main / "tracked.txt").write_text("initial contents\n", encoding="utf-8")
+            (main / ".gitattributes").write_text("tracked.txt filter=test\n", encoding="utf-8")
+            (main / ".gitignore").write_text("__pycache__/\nignored.txt\n", encoding="utf-8")
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("add", ".")
+            git("commit", "-qm", "initial checkpoint")
+            main_sha = git("rev-parse", "HEAD")
+            git("worktree", "add", "-qb", "work/large-workbook", str(worker))
+            expected = {"id": "worker", "branch": "work/large-workbook", "sha": main_sha,
+                        "worktrees": [{"path": str(worker), "dirty": True}]}
+            missing = {"id": "missing", "branch": "work/missing", "sha": None, "worktrees": []}
+
+            (worker / "tracked.txt").write_text("changed contents\n", encoding="utf-8")
+            (worker / "ignored.txt").touch()
+            side_effect = Path(folder) / "watcher incorrectly ran a Git command"
+            git("config", "filter.test.clean", f"touch {shlex.quote(str(side_effect))} && cat")
+            git("config", "core.fsmonitor", f"touch {shlex.quote(str(side_effect))}")
+            first = watch()
+            self.assertEqual(first["recovery"], [expected, missing])
+            self.assertEqual(first["action"], "resume")
+            self.assertFalse(side_effect.exists())
+            git("config", "--unset", "filter.test.clean")
+            git("config", "--unset", "core.fsmonitor")
+
+            git("commit", "-qam", "worker checkpoint", checkout=worker)
+            expected["sha"] = git("rev-parse", "HEAD", checkout=worker)
+            self.assertNotEqual(expected["sha"], main_sha)
+            expected["worktrees"][0]["dirty"] = False
+            committed = watch()
+            self.assertEqual(committed["recovery"], [expected, missing])
+            self.assertEqual(committed["checkpoint"], first["checkpoint"])
+            if committed["slot"] == first["slot"]:
+                self.assertEqual(committed["action"], first["action"])
+
+            (worker / "untracked-placeholder.txt").touch()
+            expected["worktrees"][0]["dirty"] = True
+            self.assertEqual(watch()["recovery"], [expected, missing])
+            self.assertEqual(git("status", "--porcelain"), "")
+
+            shutil.rmtree(worker)
+            expected["worktrees"] = []
+            self.assertEqual(watch()["recovery"], [expected, missing])
 
     def test_verified_release_is_reported_with_optional_remote_pending(self):
         from tools.queue import inspect_queue
