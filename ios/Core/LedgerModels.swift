@@ -213,6 +213,45 @@ struct MonthSummary: Decodable {
     let transactionCount, incomeKrw, netExpenseKrw, transfersKrw: Int
 }
 
+struct LedgerMonthLoadScope: Hashable {
+    let month: String
+    private let clientID: ObjectIdentifier
+    private let userID, householdID: String
+
+    init(client: LedgerAPI, user: LedgerUser, month: String) {
+        self.month = month
+        clientID = ObjectIdentifier(client)
+        userID = user.id
+        householdID = user.householdId
+    }
+}
+
+struct LedgerMonthRefresh {
+    struct Request: Equatable {
+        let scope: LedgerMonthLoadScope
+        private let id = UUID()
+    }
+
+    private(set) var isVisible = false
+    private var latestRequest: Request?
+
+    mutating func setVisible(_ visible: Bool) {
+        isVisible = visible
+        if !visible { latestRequest = nil }
+    }
+
+    mutating func begin(_ scope: LedgerMonthLoadScope, ifCurrent current: LedgerMonthLoadScope?) -> Request? {
+        guard isVisible, scope == current else { return nil }
+        let request = Request(scope: scope)
+        latestRequest = request
+        return request
+    }
+
+    func accepts(_ request: Request, current: LedgerMonthLoadScope?) -> Bool {
+        isVisible && request == latestRequest && request.scope == current
+    }
+}
+
 struct LedgerMonthSnapshot {
     let month: String
     let entries: [LedgerEntry]

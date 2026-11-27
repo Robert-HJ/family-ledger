@@ -266,6 +266,45 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(MonthEntriesResponse.requests - requestsBefore, 3)
     }
 
+    func testHomeRejectsLateMonthResponsesAfterTheSessionOrViewChanges() throws {
+        let address = try ServerAddress("https://ledger.example.test")
+        let client = LedgerAPI(address: address, configuration: .ephemeral)
+        let replacementClient = LedgerAPI(address: address, configuration: .ephemeral)
+        let user = LedgerUser(id: "account", name: "하나", email: "account@example.test", householdId: "home",
+                              householdName: "가족 장부", role: "owner")
+        let otherUser = LedgerUser(id: "new-account", name: "두리", email: "other@example.test", householdId: "home",
+                                   householdName: "가족 장부", role: "member")
+        let otherHousehold = LedgerUser(id: user.id, name: user.name, email: user.email, householdId: "new-home",
+                                        householdName: "다른 장부", role: "member")
+        let scope = LedgerMonthLoadScope(client: client, user: user, month: "2026-11")
+        var refresh = LedgerMonthRefresh()
+
+        XCTAssertNil(refresh.begin(scope, ifCurrent: scope))
+        refresh.setVisible(true)
+        let original = try XCTUnwrap(refresh.begin(scope, ifCurrent: scope))
+        XCTAssertTrue(refresh.accepts(original, current: scope))
+
+        let differentScopes: [LedgerMonthLoadScope?] = [
+            LedgerMonthLoadScope(client: replacementClient, user: user, month: scope.month),
+            LedgerMonthLoadScope(client: client, user: otherUser, month: scope.month),
+            LedgerMonthLoadScope(client: client, user: otherHousehold, month: scope.month),
+            LedgerMonthLoadScope(client: client, user: user, month: "2026-12"),
+            nil,
+        ]
+        for current in differentScopes {
+            XCTAssertFalse(refresh.accepts(original, current: current))
+            XCTAssertNil(refresh.begin(scope, ifCurrent: current))
+        }
+
+        let latest = try XCTUnwrap(refresh.begin(scope, ifCurrent: scope))
+        XCTAssertFalse(refresh.accepts(original, current: scope))
+        XCTAssertTrue(refresh.accepts(latest, current: scope))
+        refresh.setVisible(false)
+        XCTAssertFalse(refresh.accepts(latest, current: scope))
+        refresh.setVisible(true)
+        XCTAssertFalse(refresh.accepts(latest, current: scope))
+    }
+
     func testMonthAndCategoryTotalsPreserveWonDigitsBeyondIntMax() throws {
         let rows = try LedgerJSON.decoder.decode([LedgerEntry].self, from: Data(#"""
         [

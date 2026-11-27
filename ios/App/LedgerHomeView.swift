@@ -57,9 +57,9 @@ struct LedgerHomeView: View {
     let user: LedgerUser
     @State private var period = LedgerPeriod()
     @State private var display = LedgerDisplay.daily
-    @State private var snapshot: LedgerMonthSnapshot?
-    @State private var loadError: String?
-    @State private var requestID = UUID()
+    @State private var loaded: (scope: LedgerMonthLoadScope, snapshot: LedgerMonthSnapshot)?
+    @State private var failed: (scope: LedgerMonthLoadScope, message: String)?
+    @State private var monthRefresh = LedgerMonthRefresh()
     @State private var editing: EntrySelection?
     @State private var destination: LedgerDestination?
     @State private var filter = ""
@@ -70,7 +70,9 @@ struct LedgerHomeView: View {
     @State private var favoriteSaves = PendingFavoriteSaves()
 
     private var selectedDay: Date? { display == .calendar ? period.selectedDay : nil }
-    private var activeSnapshot: LedgerMonthSnapshot? { snapshot?.month == period.key ? snapshot : nil }
+    private var loadScope: LedgerMonthLoadScope { LedgerMonthLoadScope(client: client, user: user, month: period.key) }
+    private var activeSnapshot: LedgerMonthSnapshot? { loaded?.scope == loadScope ? loaded?.snapshot : nil }
+    private var loadError: String? { failed?.scope == loadScope ? failed?.message : nil }
     private var monthEntries: [LedgerEntry] { activeSnapshot?.entries ?? [] }
     private var monthSummary: LedgerMonthTotals? { activeSnapshot?.summary }
     private var visibleEntries: [LedgerEntry] {
@@ -83,6 +85,7 @@ struct LedgerHomeView: View {
     }
 
     var body: some View {
+        let scheduledLoad = monthRefresh.isVisible ? loadScope : nil
         List {
             ledgerHeader
             if let loadError {
@@ -139,7 +142,11 @@ struct LedgerHomeView: View {
             .padding(.vertical, 8)
             .background(.regularMaterial)
         }
-        .task(id: period.key) { await refresh() }
+        .onAppear { monthRefresh.setVisible(true) }
+        .onDisappear { monthRefresh.setVisible(false) }
+        .task(id: scheduledLoad) {
+            if let scheduledLoad { await refresh(scheduledLoad) }
+        }
         .onChange(of: period.key) { _ in clearCategory() }
         .refreshable { await refresh() }
         .onChange(of: scenePhase) { phase in
@@ -547,19 +554,26 @@ struct LedgerHomeView: View {
     }
 
     @MainActor private func refresh() async {
-        let key = period.key
-        let request = UUID()
-        requestID = request
-        loadError = nil
+        await refresh(loadScope)
+    }
+
+    @MainActor private var storeLoadScope: LedgerMonthLoadScope? {
+        guard let client = store.client, let user = store.user else { return nil }
+        return LedgerMonthLoadScope(client: client, user: user, month: period.key)
+    }
+
+    @MainActor private func refresh(_ scope: LedgerMonthLoadScope) async {
+        guard !Task.isCancelled, let request = monthRefresh.begin(scope, ifCurrent: storeLoadScope) else { return }
+        failed = nil
         do {
-            let result = try await client.monthSnapshot(month: key)
-            guard request == requestID, period.key == key, !Task.isCancelled else { return }
+            let result = try await client.monthSnapshot(month: scope.month)
+            guard !Task.isCancelled, monthRefresh.accepts(request, current: storeLoadScope) else { return }
             reconcileCategorySelection(with: result.entries)
-            snapshot = result
+            loaded = (scope, result)
         } catch {
-            guard request == requestID, period.key == key, !Task.isCancelled else { return }
+            guard !Task.isCancelled, monthRefresh.accepts(request, current: storeLoadScope) else { return }
             if let failure = error as? HTTPFailure, failure.status == 401 { store.report(failure) }
-            else { loadError = error.localizedDescription }
+            else { failed = (scope, error.localizedDescription) }
         }
     }
 }
