@@ -193,6 +193,25 @@ final class LedgerUITests: XCTestCase {
         assertText("장부에 1건 저장했어요", in: app)
         tap(app.buttons["닫기"], using: app)
         waitForValue("39,001원", on: netExpense)
+
+        let scope = app.descendants(matching: .any).matching(identifier: "ledger.scope").firstMatch
+        if !scope.isHittable { scrollUp(in: app) }
+        waitForValue("공유 장부", on: scope)
+        tap(scope, using: app)
+        tap(app.buttons["ledger.scope.personal"], using: app)
+        waitForValue("개인 장부", on: scope)
+        waitForValue("0원", on: netExpense)
+        XCTAssertFalse(textContaining("Fixture Family Grocery", in: app).exists)
+
+        app.terminate()
+        app.launch()
+        waitForValue("개인 장부", on: scope)
+        waitForValue("0원", on: netExpense)
+        tap(scope, using: app)
+        tap(app.buttons["ledger.scope.shared"], using: app)
+        waitForValue("공유 장부", on: scope)
+        waitForValue("39,001원", on: netExpense)
+        assertText("Fixture Family Grocery", in: app)
     }
 
     @MainActor

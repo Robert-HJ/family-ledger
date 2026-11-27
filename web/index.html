@@ -49,12 +49,22 @@
     </section>
 
     <div id="workspace" class="wrap" hidden>
+      <div class="scope-bar" id="ledger-scope-bar">
+        <div class="scope-switch" role="group" aria-label="장부 선택">
+          <button id="personal-scope" data-scope="personal" type="button" aria-pressed="false">내 장부</button>
+          <button id="shared-scope" data-scope="shared" type="button" aria-pressed="true">공동 생활비</button>
+        </div>
+        <a id="ledger-import" class="plain scope-import" href="/tools/?scope=personal#exchange" hidden>엑셀 가져오기 <span aria-hidden="true">→</span></a>
+      </div>
       <div class="page-heading">
-        <h1 id="house-title"></h1>
+        <div class="ledger-identity">
+          <h1 id="house-title"></h1>
+          <p id="ledger-visibility" class="scope-visibility"></p>
+        </div>
         <div class="ledger-heading" id="ledger-controls">
           <div class="month-nav">
             <button class="arrow" id="prev-month" aria-label="이전 달" type="button">‹</button>
-            <label class="month-picker"><span id="period"></span><input type="month" id="month" aria-label="조회할 달" min="1000-01" max="9999-12"></label>
+            <label class="month-picker"><span id="period"></span><input type="month" id="month" aria-label="조회할 달" min="0001-01" max="9999-12"></label>
             <button class="arrow" id="next-month" aria-label="다음 달" type="button">›</button>
             <button class="this-month" id="current-month" type="button">이번 달</button>
           </div>
@@ -63,12 +73,24 @@
       </div>
       <div class="notice" id="notice" role="status" hidden></div>
       <div class="error-banner" id="workspace-error" role="alert" hidden></div>
-      <section id="ledger-section" aria-label="가구 장부">
+      <section id="ledger-section" aria-labelledby="house-title">
         <dl class="summary" aria-label="선택한 달 요약">
           <div class="metric income"><dt>수입</dt><dd id="in-total">—</dd></div>
           <div class="metric expense"><dt>순지출</dt><dd id="out-total">—</dd></div>
           <div class="metric"><dt>이체·카드 납부</dt><dd id="transfer-total">—</dd></div>
         </dl>
+        <section class="asset-overview" aria-labelledby="asset-heading">
+          <div class="asset-overview-head">
+            <h2 id="asset-heading">자산 잔액</h2>
+            <time id="asset-cutoff"></time>
+            <div class="asset-shortcuts">
+              <a id="ledger-assets" class="plain" href="/assets/">자산</a>
+              <a id="ledger-budget" class="plain" href="/tools/#budgets">예산</a>
+            </div>
+          </div>
+          <p class="scope-visibility" id="asset-overview-status" role="status"></p>
+          <dl id="ledger-balances" hidden></dl>
+        </section>
         <div class="view-bar">
           <div class="view-switch" role="group" aria-label="장부 보기">
             <button data-view="list" aria-pressed="true">일별</button>
@@ -108,6 +130,7 @@
   <dialog id="entry-dialog" aria-labelledby="dialog-title">
     <form id="entry-form" autocomplete="off">
       <div class="dialog-head"><h2 id="dialog-title">거래 입력</h2><button class="close" id="close-dialog" type="button" aria-label="닫기">×</button></div>
+      <p id="entry-visibility" class="scope-visibility"></p>
       <p id="entry-link" class="link-note" hidden></p>
       <details class="entry-extra" id="entry-presets" hidden>
         <summary>자주 쓰는 거래 불러오기</summary>

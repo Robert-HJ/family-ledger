@@ -42,6 +42,15 @@ CREATE TABLE IF NOT EXISTS sessions(
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS personal_ledgers(
+  user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id),
+  household_id TEXT NOT NULL UNIQUE REFERENCES households(id)
+);
+-- A new or legacy session starts in the shared household. A personal session
+-- resolves its private partition exclusively through its authenticated user.
+CREATE TABLE IF NOT EXISTS personal_sessions(
+  digest TEXT NOT NULL PRIMARY KEY REFERENCES sessions(digest) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS invites(
   digest TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
   expires_at INTEGER NOT NULL, accepted_by TEXT REFERENCES users(id)
@@ -122,10 +131,6 @@ PUBLIC_ENTRY = """
   FROM entries AS e JOIN users AS u ON u.id=e.author_id
   LEFT JOIN entry_details AS d ON d.entry_id=e.id
   LEFT JOIN users AS p ON p.id=d.payer_id
-"""
-PUBLIC_USER = """
-  SELECT u.id,u.name,u.email,u.household_id,u.role,h.name AS household_name
-  FROM users AS u JOIN households AS h ON h.id=u.household_id
 """
 
 

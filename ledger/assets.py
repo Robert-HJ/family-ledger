@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from ledger.auth import current_user
+from ledger.auth import current_user, write_user
 from ledger.storage import Label, connection
 
 
@@ -141,12 +141,11 @@ def save_debit_link(db, household, setting):
 
 
 @router.put("")
-def save_setting(setting: AssetSetting, user: User, db: Database):
+def save_setting(setting: AssetSetting, db: Database, user=Depends(write_user)):
     if user["role"] != "owner":
         raise HTTPException(403, "가구 관리자만 자산을 설정할 수 있습니다.")
     household = user["household_id"]
     with db:
-        db.execute("BEGIN IMMEDIATE")
         if setting.kind == "debit_card":
             save_debit_link(db, household, setting)
             return setting

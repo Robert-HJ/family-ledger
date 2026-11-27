@@ -39,7 +39,7 @@ extension Color {
 }
 
 enum DraftCache {
-    static func location(server: URL, userId: String) throws -> URL {
+    static func location(server: URL, userId: String, householdId: String? = nil) throws -> URL {
         let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: true).appendingPathComponent("PendingEntries")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -47,15 +47,22 @@ enum DraftCache {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try protectedDirectory.setResourceValues(values)
-        let digest = SHA256.hash(data: Data("\(server.absoluteString)|\(userId)".utf8))
+        let key = [server.absoluteString, userId, householdId].compactMap { $0 }.joined(separator: "|")
+        let digest = SHA256.hash(data: Data(key.utf8))
         return directory.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
     }
 }
 
 @MainActor
 final class LedgerStore: ObservableObject {
+    enum LedgerRecovery {
+        case loading
+        case failed(String)
+    }
+
     @Published private(set) var client: LedgerAPI?
     @Published private(set) var user: LedgerUser?
+    @Published private(set) var ledgerRecovery: LedgerRecovery?
     @Published var restoring = false
     @Published var error: String?
 
@@ -78,7 +85,7 @@ final class LedgerStore: ObservableObject {
         do {
             let profile = try await newClient.me()
             client = newClient
-            user = profile
+            signedIn(profile)
         } catch let response as HTTPFailure where response.status == 401 {
             client = newClient
             user = nil
@@ -90,26 +97,80 @@ final class LedgerStore: ObservableObject {
         guard let client else { return }
         restoring = true
         defer { restoring = false }
-        do { user = try await client.me() }
+        do { signedIn(try await client.me()) }
         catch let response as HTTPFailure where response.status == 401 { user = nil }
         catch { self.error = error.localizedDescription }
     }
 
-    func signedIn(_ profile: LedgerUser) { user = profile }
-    func report(_ failure: Error) {
-        if let rejected = failure as? HTTPFailure, rejected.status == 401 { user = nil }
-        if (failure as? URLError)?.code != .cancelled && !(failure is CancellationError) {
-            error = failure.localizedDescription
+    func signedIn(_ profile: LedgerUser) {
+        guard let client else { return }
+        self.client = client.scoped(to: profile)
+        user = profile
+    }
+
+    func isActive(_ origin: LedgerAPI) -> Bool { client === origin && ledgerRecovery == nil && user != nil }
+
+    func switchLedger(to scope: LedgerScope, from origin: LedgerAPI) async {
+        guard isActive(origin), let user, let current = user.ledgerScope, current != scope,
+              scope != .shared || user.sharedAvailable != false else { return }
+        ledgerRecovery = .loading
+        do {
+            signedIn(try await origin.switchLedger(to: scope))
+            ledgerRecovery = nil
+        } catch {
+            // The server may have switched before its reply was lost. Read the session before showing any ledger.
+            await recoverLedger(using: origin, expected: scope, switchIssue: error.localizedDescription)
         }
     }
-    func signOut() async throws {
-        guard let client else { return }
-        try await client.logout()
+
+    func retryLedgerRecovery() async {
+        guard case .failed? = ledgerRecovery, let client else { return }
+        ledgerRecovery = .loading
+        await recoverLedger(using: client)
+    }
+
+    private func recoverLedger(using origin: LedgerAPI, expected: LedgerScope? = nil, switchIssue: String? = nil) async {
+        do {
+            let profile = try await origin.me()
+            signedIn(profile)
+            ledgerRecovery = nil
+            if let expected, expected != profile.ledgerScope { error = switchIssue }
+        } catch let failure as HTTPFailure where failure.status == 401 {
+            user = nil
+            ledgerRecovery = nil
+            error = failure.localizedDescription
+        } catch {
+            ledgerRecovery = .failed(error.localizedDescription)
+        }
+    }
+
+    func handleSessionFailure(_ error: Error, from origin: LedgerAPI) -> Bool {
+        guard isActive(origin) else { return true }
+        guard let failure = error as? HTTPFailure else { return false }
+        if failure.status == 401 {
+            user = nil
+            self.error = failure.localizedDescription
+            return true
+        }
+        if failure.ledgerContextChanged {
+            ledgerRecovery = .loading
+            Task { await recoverLedger(using: origin) }
+            return true
+        }
+        return false
+    }
+
+    func signOut(from origin: LedgerAPI) async throws {
+        guard isActive(origin) else { return }
+        try await origin.logout()
+        guard isActive(origin) else { return }
         user = nil
     }
-    func leaveHousehold(password: String) async throws {
-        guard let client else { return }
-        let departure = try await client.leaveHousehold(password: password)
+
+    func leaveHousehold(password: String, from origin: LedgerAPI) async throws {
+        guard isActive(origin) else { return }
+        let departure = try await origin.leaveHousehold(password: password)
+        guard isActive(origin) else { return }
         user = nil
         switch departure {
         case .completed:
@@ -132,9 +193,22 @@ private struct RootView: View {
     var body: some View {
         NavigationStack {
             if store.restoring { ProgressView("가계부를 불러오는 중") }
+            else if let recovery = store.ledgerRecovery {
+                switch recovery {
+                case .loading:
+                    ProgressView("장부를 확인하는 중")
+                case .failed(let message):
+                    VStack(spacing: 16) {
+                        InlineIssue(message: message)
+                        Button("장부 다시 확인") { Task { await store.retryLedgerRecovery() } }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding()
+                }
+            }
             else if let client = store.client, let user = store.user {
                 LedgerHomeView(client: client, user: user)
-                    .id(LedgerSessionScope(server: client.address.url, userId: user.id, householdId: user.householdId))
+                    .id(ObjectIdentifier(client))
             } else {
                 SignInView()
             }

@@ -6,11 +6,11 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
 from ledger import planning
-from ledger.auth import current_user
+from ledger.auth import current_user, write_user
 from ledger.storage import SCHEMA, connection, insert_entry, open_db
 
 
@@ -42,7 +42,12 @@ class PlanningTests(unittest.TestCase):
                 return db.execute('SELECT * FROM users WHERE id=?',
                                   (request.headers.get('x-test-user', 'a'),)).fetchone()
 
-        app.dependency_overrides.update({current_user: test_user, connection: test_connection})
+        def test_writer(request: Request, db=Depends(connection)):
+            db.execute("BEGIN IMMEDIATE")
+            return test_user(request)
+
+        app.dependency_overrides.update({current_user: test_user, write_user: test_writer,
+                                        connection: test_connection})
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         self.clock = patch('ledger.planning.today', return_value=date(2024, 2, 29)).start()

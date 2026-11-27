@@ -1,0 +1,16 @@
+{
+  "household_name": "우리 집 생활비",
+  "owner_name": "혁준",
+  "member_name": "소진",
+  "shared_account": {
+    "name": "공동 생활비 통장",
+    "kind": "bank",
+    "opening_balance_krw": 600000
+  },
+  "shared_expenses": [
+    {"day": 2, "amount_krw": 48300, "memo": "마트 장보기", "category": "식비", "author": "member"},
+    {"day": 5, "amount_krw": 21000, "memo": "생활용품", "category": "생활용품", "author": "owner"},
+    {"day": 12, "amount_krw": 55000, "memo": "인터넷 요금", "category": "주거·공과금", "author": "owner"},
+    {"day": 18, "amount_krw": 34000, "memo": "주말 외식", "category": "식비", "author": "member"}
+  ]
+}

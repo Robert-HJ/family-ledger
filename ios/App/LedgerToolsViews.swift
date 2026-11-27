@@ -3,6 +3,7 @@ import SwiftUI
 private struct LedgerReadList<Value, Header: View, Rows: View>: View {
     @EnvironmentObject private var store: LedgerStore
     @Environment(\.scenePhase) private var scenePhase
+    let client: LedgerAPI
     let key: String
     let fetch: () async throws -> Value
     let header: () -> Header
@@ -10,8 +11,9 @@ private struct LedgerReadList<Value, Header: View, Rows: View>: View {
     @State private var response: (key: String, result: Result<Value, Error>)?
     @State private var requestID = UUID()
 
-    init(key: String, fetch: @escaping () async throws -> Value,
+    init(client: LedgerAPI, key: String, fetch: @escaping () async throws -> Value,
          @ViewBuilder header: @escaping () -> Header, @ViewBuilder rows: @escaping (Value) -> Rows) {
+        self.client = client
         self.key = key
         self.fetch = fetch
         self.header = header
@@ -45,15 +47,16 @@ private struct LedgerReadList<Value, Header: View, Rows: View>: View {
     }
 
     @MainActor private func refresh() async {
+        guard store.isActive(client) else { return }
         let request = UUID()
         requestID = request
         do {
             let value = try await fetch()
-            guard request == requestID, !Task.isCancelled else { return }
+            guard request == requestID, store.isActive(client), !Task.isCancelled else { return }
             response = (key, .success(value))
         } catch {
             guard request == requestID, !Task.isCancelled else { return }
-            if let failure = error as? HTTPFailure, failure.status == 401 { store.report(failure) }
+            guard !store.handleSessionFailure(error, from: client) else { return }
             response = (key, .failure(error))
         }
     }
@@ -67,7 +70,7 @@ struct LedgerAssetsView: View {
     var body: some View {
         NavigationStack {
             let date = cutoff
-            LedgerReadList(key: LedgerCalendar.day(date), fetch: { try await client.assets(asOf: date) }) {
+            LedgerReadList(client: client, key: LedgerCalendar.day(date), fetch: { try await client.assets(asOf: date) }) {
                 Section("기준일") {
                     DatePicker("기준일", selection: $cutoff, displayedComponents: .date)
                         .labelsHidden()
@@ -117,7 +120,7 @@ struct LedgerBudgetsView: View {
     var body: some View {
         NavigationStack {
             let key = LedgerCalendar.month(month)
-            LedgerReadList(key: key, fetch: { try await client.budgets(month: key) }) {
+            LedgerReadList(client: client, key: key, fetch: { try await client.budgets(month: key) }) {
                 Text(LedgerCalendar.title(month))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
@@ -156,7 +159,7 @@ struct LedgerSchedulesView: View {
 
     var body: some View {
         NavigationStack {
-            LedgerReadList(key: refreshKey.uuidString, fetch: client.schedules) {
+            LedgerReadList(client: client, key: refreshKey.uuidString, fetch: client.schedules) {
                 if let result {
                     Section {
                         if result.postedCount == 0 {
@@ -285,19 +288,22 @@ private struct LedgerScheduleConfirmationView: View {
     }
 
     @MainActor private func post() async {
-        guard !saving else { return }
+        guard !saving, store.isActive(client) else { return }
         saving = true
         issue = nil
         defer { saving = false }
         do {
-            onPosted(try await client.postSchedule(confirmation))
-        } catch let failure as HTTPFailure where failure.status == 401 {
-            store.report(failure)
-        } catch let failure as HTTPFailure where (400..<500).contains(failure.status) {
-            issue = failure.localizedDescription
+            let result = try await client.postSchedule(confirmation)
+            guard store.isActive(client) else { return }
+            onPosted(result)
         } catch {
-            uncertain = true
-            issue = "저장 결과를 확인하지 못했어요. 다시 저장을 누르면 지금 보이는 범위만 요청해요."
+            guard !store.handleSessionFailure(error, from: client) else { return }
+            if let failure = error as? HTTPFailure, (400..<500).contains(failure.status) {
+                issue = failure.localizedDescription
+            } else {
+                uncertain = true
+                issue = "저장 결과를 확인하지 못했어요. 다시 저장을 누르면 지금 보이는 범위만 요청해요."
+            }
         }
     }
 }
@@ -305,6 +311,8 @@ private struct LedgerScheduleConfirmationView: View {
 struct LedgerSavePresetView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: LedgerStore
+    let client: LedgerAPI
+    let scope: LedgerScope?
     let submit: (String) async throws -> Void
     @State private var name: String
     @State private var busy = false
@@ -313,7 +321,9 @@ struct LedgerSavePresetView: View {
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    init(name: String, submit: @escaping (String) async throws -> Void) {
+    init(client: LedgerAPI, scope: LedgerScope?, name: String, submit: @escaping (String) async throws -> Void) {
+        self.client = client
+        self.scope = scope
         self.submit = submit
         _name = State(initialValue: name)
     }
@@ -326,7 +336,7 @@ struct LedgerSavePresetView: View {
                         .disabled(busy)
                         .accessibilityIdentifier("favorite.name")
                 } footer: {
-                    Text("같은 가구의 가족이 불러와 사용할 수 있어요.")
+                    Text(scope == .personal ? "개인 장부에서 불러와 사용할 수 있어요." : "같은 가구의 가족이 불러와 사용할 수 있어요.")
                 }
                 if let issue { InlineIssue(message: issue) }
             }
@@ -353,7 +363,7 @@ struct LedgerSavePresetView: View {
 
     @MainActor private func save() async {
         let preparedName = trimmedName
-        guard !busy, !preparedName.isEmpty else { return }
+        guard !busy, !preparedName.isEmpty, store.isActive(client) else { return }
         guard preparedName.unicodeScalars.count <= 40 else {
             issue = "이름은 40자 이내로 입력해 주세요."
             return
@@ -363,11 +373,10 @@ struct LedgerSavePresetView: View {
         defer { busy = false }
         do {
             try await submit(preparedName)
+            guard store.isActive(client) else { return }
             saved = true
-        } catch let failure as HTTPFailure where failure.status == 401 {
-            store.report(failure)
         } catch {
-            issue = error.localizedDescription
+            if !store.handleSessionFailure(error, from: client) { issue = error.localizedDescription }
         }
     }
 }
@@ -378,7 +387,7 @@ struct LedgerPresetPicker: View {
     @State private var search = ""
 
     var body: some View {
-        LedgerReadList(key: "presets", fetch: { try await client.presets() }) {
+        LedgerReadList(client: client, key: "presets", fetch: { try await client.presets() }) {
             EmptyView()
         } rows: { presets in
             let filtered = presets.filter { preset in

@@ -104,6 +104,15 @@ small, .muted { color: var(--muted); }
 .auth-recovery { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; }
 .text-button { display: flex; padding: 6px 0; color: var(--accent); }
 #workspace { padding-block: 24px 60px; }
+.scope-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 14px; }
+.scope-switch { display: inline-flex; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); }
+.scope-switch button { min-height: 44px; padding: 8px 13px; border-radius: 6px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.scope-switch button[aria-pressed="true"] { color: #fff; background: var(--accent); }
+.scope-switch button[aria-pressed="false"]:hover { background: var(--surface); }
+.scope-import { color: var(--accent); gap: 5px; }
+.ledger-identity { min-width: 0; }
+.scope-visibility { color: var(--muted); font-size: 13px; margin-top: 4px; }
+#entry-visibility { margin: -4px 0 12px; }
 .page-heading, .ledger-heading, .month-nav, .view-bar, .family-heading, .dialog-head, .dialog-actions, .list-filters {
   display: flex;
   align-items: center;
@@ -129,6 +138,17 @@ small, .muted { color: var(--muted); }
 .metric dd { font-size: clamp(17px, 2.5vw, 25px); letter-spacing: -.025em; line-height: 1.3; font-weight: 740; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .metric.income dd, .entry-row.income .entry-value, .entry-row.refund .entry-value, .day-button .income { color: var(--income); }
 .metric.expense dd, .entry-row.expense .entry-value, .day-button .expense { color: var(--accent); }
+.asset-overview { padding: 4px 10px 9px; border-bottom: 1px solid var(--line); }
+.asset-overview-head { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; }
+.asset-overview h2 { font-size: 15px; }
+.asset-overview time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.asset-shortcuts { display: flex; margin-left: auto; }
+.asset-shortcuts a { color: var(--accent); }
+#ledger-balances { display: grid; gap: 4px 22px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+#ledger-balances > div { min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; justify-content: space-between; }
+#ledger-balances dt { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#ledger-balances dd { font-weight: 730; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#asset-overview-status { margin-top: 0; }
 .view-bar { min-height: 48px; border-bottom: 1px solid var(--line); margin-bottom: 11px; }
 .view-switch { display: flex; gap: 5px; }
 .view-switch button { min-width: 57px; min-height: 46px; padding: 7px 11px 5px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 650; }
@@ -231,6 +251,7 @@ span.entry-tag { min-height: 0; }
   #main-nav { gap: 1px; }
   .nav-btn, .plain { padding-inline: 7px; }
   #workspace { padding-block: 15px calc(80px + env(safe-area-inset-bottom)); }
+  .scope-bar { margin-bottom: 10px; }
   .page-heading { flex-wrap: wrap; gap: 2px; margin-bottom: 7px; }
   .ledger-heading { width: 100%; }
   .month-nav { margin-left: -9px; }
@@ -262,6 +283,7 @@ span.entry-tag { min-height: 0; }
   .book-mark::before, .book-mark::after { width: 4px; left: 2px; top: 4px; }
   .book-mark::after { top: 8px; }
   .nav-btn, .plain { padding-inline: 5px; font-size: 13px; }
+  .scope-switch button { padding-inline: 9px; font-size: 14px; }
   .search, .list-filters select { font-size: 13px; padding-inline: 7px; }
   .list-filters select { width: 91px; }
   .entry-kind, .entry-meta { font-size: 11px; }

@@ -1,4 +1,7 @@
-import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange} from "./session.js";
+import {
+  applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope,
+  ledgerScopeLabel, ledgerScopeVisibility, readLedgerAmounts, requestedLedgerScope, signalLedgerSessionChange, validLedgerMonth
+} from "./session.js";
 
 const $ = (id) => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value; };
@@ -34,6 +37,7 @@ let categoryRequest = null;
 let assetOptionsRequest = null;
 let contextProbe = null;
 let restarting = false;
+let switchingScope = false;
 let foregroundTimer = 0;
 let foregroundHandled = false;
 let entryOpener = null;
@@ -70,10 +74,12 @@ async function api(path, options = {}) {
   }
   if (session !== state.session) throw changedSessionError();
   if (ledgerContextChanged(res)) {
-    restartLedger();
+    if (!switchingScope || path === "me/ledger") restartLedger();
     throw changedSessionError();
   }
-  const json = res.status === 204 ? null : await res.json().catch(() => null);
+  const json = res.status === 204 ? null : options.readJson
+    ? await options.readJson(res).catch(() => null)
+    : await res.json().catch(() => null);
   if (session !== state.session) throw changedSessionError();
   if (res.ok) return json;
   const fallback = {
@@ -106,6 +112,9 @@ function resetSession() {
     $(id).replaceChildren();
   }
   for (const id of ["house-title", "out-total", "in-total", "transfer-total"]) text(id, "");
+  clearAssetOverview();
+  $("ledger-assets").href = "/assets/";
+  $("ledger-budget").href = "/tools/#budgets";
   $("search").value = ""; $("kind-filter").value = "";
   $("workspace").inert = false; $("logout").disabled = false; setSaving(false);
   monthRequest = null; categoryRequest = null; assetOptionsRequest = null; entryOpener = null;
@@ -126,7 +135,7 @@ function restartLedger() {
 }
 
 function checkLedgerContext(signalled = false) {
-  if (restarting || $("logout").disabled) return;
+  if (restarting || switchingScope || $("logout").disabled) return;
   const session = state.session;
   if (contextProbe?.session === session) {
     if (signalled) contextProbe.repeat = true;
@@ -180,17 +189,92 @@ function updateJoinFields() {
     $(id).disabled = !state.registration || !selected; $(id).required = !$(id).disabled; shown(field, selected);
   }
 }
+async function selectLedgerScope(scope) {
+  const profile = await api("me/ledger", {method: "POST", body: {scope}});
+  if (!ledgerContext(profile) || profile.id !== state.me?.id || profile.ledger_scope !== scope) {
+    throw new Error("장부 전환을 확인하지 못했습니다. 다시 시도해 주세요.");
+  }
+  return profile;
+}
+
 async function enter(me) {
   state.me = me; const session = ++state.session;
+  const url = new URL(location.href);
+  const requested = requestedLedgerScope();
+  let scopeError = "";
+  if (requested && requested !== ledgerScope(me)) {
+    switchingScope = true;
+    try {
+      state.me = await selectLedgerScope(requested);
+      signalLedgerSessionChange();
+    } catch (error) { scopeError = error.message; }
+    finally { switchingScope = false; }
+  }
+  if (session !== state.session) return;
+  const month = url.searchParams.get("month");
+  if (!scopeError && validLedgerMonth(month)) state.month = month;
+  if (url.searchParams.has("scope")) {
+    url.searchParams.delete("scope");
+    if (scopeError) {
+      url.searchParams.delete("month");
+      url.searchParams.delete("preset");
+    }
+    history.replaceState(null, "", url);
+  }
+  const scope = ledgerScope(state.me);
+  const personal = scope === "personal";
   $("auth-form").reset(); setRegistration(false);
-  text("house-title", me.household_name);
+  text("house-title", personal ? ledgerScopeLabel(scope) : state.me.household_name);
+  text("ledger-visibility", ledgerScopeVisibility(scope));
+  text("entry-visibility", `${ledgerScopeLabel(scope)} · ${ledgerScopeVisibility(scope)}`);
+  shown("ledger-import", personal);
+  shown("members-nav", !personal);
+  shown("shared-scope", state.me.shared_available !== false);
+  for (const button of $("ledger-scope-bar").querySelectorAll("button[data-scope]")) {
+    button.setAttribute("aria-pressed", String(scope === button.dataset.scope));
+  }
   shown("auth", false); shown("loading", false); shown("workspace", true); shown("main-nav", true); shown("logout", true); shown("tools-nav", true);
   showLedgerNav(true);
   $("kind-filter").value = ""; $("search").value = ""; setView("list"); message("notice", "");
   fetchCategories();
   fetchMembers().catch(() => {});
   await loadMonth();
+  if (scopeError && session === state.session) message("workspace-error", scopeError);
   if (session === state.session) await openLinkedPreset(session);
+}
+
+for (const button of $("ledger-scope-bar").querySelectorAll("button[data-scope]")) {
+  button.addEventListener("click", async () => {
+    const scope = button.dataset.scope;
+    if (!state.me || scope === ledgerScope(state.me) || switchingScope || saving || $("entry-dialog").open) return;
+    switchingScope = true;
+    const session = state.session;
+    let profile;
+    $("workspace").inert = true;
+    $("logout").disabled = true;
+    message("workspace-error", "");
+    try {
+      profile = await selectLedgerScope(scope);
+    } catch (error) {
+      if (session === state.session) message("workspace-error", error.message);
+    } finally {
+      switchingScope = false;
+      if (!profile && session === state.session) {
+        $("workspace").inert = false;
+        $("logout").disabled = false;
+        button.focus();
+      }
+    }
+    if (!profile || session !== state.session) return;
+    const url = new URL(location.href);
+    url.searchParams.set("month", state.month);
+    history.replaceState(null, "", url);
+    resetSession();
+    const loaded = enter(profile);
+    signalLedgerSessionChange();
+    button.focus();
+    await loaded;
+  });
 }
 function showSignupUncertainty(email) {
   signupCheckEmail = email;
@@ -292,6 +376,7 @@ $("logout").addEventListener("click", async () => {
   try {
     await api("auth/logout", { method: "POST", body: {} });
     resetSession();
+    history.replaceState(null, "", "/");
     signalLedgerSessionChange();
   } catch (err) {
     if (session === state.session) message("workspace-error", err.message);
@@ -305,15 +390,24 @@ $("logout").addEventListener("click", async () => {
 function setPeriodLabel() {
   const [y, m] = state.month.split("-");
   text("period", y + "년 " + Number(m) + "월"); $("month").value = state.month;
+  const url = new URL(location.href);
+  if (url.searchParams.has("month") && url.searchParams.get("month") !== state.month) {
+    url.searchParams.set("month", state.month);
+    history.replaceState(null, "", url);
+  }
 }
 function changeMonth(month) {
-  if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month) || month === state.month) { setPeriodLabel(); return; }
+  if (!validLedgerMonth(month) || month === state.month) { setPeriodLabel(); return; }
   state.month = month; clearFocus(); message("notice", ""); loadMonth();
 }
+function monthDate(month, offset, day) {
+  const date = new Date(month + "-01T12:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + offset, day);
+  return date;
+}
 function nudge(step) {
-  const [year, month] = state.month.split("-").map(Number);
-  const d = new Date(Date.UTC(year, month - 1 + step, 1));
-  changeMonth(d.getUTCFullYear() + "-" + String(d.getUTCMonth()+1).padStart(2, "0"));
+  const date = monthDate(state.month, step, 1);
+  changeMonth(date.toISOString().slice(0, 7));
 }
 $("month").addEventListener("change", () => changeMonth($("month").value));
 $("prev-month").addEventListener("click", () => nudge(-1));
@@ -327,6 +421,48 @@ function clearFocus() {
   state.filterCategory = null;
   $("account-filter").length = 1;
 }
+
+function clearAssetOverview(status = "") {
+  message("asset-overview-status", status);
+  $("ledger-balances").replaceChildren();
+  shown("ledger-balances", false);
+  text("asset-cutoff", "");
+  $("asset-cutoff").removeAttribute("datetime");
+}
+
+async function loadAssetOverview(request, quiet) {
+  if (!quiet) clearAssetOverview("잔액을 불러오는 중…");
+  const lastDate = monthDate(request.month, 1, 0).toISOString().slice(0, 10);
+  const currentDate = today();
+  const cutoff = lastDate < currentDate ? lastDate : currentDate;
+  const current = () => request.id === state.fetchId && state.section === "ledger";
+  const query = "?" + new URLSearchParams({as_of: cutoff});
+  $("ledger-assets").href = "/assets/" + query;
+  $("ledger-budget").href = "/tools/?" + new URLSearchParams({scope: ledgerScope(state.me), month: request.month}) + "#budgets";
+  try {
+    const result = await api("assets" + query, {readJson: readLedgerAmounts});
+    if (!current()) return;
+    const balances = result.assets
+      .filter(asset => asset.configured && !asset.linked_bank_account)
+      .sort((a, b) => Number(b.kind === "bank") - Number(a.kind === "bank"));
+    const status = !balances.length ? "설정된 자산이 없습니다." : balances.length > 3 ? "다른 계좌의 잔액은 자산에서 볼 수 있어요." : "";
+    const rows = balances.slice(0, 3).map(asset => {
+      const credit = asset.kind === "credit_card";
+      const row = el("div");
+      row.append(el("dt", credit ? `${asset.name} 미납액` : asset.name),
+        el("dd", won(credit ? asset.unpaid_krw : asset.balance_krw)));
+      return row;
+    });
+    $("ledger-balances").replaceChildren(...rows);
+    shown("ledger-balances", rows.length > 0);
+    message("asset-overview-status", status);
+    $("asset-cutoff").dateTime = result.as_of;
+    text("asset-cutoff", `${result.as_of} 기준`);
+  } catch {
+    if (current()) clearAssetOverview("잔액을 불러오지 못했습니다.");
+  }
+}
+
 async function loadMonth({quiet = false} = {}) {
   const request = {id: ++state.fetchId, month: state.month};
   monthRequest = request;
@@ -335,6 +471,7 @@ async function loadMonth({quiet = false} = {}) {
     state.entries = []; renderViews(true);
     for (const key of ["out-total","in-total","transfer-total"]) text(key, "—");
   }
+  loadAssetOverview(request, quiet);
   try {
     const qs = "?month=" + encodeURIComponent(request.month);
     const entries = await api("entries" + qs + "&category_paths=true");
@@ -369,7 +506,7 @@ function restoreLedgerFocus(previous) {
   ($(previous.id) || fallback)?.focus({preventScroll: true});
 }
 function canRefreshOnReturn() {
-  return state.me && state.section === "ledger" && document.visibilityState === "visible";
+  return state.me && !switchingScope && state.section === "ledger" && document.visibilityState === "visible";
 }
 function resetForegroundRefresh() {
   foregroundHandled = false;
@@ -548,8 +685,7 @@ function chooseCalendarDate(date) {
 }
 function renderCalendar() {
   const root = $("calendar-grid"); root.replaceChildren();
-  const [year,month] = state.month.split("-").map(Number);
-  const start = new Date(Date.UTC(year,month-1,1)).getUTCDay(), days = new Date(Date.UTC(year,month,0)).getUTCDate();
+  const start = monthDate(state.month, 0, 1).getUTCDay(), days = monthDate(state.month, 1, 0).getUTCDate();
   const counts = new Map();
   const currentDate = today();
   for (const item of state.entries) {
@@ -1104,6 +1240,8 @@ function showLedgerNav(ledger) {
   }
   shown("ledger-section", ledger);
   shown("family-section", !ledger);
+  shown("ledger-scope-bar", ledger);
+  shown("ledger-visibility", ledger);
   shown("ledger-controls", ledger);
 }
 function switchSection(name) {
