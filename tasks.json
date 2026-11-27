@@ -549,14 +549,13 @@
   {
     "id": "peer_detail_refresh",
     "title": "다시 연 웹 탭과 iPhone에서 읽고 있던 가족 거래 갱신",
-    "state": "active",
+    "state": "done",
     "needs": [
       "ios_family_entry_detail",
       "monthly_display_snapshot"
     ],
     "branch": "work/refresh-open-family-entry",
     "acceptance": "작성자가 다른 기기에서 고친 금액과 결제 정보가 복귀한 가족의 읽기 화면과 월 장부에 함께 반영된다. 거래가 그 달에서 사라지면 예전 거래로 환불이나 즐겨찾기를 시작할 수 없다. 작성 중인 수정·환불·신규 입력은 보존한다.",
-    "checkpoint": "168814d의 web/app.js loadMonth와 iPhone LedgerHomeView의 entryDetail은 목록만 다시 불러오면 선택 당시 값을 계속 보여 준다. 두 가상 계정으로 실제 브라우저에서 재현하고 iPhone 월 조회의 적용 시점과 대조한다.",
     "assignments": [
       {
         "role": "웹 탭 복귀·읽기 화면과 Chromium 재현",
@@ -568,6 +567,7 @@
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
       }
-    ]
+    ],
+    "evidence": "db72889의 Chromium 검사에서 열린 가족 거래의 금액·메모와 환불 원본 표시가 함께 갱신됐다. 날짜를 다른 달로 옮기거나 삭제하면 읽기 화면을 닫고, 새 거래·수정·환불 초안과 즐겨찾기 이름·포커스는 보존했다. 별도 재현에서 수정 전에는 월 합계 16,300원과 상세 18,500원이 달랐고 수정 후에는 둘 다 16,300원이었다. 0525821의 iPhone 읽기 화면은 선택한 ID로 최신 월 조회에서 거래를 읽는다. 두 Swift 로그인으로 5,100원에서 4,200원으로 변경, 결제자·자산 정정, 다른 달 이동·삭제를 확인했다. ecaea06에서 22개 검증 단계가 통과했다. 실제 시뮬레이터 복귀 검사는 ios에 남는다."
   }
 ]
