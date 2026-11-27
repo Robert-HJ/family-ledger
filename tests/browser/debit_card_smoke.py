@@ -43,7 +43,10 @@ def hold_asset_options(page):
 
     def hold_first(route):
         if not delayed:
-            delayed.append((route, route.fetch()))
+            # The page may discard the delayed body after sign-out. Keep the old API data in the fixture.
+            response = route.fetch()
+            assert response.ok, response.status
+            delayed.append((route, response.json()))
         else:
             route.continue_()
 
@@ -61,12 +64,14 @@ def asset_options_response(response):
 
 
 def release_options(page, delayed):
-    with page.expect_response(asset_options_response) as late:
+    with page.expect_response(asset_options_response):
         route, snapshot = delayed.pop()
-        route.fulfill(response=snapshot)
-    choices = late.value.json()
-    page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-    return choices
+        route.fulfill(json=snapshot)
+    page.evaluate("""() => Promise.race([
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      new Promise(resolve => setTimeout(resolve, 50)),
+    ])""")
+    return snapshot
 
 
 def verify_saved_edit_race(owner, member):

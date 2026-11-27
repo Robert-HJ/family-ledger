@@ -1,5 +1,5 @@
 import {importFingerprint, previewWorkbook, readWorkbook} from "./local-xlsx.js";
-import {applyLedgerContext, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
+import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
   watchLedgerSessionChanges} from "/session.js";
 
 const $ = id => document.getElementById(id);
@@ -809,7 +809,7 @@ window.addEventListener("focus", checkSession);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") checkSession();
 });
-window.addEventListener("pageshow", event => { if (event.persisted) checkSession(); });
+installLedgerRestoreGuard({getProfile: () => state.me, onChanged: restartSession});
 window.addEventListener("pagehide", () => {
   $("new-code").textContent = "";
   $("code-form").reset();

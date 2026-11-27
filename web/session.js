@@ -34,3 +34,97 @@ export function watchLedgerSessionChanges(callback) {
   window.addEventListener("storage", listener);
   return () => window.removeEventListener("storage", listener);
 }
+
+export function installLedgerRestoreGuard({getProfile, onChanged}) {
+  const style = document.createElement("style");
+  style.textContent = `
+    body[data-ledger-suspended] > :not(#session-shield) { display: none !important; }
+    #session-shield { width: min(440px, calc(100% - 32px)); margin: auto; padding: 24px;
+      color: var(--text, #292624); background: var(--surface, white); border: 1px solid var(--line, #ddd6cc);
+      border-radius: 8px; }
+    #session-shield button { min-height: 44px; margin-top: 12px; padding-inline: 12px;
+      border: 1px solid var(--accent, #a64132); border-radius: 5px; font-weight: 650; }
+  `;
+  document.head.append(style);
+  const shield = document.createElement("dialog");
+  shield.id = "session-shield";
+  shield.hidden = true;
+  shield.setAttribute("aria-labelledby", "session-shield-title");
+  const title = document.createElement("h2");
+  title.id = "session-shield-title";
+  title.textContent = "가계부 로그인 확인";
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "다시 확인";
+  shield.append(title, status, retry);
+  document.body.append(shield);
+  shield.addEventListener("cancel", event => event.preventDefault());
+
+  let suspended = null;
+  function arm() {
+    const profile = getProfile();
+    if (!ledgerContext(profile)) return;
+    if (!suspended) suspended = {profile, focused: document.activeElement, request: null};
+    document.body.dataset.ledgerSuspended = "";
+  }
+  function reveal() {
+    const {focused} = suspended;
+    suspended = null;
+    delete document.body.dataset.ledgerSuspended;
+    if (shield.open) shield.close();
+    shield.hidden = true;
+    if (focused?.isConnected) focused.focus({preventScroll: true});
+  }
+  async function verify() {
+    if (!suspended || suspended.request) return;
+    const cached = suspended;
+    const controller = new AbortController();
+    cached.request = controller;
+    shield.hidden = false;
+    if (!shield.open) shield.showModal();
+    status.textContent = "로그인 상태를 확인하고 있습니다.";
+    retry.hidden = true;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch("/api/me", {
+        credentials: "same-origin", cache: "no-store", signal: controller.signal,
+        headers: applyLedgerContext({Accept: "application/json"}, cached.profile),
+      });
+      let actual = "";
+      if (response.status !== 401 && !ledgerContextChanged(response)) {
+        if (!response.ok) throw new Error("Session check failed");
+        actual = ledgerContext(await response.json());
+        if (!actual) throw new Error("Session check returned no identity");
+      }
+      if (cached.request !== controller) return;
+      const expected = ledgerContext(cached.profile);
+      if (actual !== expected || ledgerContext(getProfile()) !== expected) onChanged();
+      else reveal();
+    } catch {
+      if (cached.request !== controller) return;
+      status.textContent = "연결을 확인한 뒤 다시 시도해 주세요.";
+      retry.hidden = false;
+      retry.focus();
+    } finally {
+      clearTimeout(timeout);
+      if (cached.request === controller) cached.request = null;
+    }
+  }
+  window.addEventListener("pagehide", event => {
+    if (!event.persisted) return;
+    arm();
+    if (suspended?.request) {
+      suspended.request.abort();
+      suspended.request = null;
+    }
+  });
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    arm();
+    verify();
+  });
+  window.addEventListener("online", verify);
+  retry.addEventListener("click", verify);
+}

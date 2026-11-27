@@ -1,4 +1,4 @@
-import {applyLedgerContext, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
+import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
   watchLedgerSessionChanges} from "./session.js";
 
 const $ = (id) => document.getElementById(id);
@@ -34,7 +34,6 @@ let categoryRequest = null;
 let assetOptionsRequest = null;
 let contextProbe = null;
 let restarting = false;
-let restoring = false;
 let foregroundTimer = 0;
 let foregroundHandled = false;
 let entryOpener = null;
@@ -143,6 +142,7 @@ function checkLedgerContext(signalled = false) {
 }
 
 watchLedgerSessionChanges(() => checkLedgerContext(true));
+installLedgerRestoreGuard({getProfile: () => state.me, onChanged: restartLedger});
 
 function setRegistration(on) {
   state.registration = on;
@@ -302,21 +302,6 @@ window.addEventListener("blur", resetForegroundRefresh);
 window.addEventListener("focus", () => {
   checkLedgerContext();
   refreshOnReturn();
-});
-window.addEventListener("pageshow", async event => {
-  if (!event.persisted || !state.me || restarting || restoring || $("logout").disabled) return;
-  const session = state.session;
-  const focused = document.activeElement;
-  const showing = ["workspace", "main-nav", "logout", "entry-dialog"].filter(id => !$(id).hidden);
-  restoring = true;
-  for (const id of showing) shown(id, false);
-  shown("loading", true);
-  await checkLedgerContext();
-  restoring = false;
-  if (session !== state.session) return;
-  shown("loading", false);
-  for (const id of showing) shown(id, true);
-  if (focused?.isConnected) focused.focus({preventScroll: true});
 });
 function setView(view) {
   if (view !== state.view && (view === "calendar" || state.view === "calendar")) clearFocus();

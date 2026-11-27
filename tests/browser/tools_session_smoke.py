@@ -30,6 +30,18 @@ def drop_background_probe(route):
         route.continue_()
 
 
+def restore_without_network(page, base):
+    matching_probe = base + "/api/me"
+    page.route(matching_probe, drop_background_probe)
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}))")
+    expect(page.locator("body > main")).to_be_hidden()
+    with page.expect_event("requestfailed", predicate=lambda request: request.url == matching_probe):
+        page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+    expect(page.locator("#session-shield")).to_be_visible()
+    expect(page.locator("body > main")).to_be_hidden()
+    page.unroute(matching_probe, drop_background_probe)
+
+
 def verify(base):
     with sync_playwright() as playwright:
         options = {"headless": True}
@@ -65,6 +77,18 @@ def verify(base):
                 importer.evaluate("window.dispatchEvent(new Event('focus'))")
             assert unchanged.value.ok
             expect(importer.locator("#commit-import")).to_be_enabled()
+            restore_without_network(assets, base)
+            expect(assets.locator("#settings")).to_be_hidden()
+            expect(assets.locator("#asset-name")).to_have_value("이전 가구 자산 초안")
+            assets.get_by_role("button", name="다시 확인").click()
+            expect(assets.locator("#settings")).to_be_visible()
+            expect(assets.get_by_label("자산 이름")).to_have_value("이전 가구 자산 초안")
+            restore_without_network(importer, base)
+            expect(importer.locator("#preview-rows")).not_to_be_empty()
+            assert importer.locator('input[type="file"]').evaluate("(input) => input.files.length") == 1
+            importer.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(importer.locator("#preview")).to_be_visible()
+            expect(importer.locator("#commit-import")).to_be_enabled()
             importer.evaluate("""() => {
               addEventListener('pagehide', () => {
                 const cleared = !document.querySelector('input[type=file]').files.length &&
@@ -83,6 +107,7 @@ def verify(base):
             prepare_asset(notified, "탭 알림으로 지울 초안")
             resumed.goto(base + "/tools/#budgets")
             resumed.get_by_label("한도(원)").fill("54320")
+            restore_without_network(resumed, base)
             for stale in (assets, importer, exporter, budgets):
                 stale.route(base + "/api/me", drop_background_probe)
             # Suppress tab notifications until after checking the server fallback.
@@ -96,9 +121,9 @@ def verify(base):
                 "category": "식비", "account": "둘째 현금", "amount_krw": 6400, "memo": "둘째 가족만 볼 거래",
             })
             assert added.ok, added.text()
-            with resumed.expect_response(base + "/api/me") as stale_focus:
-                resumed.evaluate("window.dispatchEvent(new Event('focus'))")
-            check_stale_response(stale_focus.value, first)
+            with resumed.expect_response(base + "/api/me") as stale_restore:
+                resumed.evaluate("window.dispatchEvent(new Event('online'))")
+            check_stale_response(stale_restore.value, first)
             expect(resumed.locator("#house-title")).to_have_text("두 번째 가족")
             expect(assets.locator("#settings")).to_be_visible()
 
@@ -142,6 +167,7 @@ def verify(base):
             control.evaluate("async () => (await import('/session.js')).signalLedgerSessionChange()")
             expect(notified.locator("#house-title")).to_have_text("두 번째 가족")
 
+            exporter.unroute(base + "/api/me", drop_background_probe)
             exporter.goto(base + "/tools/")
             for label, suffix in (("CSV 다운로드", ".csv"), ("엑셀 다운로드", ".xlsx")):
                 with exporter.expect_download() as pending:
@@ -152,6 +178,13 @@ def verify(base):
                     with download.path().open(encoding="utf-8-sig", newline="") as fd:
                         rows = list(DictReader(fd))
                     assert [row["메모"] for row in rows] == ["둘째 가족만 볼 거래"], rows
+
+            restore_without_network(exporter, base)
+            assert control.request.post(base + "/api/auth/logout", data={}).ok
+            with exporter.expect_response(base + "/api/me") as expired:
+                exporter.get_by_role("button", name="다시 확인").click()
+            assert expired.value.status == 401
+            expect(exporter.locator("#auth-submit")).to_be_visible()
         finally:
             browser.close()
 

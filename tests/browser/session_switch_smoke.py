@@ -142,20 +142,66 @@ def verify_restored_tab(browser, base):
 
         def hold(route):
             held.append(route)
+            first.evaluate("(count) => { window.heldProfileRequests = count; }", len(held))
 
         first.route("**/api/me", hold)
         with first.expect_request(lambda request: request.url.endswith("/api/me")):
             first.evaluate(restore)
         expect(first.locator("#workspace")).to_be_hidden()
         expect(first.locator("#entry-dialog")).to_be_hidden()
+        first.wait_for_function("window.heldProfileRequests === 1", polling=25, timeout=3000)
         held.pop().continue_()
         first.unroute("**/api/me", hold)
         expect(first.locator("#entry-dialog")).to_be_visible()
         expect(first.locator("#entry-memo")).to_have_value(DRAFT)
 
-        # The test changes the shared cookie without sending a storage signal.
-        cookie_login(second, base, EMAIL_B)
+        def offline(route):
+            route.abort("internetdisconnected")
+
+        first.route("**/api/me", offline)
+        first.evaluate("""dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}))""")
+        expect(first.locator("#workspace")).to_be_hidden()
+        expect(first.locator("#entry-dialog")).to_be_hidden()
         first.evaluate(restore)
+        retry = first.get_by_role("button", name="다시 확인")
+        expect(retry).to_be_enabled()
+        expect(first.locator("#workspace")).to_be_hidden()
+        expect(first.locator("#entry-dialog")).to_be_hidden()
+        expect(first.locator("#entry-memo")).to_have_value(DRAFT)
+        first.unroute("**/api/me", offline)
+        retry.click()
+        expect(first.locator("#entry-dialog")).to_be_visible()
+        expect(first.locator("#entry-memo")).to_have_value(DRAFT)
+
+        first.route("**/api/me", offline)
+        first.evaluate(restore)
+        expect(retry).to_be_enabled()
+        first.unroute("**/api/me", offline)
+        first.evaluate("""dispatchEvent(new Event("online"))""")
+        expect(first.locator("#entry-dialog")).to_be_visible()
+        expect(first.locator("#entry-memo")).to_have_value(DRAFT)
+
+        # Hold an actual same-identity focus response so restoration has to
+        # issue its own request with the cookie that replaced it.
+        first.evaluate("""() => {
+            const originalFetch = window.fetch.bind(window);
+            let delayed = false;
+            window.fetch = (path, options) => {
+                const result = originalFetch(path, options);
+                if (path !== "/api/me" || delayed) return result;
+                delayed = true;
+                return result.then(response => new Promise(() => {
+                    window.heldFocusResponse = response.status;
+                }));
+            };
+            Object.defineProperty(document, "visibilityState", {value: "hidden"});
+            dispatchEvent(new Event("focus"));
+        }""")
+        first.wait_for_function("window.heldFocusResponse === 200", polling=25, timeout=3000)
+        cookie_login(second, base, EMAIL_B)
+        with first.expect_response(lambda response: response.url.endswith("/api/me") and
+                                   response.headers.get("x-ledger-context-changed") == "1", timeout=3000):
+            first.evaluate(restore)
         expect(first.locator("#house-title")).to_have_text(FAMILY_B)
         expect(first.locator("#entry-dialog")).to_be_hidden()
 
