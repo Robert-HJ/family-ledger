@@ -81,7 +81,8 @@ struct LedgerMonthCloseView: View {
             if phase == .active { Task { await refresh() } }
         }
         .sheet(item: $editing) { entry in
-            EntryEditor(client: client, user: user, entry: entry, draft: EntryDraft(entry: entry)) { _ in
+            let source = store.isActive(client) ? report?.month.originalExpense(for: entry) : nil
+            EntryEditor(client: client, user: user, entry: entry, draft: EntryDraft(entry: entry), refundSource: source) { _ in
                 onEntryChanged()
                 Task { await refresh() }
             }

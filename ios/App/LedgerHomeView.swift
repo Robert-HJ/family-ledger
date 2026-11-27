@@ -12,10 +12,10 @@ private struct EntrySelection: Identifiable {
         refundSource = nil
     }
 
-    init(editing entry: LedgerEntry) {
+    init(editing entry: LedgerEntry, refundSource: LedgerEntry?) {
         self.entry = entry
         draft = EntryDraft(entry: entry)
-        refundSource = nil
+        self.refundSource = refundSource
     }
 
     init(refunding entry: LedgerEntry) {
@@ -525,7 +525,8 @@ struct LedgerHomeView: View {
         return HStack(spacing: 4) {
             if entry.authorId == user.id {
                 Button {
-                    editing = EntrySelection(editing: entry)
+                    let source = store.isActive(client) ? activeSnapshot?.originalExpense(for: entry) : nil
+                    editing = EntrySelection(editing: entry, refundSource: source)
                 } label: {
                     row(entry)
                 }

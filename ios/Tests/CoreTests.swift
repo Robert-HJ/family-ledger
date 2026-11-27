@@ -615,6 +615,21 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(reset["payer_id"] is NSNull)
     }
 
+    func testSavedRefundFindsItsOriginalDateInTheLoadedMonth() throws {
+        let raw = """
+        [
+          {"id":"purchase","transaction_date":"2026-11-20","kind":"expense","amount_krw":10000,"category":"식비","account":"카드","author_id":"a","author_name":"하나"},
+          {"id":"refund","transaction_date":"2026-11-25","kind":"refund","amount_krw":2500,"category":"식비","account":"카드","author_id":"a","author_name":"하나","original_entry_id":"purchase"}
+        ]
+        """
+        let entries = try LedgerJSON.decoder.decode([LedgerEntry].self, from: Data(raw.utf8))
+        let refund = try XCTUnwrap(entries.last)
+        let fullMonth = LedgerMonthSnapshot(month: "2026-11", entries: entries)
+        let missingOriginal = LedgerMonthSnapshot(month: "2026-11", entries: [refund])
+        XCTAssertEqual(fullMonth.originalExpense(for: refund)?.transactionDate, "2026-11-20")
+        XCTAssertNil(missingOriginal.originalExpense(for: refund))
+    }
+
     func testLinkedPartialRefundKeepsPurchaseFieldsAndCurrentDateAcrossRetry() throws {
         let raw = #"{"id":"purchase","transaction_date":"2026-11-30","kind":"expense","amount_krw":10000,"category":"식비","account":"카드","author_id":"author","author_name":"하나","merchant":"서울 마트"}"#
         let original = try LedgerJSON.decoder.decode(LedgerEntry.self, from: Data(raw.utf8))

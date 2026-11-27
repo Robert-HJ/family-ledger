@@ -43,7 +43,7 @@ struct EntryEditor: View {
     private var pending: Bool { pendingEntry != .none }
     private var linkedRefund: Bool { draft.originalEntryId != nil }
     private var selectedOriginal: LedgerEntry? {
-        guard let refundSource, refundSource.id == draft.originalEntryId else { return nil }
+        guard store.isActive(client), let refundSource, refundSource.id == draft.originalEntryId else { return nil }
         return refundSource
     }
 
@@ -73,7 +73,7 @@ struct EntryEditor: View {
                     LedgerRefundOriginSection(client: client, refund: entry)
                 } else if linkedRefund {
                     Section("원거래") {
-                        if let original = selectedOriginal, store.isActive(client) {
+                        if let original = selectedOriginal {
                             Text(original.merchant.flatMap { $0.isEmpty ? nil : $0 } ?? original.category)
                             Text(original.transactionDate + " · " + LedgerAmount.won(original.amountKrw))
                                 .font(.subheadline).foregroundStyle(.secondary)
