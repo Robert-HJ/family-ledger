@@ -16,6 +16,8 @@
 		1ED600000000000000000008 /* LedgerToolsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001A /* LedgerToolsViews.swift */; };
 		1ED600000000000000000009 /* LedgerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001B /* LedgerUITests.swift */; };
 		1ED60000000000000000000A /* LedgerMonthCloseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001D /* LedgerMonthCloseView.swift */; };
+		1ED60000000000000000000B /* LedgerContributionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001E /* LedgerContributionsView.swift */; };
+		1ED60000000000000000000C /* LedgerCardStatementsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001F /* LedgerCardStatementsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -42,6 +44,8 @@
 		1ED60000000000000000001B /* LedgerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerUITests.swift; sourceTree = "<group>"; };
 		1ED60000000000000000001C /* HouseholdLedgerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HouseholdLedgerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1ED60000000000000000001D /* LedgerMonthCloseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerMonthCloseView.swift; sourceTree = "<group>"; };
+		1ED60000000000000000001E /* LedgerContributionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerContributionsView.swift; sourceTree = "<group>"; };
+		1ED60000000000000000001F /* LedgerCardStatementsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerCardStatementsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -79,6 +83,8 @@
 				1ED600000000000000000014 /* FamilyView.swift */,
 				1ED60000000000000000001A /* LedgerToolsViews.swift */,
 				1ED60000000000000000001D /* LedgerMonthCloseView.swift */,
+				1ED60000000000000000001E /* LedgerContributionsView.swift */,
+				1ED60000000000000000001F /* LedgerCardStatementsView.swift */,
 				1ED600000000000000000017 /* Assets.xcassets */,
 				1ED600000000000000000018 /* Info.plist */,
 			);
@@ -203,6 +209,8 @@
 				1ED600000000000000000006 /* LedgerModels.swift in Sources */,
 				1ED600000000000000000008 /* LedgerToolsViews.swift in Sources */,
 				1ED60000000000000000000A /* LedgerMonthCloseView.swift in Sources */,
+				1ED60000000000000000000B /* LedgerContributionsView.swift in Sources */,
+				1ED60000000000000000000C /* LedgerCardStatementsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

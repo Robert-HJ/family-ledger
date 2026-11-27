@@ -30,6 +30,8 @@ struct ServerAddress: Equatable {
         return recovery.url
     }
 
+    var webToolsURL: URL { url.appendingPathComponent("tools", isDirectory: true) }
+
     init(_ input: String, allowLocalHTTP: Bool = false) throws {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidate = value.contains("://") ? value : "https://" + value
@@ -159,6 +161,26 @@ struct LedgerPeriod {
 }
 
 enum LedgerAmount {
+    static func wholeWon(_ input: String) throws -> Decimal {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"^[+−-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$"#
+        let clean = text.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "−", with: "-")
+        let digits = clean.drop(while: { $0 == "+" || $0 == "-" || $0 == "0" })
+        guard text.range(of: pattern, options: .regularExpression) != nil, digits.utf8.count <= 38,
+              let amount = Decimal(string: clean, locale: Locale(identifier: "en_US_POSIX")) else {
+            throw LedgerMessage("원 단위 정수 금액을 입력해 주세요.")
+        }
+        return amount
+    }
+
+    static func recordableWon(_ input: String, allowsZero: Bool = false) throws -> Int {
+        let amount = try wholeWon(input)
+        guard amount >= (allowsZero ? 0 : 1), amount <= 9_000_000_000_000_000 else {
+            throw LedgerMessage(allowsZero ? "0원 이상의 기록 가능한 금액을 입력해 주세요." : "0원보다 큰 기록 가능한 금액을 입력해 주세요.")
+        }
+        return NSDecimalNumber(decimal: amount).intValue
+    }
+
     static func won(_ amount: Int) -> String {
         let digits = amount.magnitude.formatted(.number.locale(Locale(identifier: "ko_KR")))
         return (amount < 0 ? "−" : "") + digits + "원"
@@ -419,6 +441,155 @@ struct AssetBalance: Decodable, Identifiable {
 struct AssetSnapshot: Decodable {
     let asOf: String
     let assets: [AssetBalance]
+
+    var reconcilableAssets: [AssetBalance] { assets.filter { reconciliationAccount(for: $0.name) != nil } }
+
+    func reconciliationAccount(for name: String) -> AssetBalance? {
+        guard let selected = assets.first(where: { $0.name == name }) else { return nil }
+        let account: AssetBalance
+        if let linkedBank = selected.linkedBankAccount {
+            guard let bank = assets.first(where: { $0.name == linkedBank && $0.kind == .bank }) else { return nil }
+            account = bank
+        } else {
+            account = selected
+        }
+        switch account.kind {
+        case .bank, .cash, .savings: return account
+        case .creditCard, nil: return nil
+        }
+    }
+
+    func reconcile(account name: String, observed amount: String) throws -> AssetReconciliation {
+        guard let account = reconciliationAccount(for: name) else { throw LedgerMessage("대조할 계좌를 선택해 주세요.") }
+        return AssetReconciliation(ledgerAccount: account.name, ledgerBalance: account.balanceKrw,
+                                   observedBalance: try LedgerAmount.wholeWon(amount))
+    }
+}
+
+struct AssetReconciliation {
+    let ledgerAccount: String
+    let ledgerBalance, observedBalance: Decimal
+    var difference: Decimal { observedBalance - ledgerBalance }
+}
+
+struct ContributionOptions: Decodable {
+    let sharedHouseholdId, sharedHouseholdName: String
+    let personalAccounts, sharedAccounts: [String]
+}
+
+struct LedgerContribution: Decodable, Identifiable {
+    let id, transactionDate, sharedAccount: String
+    let amountKrw: Int
+    let personalAccount, sharedHouseholdId: String?
+    let revision: Int?
+    let cancelled: Bool?
+}
+
+struct ContributionDraft {
+    var date: Date
+    var amount: String
+    var personalAccount, sharedAccount: String
+
+    func review(householdID: String, householdName: String? = nil, editing: LedgerContribution?) throws -> ContributionAttempt {
+        guard !householdID.isEmpty, !personalAccount.isEmpty, !sharedAccount.isEmpty else {
+            throw LedgerMessage("출금할 개인 통장과 입금할 공동 통장을 선택해 주세요.")
+        }
+        if let editing, editing.revision == nil || editing.sharedHouseholdId != householdID || editing.cancelled == true {
+            throw LedgerMessage("이 분담금의 최신 상태를 확인해 주세요.")
+        }
+        let values = ContributionAttempt.Values(sharedHouseholdId: householdID, transactionDate: LedgerCalendar.day(date),
+                                                personalAccount: personalAccount, sharedAccount: sharedAccount,
+                                                amountKrw: try LedgerAmount.recordableWon(amount))
+        return ContributionAttempt(clientId: UUID().uuidString, values: values, sharedHouseholdName: householdName, entryId: editing?.id,
+                                   expectedRevision: editing?.revision, isCancellation: false)
+    }
+}
+
+struct ContributionAttempt: Codable, Equatable, Identifiable {
+    struct Values: Codable, Equatable {
+        let sharedHouseholdId, transactionDate, personalAccount, sharedAccount: String
+        let amountKrw: Int
+    }
+
+    let clientId: String
+    let values: Values
+    let sharedHouseholdName: String?
+    let entryId: String?
+    let expectedRevision: Int?
+    let isCancellation: Bool
+    var id: String { clientId }
+
+    static func cancel(_ record: LedgerContribution, householdName: String? = nil) throws -> Self {
+        guard let revision = record.revision, let personalAccount = record.personalAccount,
+              let sharedHouseholdId = record.sharedHouseholdId, record.cancelled != true else {
+            throw LedgerMessage("이 분담금의 최신 상태를 확인해 주세요.")
+        }
+        let values = Values(sharedHouseholdId: sharedHouseholdId, transactionDate: record.transactionDate,
+                            personalAccount: personalAccount, sharedAccount: record.sharedAccount, amountKrw: record.amountKrw)
+        return Self(clientId: UUID().uuidString, values: values, sharedHouseholdName: householdName, entryId: record.id,
+                    expectedRevision: revision, isCancellation: true)
+    }
+}
+
+struct LedgerCardStatement: Decodable, Identifiable {
+    let card, statementDate: String
+    let statementAmountKrw: Int
+    var id: String { card + "|" + statementDate }
+}
+
+struct LedgerCardStatementList: Decodable {
+    let asOf: String
+    let cards: [String]
+    let statements: [LedgerCardStatement]
+}
+
+struct LedgerCardStatementDetail: Decodable {
+    struct Movement: Decodable, Identifiable {
+        enum Cohort: String, Decodable { case statement, later }
+        let entry: LedgerEntry
+        let cohort: Cohort
+        let movementKrw: Decimal
+        var id: String { entry.id }
+
+        private enum CodingKeys: String, CodingKey { case entry, cohort, movementKrw, movementKrwExact }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            entry = try values.decode(LedgerEntry.self, forKey: .entry)
+            cohort = try values.decode(Cohort.self, forKey: .cohort)
+            movementKrw = try values.won(.movementKrw, exact: .movementKrwExact)
+        }
+    }
+
+    let card, statementDate, asOf: String
+    let statementAmountKrw, ledgerAtStatementKrw, differenceKrw, openingDebtKrw: Decimal
+    let currentDueKrw, nextDueKrw, totalUnpaidKrw, creditKrw, paymentsKrw: Decimal
+    let entries: [Movement]
+
+    private enum CodingKeys: String, CodingKey {
+        case card, statementDate, asOf, entries
+        case statementAmountKrw, ledgerAtStatementKrw, differenceKrw, openingDebtKrw
+        case currentDueKrw, nextDueKrw, totalUnpaidKrw, creditKrw, paymentsKrw
+        case statementAmountKrwExact, ledgerAtStatementKrwExact, differenceKrwExact, currentDueKrwExact, nextDueKrwExact
+        case totalUnpaidKrwExact, creditKrwExact, paymentsKrwExact, openingDebtKrwExact
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        card = try values.decode(String.self, forKey: .card)
+        statementDate = try values.decode(String.self, forKey: .statementDate)
+        asOf = try values.decode(String.self, forKey: .asOf)
+        statementAmountKrw = try values.won(.statementAmountKrw, exact: .statementAmountKrwExact)
+        ledgerAtStatementKrw = try values.won(.ledgerAtStatementKrw, exact: .ledgerAtStatementKrwExact)
+        differenceKrw = try values.won(.differenceKrw, exact: .differenceKrwExact)
+        openingDebtKrw = values.contains(.openingDebtKrw) ? try values.won(.openingDebtKrw, exact: .openingDebtKrwExact) : 0
+        currentDueKrw = try values.won(.currentDueKrw, exact: .currentDueKrwExact)
+        nextDueKrw = try values.won(.nextDueKrw, exact: .nextDueKrwExact)
+        totalUnpaidKrw = try values.won(.totalUnpaidKrw, exact: .totalUnpaidKrwExact)
+        creditKrw = try values.won(.creditKrw, exact: .creditKrwExact)
+        paymentsKrw = try values.won(.paymentsKrw, exact: .paymentsKrwExact)
+        entries = try values.decode([Movement].self, forKey: .entries)
+    }
 }
 
 struct LedgerAssetOptions: Decodable {

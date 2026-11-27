@@ -6,6 +6,34 @@ import XCTest
 @testable import LedgerCore
 
 final class CoreTests: XCTestCase {
+    func testAccountReconciliationUsesTheLinkedBankAndExactSignedAmounts() throws {
+        let json = #"{"as_of":"2026-10-31","assets":[{"name":"통장","kind":"bank","balance_krw":500000,"balance_krw_exact":"500000"},{"name":"체크카드","kind":null,"balance_krw":0,"linked_bank_account":"통장"},{"name":"신용카드","kind":"credit_card","balance_krw":50000}]}"#
+        let snapshot = try LedgerJSON.decoder.decode(AssetSnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(Set(snapshot.reconcilableAssets.map(\.name)), Set(["통장", "체크카드"]))
+        let comparison = try snapshot.reconcile(account: "체크카드", observed: "450,000")
+        XCTAssertEqual(comparison.ledgerAccount, "통장")
+        XCTAssertEqual(comparison.ledgerBalance, 500_000)
+        XCTAssertEqual(comparison.difference, -50_000)
+        XCTAssertEqual(try snapshot.reconcile(account: "통장", observed: "-1").difference, -500_001)
+        XCTAssertThrowsError(try snapshot.reconcile(account: "통장", observed: "500000.5"))
+        XCTAssertThrowsError(try snapshot.reconcile(account: "신용카드", observed: "50000"))
+    }
+
+    func testContributionRetryPreservesTheReviewedPayloadAndRequestID() throws {
+        let date = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
+        let draft = ContributionDraft(date: date, amount: "300,000", personalAccount: "개인", sharedAccount: "공용")
+        let attempt = try draft.review(householdID: "shared", householdName: "가상 공동 장부", editing: nil)
+        let saved = try LedgerJSON.encoder.encode(attempt)
+        let retry = try LedgerJSON.decoder.decode(ContributionAttempt.self, from: saved)
+        XCTAssertEqual(retry, attempt)
+        XCTAssertEqual(retry.sharedHouseholdName, "가상 공동 장부")
+        XCTAssertNotEqual(try draft.review(householdID: "shared", editing: nil).clientId, retry.clientId)
+        XCTAssertEqual(retry.values.amountKrw, 300_000)
+        XCTAssertEqual(retry.values.transactionDate, "2026-11-30")
+        XCTAssertThrowsError(try ContributionDraft(date: date, amount: "30.5", personalAccount: "개인", sharedAccount: "공용")
+            .review(householdID: "shared", editing: nil))
+    }
+
     func testScheduleDecodesLegacyRowsAndCapturesExactAuthorPreview() throws {
         let row = #"{"id":"plan", "author_id":"writer", "name":"월말 이체", "mode":"monthly", "kind":"transfer", "amount_krw":8999999999999999, "category":"이체", "account":"현금", "counter_account":"통장", "start_date":"2016-01-31", "count":null, "posted_count":2, "due_count":121, "active":true, "next_date":"2016-03-31", "next_amount_krw":8999999999999999}"#
         for extra in ["", #", "posting":null"#] {

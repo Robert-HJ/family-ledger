@@ -1,20 +1,22 @@
 import SwiftUI
 
-private struct LedgerReadList<Value, Header: View, Rows: View>: View {
+struct LedgerReadList<Value, Header: View, Rows: View>: View {
     @EnvironmentObject private var store: LedgerStore
     @Environment(\.scenePhase) private var scenePhase
     let client: LedgerAPI
     let key: String
+    let reload: UUID?
     let fetch: () async throws -> Value
     let header: () -> Header
     let rows: (Value) -> Rows
     @State private var response: (key: String, result: Result<Value, Error>)?
     @State private var requestID = UUID()
 
-    init(client: LedgerAPI, key: String, fetch: @escaping () async throws -> Value,
+    init(client: LedgerAPI, key: String, reload: UUID? = nil, fetch: @escaping () async throws -> Value,
          @ViewBuilder header: @escaping () -> Header, @ViewBuilder rows: @escaping (Value) -> Rows) {
         self.client = client
         self.key = key
+        self.reload = reload
         self.fetch = fetch
         self.header = header
         self.rows = rows
@@ -39,7 +41,7 @@ private struct LedgerReadList<Value, Header: View, Rows: View>: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.ledgerPaper)
-        .task(id: key) { await refresh() }
+        .task(id: [key, reload?.uuidString ?? ""]) { await refresh() }
         .refreshable { await refresh() }
         .onChange(of: scenePhase) { phase in
             if phase == .active { Task { await refresh() } }
@@ -71,6 +73,19 @@ struct LedgerAssetsView: View {
         NavigationStack {
             let date = cutoff
             LedgerReadList(client: client, key: LedgerCalendar.day(date), fetch: { try await client.assets(asOf: date) }) {
+                Section {
+                    NavigationLink {
+                        LedgerAssetReconciliationView(client: client, cutoff: cutoff)
+                    } label: {
+                        Label("계좌 잔액 대조", systemImage: "equal.circle")
+                    }
+                    .accessibilityIdentifier("assets.reconciliation")
+                    NavigationLink {
+                        LedgerCardStatementsView(client: client, cutoff: min(cutoff, Date()))
+                    } label: {
+                        Label("카드 청구 대조", systemImage: "creditcard")
+                    }
+                }
                 Section("기준일") {
                     DatePicker("기준일", selection: $cutoff, displayedComponents: .date)
                         .labelsHidden()
@@ -108,6 +123,77 @@ struct LedgerAssetsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
             }
+        }
+    }
+}
+
+private struct LedgerAssetReconciliationView: View {
+    let client: LedgerAPI
+    @State private var cutoff: Date
+    @State private var selected = ""
+    @State private var observed = ""
+
+    init(client: LedgerAPI, cutoff: Date) {
+        self.client = client
+        _cutoff = State(initialValue: cutoff)
+    }
+
+    var body: some View {
+        let date = cutoff
+        LedgerReadList(client: client, key: LedgerCalendar.day(date), fetch: { try await client.assets(asOf: date) }) {
+            Section {
+                DatePicker("기준일", selection: $cutoff, displayedComponents: .date)
+            }
+        } rows: { snapshot in
+            let accounts = snapshot.reconcilableAssets
+            let account = accounts.first(where: { $0.name == selected })?.name ?? accounts.first?.name ?? ""
+            if let bank = snapshot.reconciliationAccount(for: account) {
+                Section {
+                    Picker("대조할 계좌", selection: Binding(get: { account }, set: {
+                        selected = $0
+                        observed = ""
+                    })) {
+                        ForEach(accounts) { asset in Text(asset.name).tag(asset.name) }
+                    }
+                    if bank.name != account {
+                        LabeledContent("체크카드 연결 계좌", value: bank.name)
+                    }
+                    LedgerMoneyRow(label: "장부 잔액", value: bank.balanceKrw)
+                    TextField("실제 잔액 (원)", text: $observed)
+                        .keyboardType(.numbersAndPunctuation)
+                        .accessibilityIdentifier("assets.reconciliation.observed")
+                } footer: {
+                    Text("기준일에 통장이나 현금에서 확인한 실제 잔액을 입력하세요.")
+                }
+                if !observed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    comparison(snapshot, account: account)
+                }
+            } else {
+                Text("이 기준일에 대조할 은행·저축·현금 계좌가 없어요.").foregroundStyle(.secondary)
+            }
+            Section {
+                Link("웹에서 엑셀 이관 열기", destination: client.address.webToolsURL)
+            } footer: {
+                Text("웹에서 같은 장부를 선택한 뒤 엑셀을 이관하세요.")
+            }
+        }
+        .navigationTitle("계좌 잔액 대조")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: LedgerCalendar.day(cutoff)) { _ in observed = "" }
+    }
+
+    @ViewBuilder private func comparison(_ snapshot: AssetSnapshot, account: String) -> some View {
+        if let result = try? snapshot.reconcile(account: account, observed: observed) {
+            Section("대조 결과") {
+                LedgerMoneyRow(label: "실제 잔액", value: result.observedBalance)
+                LedgerMoneyRow(label: "차이 (실제 − 장부)", value: result.difference, accent: result.difference != 0,
+                               showPositiveSign: true)
+                    .accessibilityIdentifier("assets.reconciliation.difference")
+                Label(result.difference == 0 ? "잔액 일치" : "잔액 차이 있음",
+                      systemImage: result.difference == 0 ? "checkmark.circle" : "exclamationmark.circle")
+            }
+        } else {
+            InlineIssue(message: "원 단위 정수 금액을 입력해 주세요.")
         }
     }
 }
@@ -440,6 +526,7 @@ struct LedgerMoneyRow: View {
     let label: String
     let value: Decimal
     var accent = false
+    var showPositiveSign = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -457,7 +544,7 @@ struct LedgerMoneyRow: View {
 
     private var title: some View { Text(label).font(.subheadline).foregroundStyle(.secondary) }
     private var amount: some View {
-        Text(LedgerAmount.won(value))
+        Text((showPositiveSign && value > 0 ? "+" : "") + LedgerAmount.won(value))
             .font(.body.weight(.medium))
             .monospacedDigit()
             .foregroundStyle(accent ? Color.ledgerAccent : .primary)

@@ -105,6 +105,12 @@ struct LedgerMonthCloseView: View {
 
     private func cardSection(_ report: LedgerMonthClose?) -> some View {
         Section {
+            NavigationLink {
+                LedgerCardStatementsView(client: client, cutoff: min(cutoff, Date()))
+            } label: {
+                Label("카드 청구 대조", systemImage: "creditcard")
+            }
+            .accessibilityIdentifier("ledger.month-close.card-statements")
             DatePicker("기준일", selection: $cutoff, in: ...LedgerCalendar.monthEnd(month), displayedComponents: .date)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("ledger.month-close.cutoff")

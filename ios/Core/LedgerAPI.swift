@@ -73,7 +73,11 @@ final class LedgerAPI {
                       query: [URLQueryItem] = [], includeContext: Bool = true) async throws -> Data {
         let url = address.url.appendingPathComponent("api").appendingPathComponent(path)
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // The server uses form-style query decoding, where an unescaped plus is a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -227,6 +231,72 @@ final class LedgerAPI {
         try decode(await data("assets", query: [URLQueryItem(name: "as_of", value: LedgerCalendar.day(asOf))]))
     }
     func assetOptions() async throws -> LedgerAssetOptions { try decode(await data("assets/options")) }
+
+    func contributions(month: String) async throws -> [LedgerContribution] {
+        try decode(await data("contributions", query: [URLQueryItem(name: "month", value: month)]))
+    }
+
+    func contributionOptions() async throws -> ContributionOptions {
+        try decode(await data("contributions/options"))
+    }
+
+    func submitContribution(_ attempt: ContributionAttempt) async throws -> LedgerContribution {
+        struct Confirmation: Encodable {
+            let clientId: String
+            let expectedRevision: Int
+            let confirmed = true
+        }
+        struct Contribution: Encodable {
+            let clientId, sharedHouseholdId, transactionDate, personalAccount, sharedAccount: String
+            let amountKrw: Int
+            let expectedRevision: Int?
+            let confirmed = true
+        }
+        let encoder = LedgerJSON.encoder
+        if attempt.isCancellation {
+            guard let entryId = attempt.entryId, let revision = attempt.expectedRevision else {
+                throw LedgerMessage("취소할 분담금을 다시 확인해 주세요.")
+            }
+            let payload = try encoder.encode(Confirmation(clientId: attempt.clientId, expectedRevision: revision))
+            return try decode(await data("contributions/\(entryId)/cancel", method: "POST", body: payload))
+        }
+        let values = attempt.values
+        let payload = try encoder.encode(Contribution(clientId: attempt.clientId, sharedHouseholdId: values.sharedHouseholdId,
+                                                      transactionDate: values.transactionDate, personalAccount: values.personalAccount,
+                                                      sharedAccount: values.sharedAccount, amountKrw: values.amountKrw,
+                                                      expectedRevision: attempt.expectedRevision))
+        if let entryId = attempt.entryId {
+            return try decode(await data("contributions/\(entryId)", method: "PUT", body: payload))
+        }
+        return try decode(await data("contributions", method: "POST", body: payload))
+    }
+
+    func cardStatements(asOf: Date) async throws -> LedgerCardStatementList {
+        try decode(await data("card-statements", query: [URLQueryItem(name: "as_of", value: LedgerCalendar.day(asOf))]))
+    }
+
+    func cardStatementDetail(_ statement: LedgerCardStatement, asOf: Date) async throws -> LedgerCardStatementDetail {
+        let query = [URLQueryItem(name: "card", value: statement.card),
+                     URLQueryItem(name: "statement_date", value: statement.statementDate),
+                     URLQueryItem(name: "as_of", value: LedgerCalendar.day(asOf))]
+        return try decode(await data("card-statements/detail", query: query))
+    }
+
+    func saveCardStatement(card: String, date: Date, amount: Int) async throws -> LedgerCardStatement {
+        struct Statement: Encodable {
+            let card, statementDate: String
+            let statementAmountKrw: Int
+        }
+        let payload = try LedgerJSON.encoder.encode(Statement(card: card, statementDate: LedgerCalendar.day(date), statementAmountKrw: amount))
+        return try decode(await data("card-statements", method: "PUT", body: payload))
+    }
+
+    func deleteCardStatement(_ statement: LedgerCardStatement) async throws {
+        let query = [URLQueryItem(name: "card", value: statement.card),
+                     URLQueryItem(name: "statement_date", value: statement.statementDate)]
+        _ = try await data("card-statements", method: "DELETE", query: query)
+    }
+
     func budgets(month: String) async throws -> [MonthBudget] {
         try decode(await data("budgets", query: [URLQueryItem(name: "month", value: month)]))
     }

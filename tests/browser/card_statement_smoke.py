@@ -2,6 +2,7 @@
 
 import os
 import shutil
+from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -33,6 +34,13 @@ def save(page, amount):
     page.get_by_label("청구서 금액 (원)").fill(amount)
     page.get_by_role("button", name="청구서 저장", exact=True).click()
     expect(page.locator("#statement-status")).to_have_text("청구서를 저장했습니다.")
+
+
+def capture(page, name):
+    if directory := os.environ.get("LEDGER_CARD_STATEMENT_SCREENSHOT_DIR"):
+        target = Path(directory)
+        target.mkdir(parents=True, exist_ok=True)
+        page.locator("#card-statements").screenshot(path=target / name, scale="css")
 
 
 def pay_from_ledger(page):
@@ -77,6 +85,7 @@ def verify_installments(owner, member):
     expect_due(member, "66,668원", "23,332원", "90,000원")
     expect(member.locator("#statement-cohort-current").get_by_role("button", name="가전 할부")).to_have_count(2)
     expect(member.locator("#statement-cohort-later").get_by_role("button", name="가전 할부")).to_have_count(1)
+    capture(member, "card-statement-desktop-installments.png")
     member.get_by_role("button", name="할부 부분 환불").click()
     member.get_by_role("button", name="원구매 열기").click()
     expect(member.get_by_role("dialog")).to_contain_text("33,333원")
@@ -105,6 +114,7 @@ def verify(base):
         owner.get_by_label("청구 마감일").fill("2025-11-15")
         save(owner, "70,000")
         expect_due(owner, "70,000원", "40,000원", "110,000원")
+        capture(owner, "card-statement-mobile-before-payment.png")
         owner.get_by_role("button", name="이번 청구 구매", exact=True).click()
         expect(owner.get_by_role("dialog")).to_contain_text("70,000원")
         owner.get_by_role("button", name="거래 닫기").click()

@@ -39,9 +39,10 @@ extension Color {
 }
 
 enum DraftCache {
-    static func location(server: URL, userId: String, householdId: String? = nil) throws -> URL {
+    static func location(server: URL, userId: String, householdId: String? = nil,
+                         directoryName: String = "PendingEntries") throws -> URL {
         let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                   appropriateFor: nil, create: true).appendingPathComponent("PendingEntries")
+                                                   appropriateFor: nil, create: true).appendingPathComponent(directoryName)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var protectedDirectory = directory
         var values = URLResourceValues()
