@@ -198,7 +198,7 @@ class ServerTests(unittest.TestCase):
         new = reopened.post("/api/entries", json=original | {"client_id": "new-after-upgrade"})
         self.assertIsNotNone(new.raise_for_status().json()["recorded_at"])
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def test_current_version_does_not_recreate_missing_recording_times(self):
         with sqlite3.connect(self.path) as db:
@@ -403,7 +403,7 @@ class ServerTests(unittest.TestCase):
 
     def test_later_database_version_is_not_changed(self):
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             db.execute("PRAGMA user_version=7")
         with self.assertRaisesRegex(RuntimeError, "버전"):
             self.client(create_app(self.path)).get("/api/me")

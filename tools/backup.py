@@ -45,6 +45,8 @@ HOUSEHOLD_TABLES = (
     ("planning_budgets", "id,household_id,month,category_id,amount_krw", "household_id=?"),
     ("planning_templates", "id,household_id,author_id,client_id,data,mode,posted_count,removed", "household_id=?"),
     ("exchange_batches", "id,household_id,user_id,preview_id,selection,added,skipped,undone", "household_id=?"),
+    ("exchange_batch_receipts", "batch_id,first_date,last_date,recorded_at",
+     "batch_id IN (SELECT id FROM exchange_batches WHERE household_id=?)"),
     ("exchange_items", "household_id,source,row_number,batch_id,entry_id,changed", "household_id=?"),
 )
 EPHEMERAL_TABLES = (
@@ -158,6 +160,7 @@ def check_debit_bank_targets(db):
 
 def copy_household(source, destination, household_id, *, restore=False):
     """Rebuild a single household from a committed snapshot using the current schema."""
+    from ledger.exchange import save_batch_receipts
     from ledger.server import create_app
     from ledger.storage import initialize
 
@@ -203,6 +206,8 @@ def copy_household(source, destination, household_id, *, restore=False):
                     )
                     placeholders = ",".join("?" for _ in values.description)
                     dst.executemany(f"INSERT INTO {table}({columns}) VALUES({placeholders})", values)
+                if "exchange_batch_receipts" not in tables:
+                    save_batch_receipts(dst)
                 if not restore:
                     dst.execute(f"PRAGMA application_id={HOUSEHOLD_ARCHIVE_ID}")
                 check_household_archive(dst, household_id)

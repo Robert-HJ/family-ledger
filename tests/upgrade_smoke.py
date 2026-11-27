@@ -16,6 +16,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 V1_REVISION = "7fca6a7f2a4d976783db82daa37788117c19d106"
+V4_REVISION = "0dfb6a751ed5b72e560622a19b4935c623a89e3f"
 PASS = "virtual-family-only"
 OWNER = {"email": "owner@example.test", "password": PASS}
 MEMBER = {"email": "member@example.test", "password": PASS}
@@ -75,12 +76,16 @@ def snapshot(action, source, destination):
     subprocess.run([sys.executable, ROOT / "tools/backup.py", action, source, destination], check=True)
 
 
+def extract_revision(target, revision):
+    target.mkdir()
+    archive = subprocess.check_output(["git", "archive", revision], cwd=ROOT)
+    with tarfile.open(fileobj=BytesIO(archive)) as sources:
+        sources.extractall(target, filter="data")
+
+
 def verify(path):
     old = path / "older"
-    old.mkdir()
-    archive = subprocess.check_output(["git", "archive", V1_REVISION], cwd=ROOT)
-    with tarfile.open(fileobj=BytesIO(archive)) as sources:
-        sources.extractall(old, filter="data")
+    extract_revision(old, V1_REVISION)
     live, rollback_file, recovered = (path / name for name in ("live.db", "before.db", "after-restore.db"))
     with server(old, live) as c:
         owner = signup(c, OWNER)
@@ -101,7 +106,7 @@ def verify(path):
         replay = c.post("/api/entries", json=expense).raise_for_status().json()
         assert replay["id"] == purchase["id"] and replay["payer_id"] == member["id"]
         assert replay["recorded_at"] is None
-        assert summary(c, "2026-11") == 50000 and version(live) == 4
+        assert summary(c, "2026-11") == 50000 and version(live) == 5
         login(c, OWNER)
         refund = c.post("/api/entries", json={"kind": "refund", "transaction_date": "2026-12-02",
                          "client_id": "new-refund", "amount_krw": 10000, "original_entry_id": purchase["id"]})
@@ -127,8 +132,8 @@ def verify(path):
         [sys.executable, "-c", "from ledger.server import app; from ledger.storage import initialize; initialize(app)"],
         cwd=old, env={**os.environ, "LEDGER_DB": str(live)}, capture_output=True, text=True,
     )
-    assert attempt.returncode != 0 and "지원하지 않는 데이터베이스 버전: 4" in attempt.stderr
-    assert version(live) == 4
+    assert attempt.returncode != 0 and "지원하지 않는 데이터베이스 버전: 5" in attempt.stderr
+    assert version(live) == 5
     rollback_copy = path / "rollback.db"
     snapshot("restore", rollback_file, rollback_copy)
     with server(old, rollback_copy) as c:
@@ -137,7 +142,41 @@ def verify(path):
         assert summary(c, "2026-12") == 0
 
 
+def verify_v4_import(path):
+    old, live = path / "v4", path / "v4.db"
+    extract_revision(old, V4_REVISION)
+    with server(old, live) as client:
+        owner = signup(client, OWNER)
+        row = {"row": 2, "transaction_date": "2026-11-29", "kind": "expense",
+               "category": "식비", "account": "현금", "amount_krw": 1200}
+        preview = client.post("/api/exchange/preview", json={
+            "source": "b" * 64, "separate": True, "rows": [row],
+        }).raise_for_status().json()
+        batch = client.post("/api/exchange/commit", json={
+            "preview_id": preview["preview_id"], "rows": [2],
+        }).raise_for_status().json()["batch_id"]
+        entry, = client.get("/api/entries?month=2026-11").raise_for_status().json()
+        assert version(live) == 4
+    archive, restored = path / "v4-archive.db", path / "v4-restored.db"
+    subprocess.run([sys.executable, old / "tools/backup.py", "create-household", live, archive,
+                    "--household-id", owner["household_id"]], cwd=old, check=True)
+    subprocess.run([sys.executable, ROOT / "tools/backup.py", "restore-household", archive, restored,
+                    "--household-id", owner["household_id"]], check=True)
+    for database in (live, restored):
+        with server(ROOT, database) as client:
+            login(client, OWNER)
+            assert version(database) == 5
+            # Editing after upgrade must not rewrite the period shown on the original receipt.
+            client.patch("/api/entries/" + entry["id"], json={"transaction_date": "2026-12-02"}).raise_for_status()
+            receipt, = client.get("/api/exchange/batches").raise_for_status().json()["batches"]
+            assert receipt["batch_id"] == batch and receipt["first_date"] == receipt["last_date"] == "2026-11-29"
+            assert receipt["recorded_at"] == entry["recorded_at"]
+            assert client.post("/api/exchange/undo/" + batch, json={}).status_code == 409
+            assert (summary(client, "2026-11"), summary(client, "2026-12")) == (0, 1200)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         verify(Path(temp))
-    print("PASS: previous release → current release, daily backup and restore, isolated rollback")
+        verify_v4_import(Path(temp))
+    print("PASS: previous releases → current release, daily backup, household import recovery and isolated rollback")

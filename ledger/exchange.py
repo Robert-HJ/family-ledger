@@ -54,6 +54,10 @@ def initialize(db):
     );
     CREATE INDEX IF NOT EXISTS exchange_batch_scope ON exchange_batches(household_id,user_id)
         WHERE added>0;
+    CREATE TABLE IF NOT EXISTS exchange_batch_receipts (
+        batch_id TEXT NOT NULL PRIMARY KEY REFERENCES exchange_batches(id),
+        first_date TEXT, last_date TEXT, recorded_at TEXT
+    );
     CREATE TABLE IF NOT EXISTS exchange_items (
         household_id TEXT NOT NULL, source TEXT NOT NULL, row_number INTEGER NOT NULL,
         batch_id TEXT NOT NULL REFERENCES exchange_batches(id),
@@ -186,6 +190,34 @@ class Selection(BaseModel):
     rows: list[StrictInt] = Field(min_length=1, max_length=MAX_ROWS)
 
 
+RECEIPT_JOINS = """
+    LEFT JOIN exchange_batch_receipts r ON r.batch_id=b.id
+    LEFT JOIN exchange_items i ON r.batch_id IS NULL AND b.undone=0
+                              AND i.batch_id=b.id AND i.household_id=b.household_id
+    LEFT JOIN entries e ON e.id=i.entry_id AND e.household_id=b.household_id AND e.author_id=b.user_id
+"""
+# Legacy edits and deletions can hide the original limits of the batch.
+ORIGINAL_DATES_AVAILABLE = 'COUNT(CASE WHEN i.changed=0 AND e.deleted=0 THEN 1 END)=b.added'
+RECEIPT_COLUMNS = f"""
+    COALESCE(r.first_date, CASE WHEN {ORIGINAL_DATES_AVAILABLE} THEN MIN(e.transaction_date) END) AS first_date,
+    COALESCE(r.last_date, CASE WHEN {ORIGINAL_DATES_AVAILABLE} THEN MAX(e.transaction_date) END) AS last_date,
+    COALESCE(r.recorded_at, MIN(e.recorded_at)) AS recorded_at
+"""
+
+
+def save_batch_receipts(db, batch_id=None):
+    """Capture available receipt details within the caller's transaction."""
+    batch_filter = '' if batch_id is None else 'AND b.id=:batch_id'
+    db.execute(f"""
+        INSERT INTO exchange_batch_receipts (batch_id,first_date,last_date,recorded_at)
+        SELECT b.id,{RECEIPT_COLUMNS}
+        FROM exchange_batches b
+        {RECEIPT_JOINS}
+        WHERE r.batch_id IS NULL AND b.undone=0 AND b.added>0 {batch_filter}
+        GROUP BY b.rowid
+    """, {'batch_id': batch_id})
+
+
 @router.post('/commit')
 def commit(payload: Selection, user=Depends(current_user), db=Depends(connection)):
     numbers = sorted(set(payload.rows))
@@ -230,6 +262,8 @@ def commit(payload: Selection, user=Depends(current_user), db=Depends(connection
         added = len(pending)
         skipped = len(numbers)-added
         db.execute('UPDATE exchange_batches SET added=?,skipped=? WHERE id=?', (added,skipped,batch))
+        if added:
+            save_batch_receipts(db, batch)
         db.execute('DELETE FROM exchange_previews WHERE id=?', (payload.preview_id,))
     return dict(batch_id=batch,added=added,skipped=skipped)
 
@@ -239,7 +273,7 @@ def batches(after: str | None = Query(None, pattern='^[a-f0-9]{32}$'),
             user=Depends(current_user), db=Depends(connection)):
     # Resolve the cursor and page in one snapshot. UUIDs identify receipts;
     # the insertion order breaks ties and also covers imports with no timestamps.
-    rows = db.execute("""
+    rows = db.execute(f"""
         WITH page AS (
             SELECT rowid AS batch_order,id,household_id,user_id,added,skipped,undone
             FROM exchange_batches
@@ -250,14 +284,10 @@ def batches(after: str | None = Query(None, pattern='^[a-f0-9]{32}$'),
               ) END
             ORDER BY rowid DESC LIMIT :limit
         )
-        SELECT p.id AS batch_id,p.added,p.skipped,p.undone,
-               MIN(e.transaction_date) AS first_date,MAX(e.transaction_date) AS last_date,
-               MIN(e.recorded_at) AS recorded_at
-        FROM page p
-        LEFT JOIN exchange_items i ON p.undone=0 AND i.batch_id=p.id AND i.household_id=p.household_id
-        LEFT JOIN entries e ON e.id=i.entry_id AND e.household_id=p.household_id
-                           AND e.author_id=p.user_id AND e.deleted=0
-        GROUP BY p.batch_order ORDER BY p.batch_order DESC
+        SELECT b.id AS batch_id,b.added,b.skipped,b.undone,{RECEIPT_COLUMNS}
+        FROM page b
+        {RECEIPT_JOINS}
+        GROUP BY b.batch_order ORDER BY b.batch_order DESC
     """, {'household': user['household_id'], 'user': user['id'], 'after': after,
           'limit': BATCH_PAGE_SIZE + 1}).fetchall()
     receipts = [dict(row, undone=bool(row['undone'])) for row in rows[:BATCH_PAGE_SIZE]]
@@ -276,6 +306,7 @@ def undo(batch_id: str, user=Depends(current_user), db=Depends(connection)):
             return {'removed':0}
         if db.execute('SELECT 1 FROM exchange_items WHERE batch_id=? AND changed=1 LIMIT 1',(batch_id,)).fetchone():
             raise HTTPException(409, '가져온 뒤 수정한 거래가 있습니다. 해당 거래들을 먼저 확인하세요.')
+        save_batch_receipts(db, batch_id)
         count = db.execute("""UPDATE entries SET deleted=1 WHERE id IN
                       (SELECT entry_id FROM exchange_items WHERE batch_id=?)""", (batch_id,)).rowcount
         db.execute('DELETE FROM exchange_items WHERE batch_id=?', (batch_id,))

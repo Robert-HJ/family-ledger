@@ -156,6 +156,7 @@ class ExchangeTests(unittest.TestCase):
         db = open_db(self.app.state.db_path)
         try:
             with db:
+                db.execute('DELETE FROM exchange_batch_receipts WHERE batch_id=?', (first['batch_id'],))
                 db.execute("UPDATE entries SET recorded_at=NULL WHERE transaction_date='2026-11-15'")
         finally:
             db.close()
@@ -175,10 +176,37 @@ class ExchangeTests(unittest.TestCase):
             undo_url = '/api/exchange/undo/' + second['batch_id']
             self.assertEqual(fresh.post(undo_url, json={}).raise_for_status().json(), {'removed': 2})
             self.assertEqual(fresh.post(undo_url, json={}).raise_for_status().json(), {'removed': 0})
-            undone = dict(second_receipt, undone=True, first_date=None, last_date=None, recorded_at=None)
+            undone = dict(second_receipt, undone=True)
             self.assertEqual(fresh.get(url).raise_for_status().json(), {
                 'batches': [undone, first_receipt], 'next': None,
             })
+            first_undo_url = '/api/exchange/undo/' + first['batch_id']
+            self.assertEqual(fresh.post(first_undo_url, json={}).raise_for_status().json(), {'removed': 1})
+            self.assertEqual(fresh.get(url).raise_for_status().json(), {
+                'batches': [undone, dict(first_receipt, undone=True)], 'next': None,
+            })
+
+    def test_batch_history_keeps_original_dates_after_a_transaction_changes(self):
+        data = packet(trade(day='2026-11-03'), trade(day='2026-11-09'))
+        preview = self.preview(data).raise_for_status().json()
+        batch = self.commit(preview).raise_for_status().json()
+        entries = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        changed = next(entry for entry in entries if entry['transaction_date'] == '2026-11-03')
+        self.owner.patch('/api/entries/' + changed['id'], json={
+            'transaction_date': '2026-11-30',
+        }).raise_for_status()
+
+        url = '/api/exchange/batches'
+        receipt = self.owner.get(url).raise_for_status().json()['batches'][0]
+        self.assertEqual((receipt['first_date'], receipt['last_date']), ('2026-11-03', '2026-11-09'))
+        db = open_db(self.app.state.db_path)
+        try:
+            with db:
+                db.execute('DELETE FROM exchange_batch_receipts WHERE batch_id=?', (batch['batch_id'],))
+        finally:
+            db.close()
+        legacy = self.owner.get(url).raise_for_status().json()['batches'][0]
+        self.assertEqual(legacy, dict(receipt, first_date=None, last_date=None))
 
     def test_batch_history_pages_keep_commit_order_when_a_new_batch_arrives(self):
         url = '/api/exchange/batches'

@@ -1,6 +1,6 @@
 """Check previously upgraded databases before any table can be recreated."""
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 HOUSEHOLD_ARCHIVE_ID = int.from_bytes(b"FLHB", "big")
 
 
@@ -13,6 +13,8 @@ def check_versioned_tables(db, version):
         "entries", "entry_details", "asset_settings", "exchange_previews", "exchange_batches", "exchange_items",
         "planning_categories", "planning_category_paths", "planning_budgets", "planning_templates",
     }
+    if version >= 5:
+        required_tables.add("exchange_batch_receipts")
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     if required_tables - tables:
         missing = ", ".join(sorted(required_tables - tables))
@@ -33,3 +35,7 @@ def check_versioned_tables(db, version):
         links = {row[1] for row in db.execute("PRAGMA table_info(debit_card_links)")}
         if "debit_bank_account" not in entries or not {"household_id", "name", "bank_account"} <= links:
             raise ValueError(f"DB 버전 {version}의 체크카드 연결 정보가 불완전합니다. 정상 백업을 확인하세요.")
+    if version >= 5:
+        receipts = {row[1] for row in db.execute("PRAGMA table_info(exchange_batch_receipts)")}
+        if not {"batch_id", "first_date", "last_date", "recorded_at"} <= receipts:
+            raise ValueError(f"DB 버전 {version}의 엑셀 가져오기 기록이 불완전합니다. 정상 백업을 확인하세요.")

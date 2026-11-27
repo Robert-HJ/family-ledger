@@ -144,6 +144,19 @@ class BackupTests(unittest.TestCase):
             copy_ledger(self.live, self.snapshot)
         self.assertFalse(self.snapshot.exists())
 
+    def test_missing_v5_import_history_blocks_startup_and_backup(self):
+        from ledger.server import create_app
+        from ledger.storage import initialize
+
+        initialize(create_app(self.live))
+        self.writer.execute("DROP TABLE exchange_batch_receipts")
+        self.writer.commit()
+        with self.assertRaisesRegex(ValueError, "exchange_batch_receipts"):
+            initialize(create_app(self.live))
+        with self.assertRaisesRegex(ValueError, "exchange_batch_receipts"):
+            copy_ledger(self.live, self.snapshot)
+        self.assertFalse(self.snapshot.exists())
+
     def test_missing_broken_and_unrelated_sources_are_rejected(self):
         unknown = self.directory / "unknown.db"
         with self.assertRaises((FileNotFoundError, sqlite3.Error)):

@@ -165,6 +165,10 @@ def initialize(app):
                         db.execute("ALTER TABLE entries ADD COLUMN recorded_at TEXT")
                     if "debit_bank_account" not in columns:
                         db.execute("ALTER TABLE entries ADD COLUMN debit_bank_account TEXT")
+                    if state.extension_init:
+                        from .exchange import save_batch_receipts
+
+                        save_batch_receipts(db)
                     db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             state.initialized = True
         finally:

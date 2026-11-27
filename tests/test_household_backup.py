@@ -252,6 +252,8 @@ class HouseholdBackupTests(unittest.TestCase):
                     "preview_id": preview["preview_id"], "rows": [row["row"] for row in rows],
                 }))
                 batches.append(result["batch_id"])
+            first = self.checked(owner.get("/api/exchange/batches"))["batches"][-1]
+            self.checked(owner.post("/api/exchange/undo/" + batches[0], json={}))
 
         # A usable household index can return rows in a different order than commit time.
         with closing(sqlite3.connect(self.live)) as db, db:
@@ -266,10 +268,11 @@ class HouseholdBackupTests(unittest.TestCase):
             self.checked(owner.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD}))
             history = self.checked(owner.get("/api/exchange/batches"))["batches"]
             self.assertEqual([batch["batch_id"] for batch in history], list(reversed(batches)))
+            self.assertEqual(history[-1], first | {"undone": True})
             undo = owner.post("/api/exchange/undo/" + history[0]["batch_id"], json={})
             self.assertEqual(self.checked(undo), {"removed": 3})
             summary = self.checked(owner.get("/api/summary?month=2026-11"))
-            self.assertEqual((summary["transaction_count"], summary["net_expense_krw"]), (3, 5007))
+            self.assertEqual((summary["transaction_count"], summary["net_expense_krw"]), (2, 4005))
 
     def test_restores_a_legacy_entry_with_unknown_recording_time(self):
         with self.client(self.live) as owner:
