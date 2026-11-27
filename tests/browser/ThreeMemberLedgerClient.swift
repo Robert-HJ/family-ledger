@@ -43,6 +43,14 @@ struct ThreeMemberLedgerClient {
             draft.account = args[7]
             draft.memo = args[8]
             try await client.save(draft)
+        case ("correct-amount", 7):
+            let rows = try await client.entries(month: args[4])
+            guard let opened = rows.first(where: { $0.id == args[5] }) else {
+                throw LedgerMessage("The transaction to correct was not found in the selected month.")
+            }
+            var draft = EntryDraft(entry: opened)
+            draft.amountText = args[6]
+            try await client.save(draft, editing: opened)
         case ("month", 5):
             let summary = try await client.summary(month: args[4])
             let rows = try await client.entries(month: args[4])

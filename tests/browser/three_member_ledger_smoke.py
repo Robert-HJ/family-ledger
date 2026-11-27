@@ -101,11 +101,19 @@ def verify_three_member_flow(base, browser, swift_client):
 
     owner.locator("#refresh").click()
     owner.get_by_role("button", name=GROCERIES + " 수정", exact=True).click()
-    owner.locator("#entry-amount").fill("30000")
-    owner.locator("#save-entry").click()
+    owner.locator("#entry-memo").fill("영수증 확인")
+    native(OWNER, "correct-amount", MONTH, grocery_id, "30000")
+    with owner.expect_response(lambda response: response.url == url and response.request.method == "PATCH") as stale:
+        owner.locator("#save-entry").click()
+    assert stale.value.status == 412
+    expect(owner.locator("#entry-conflict")).to_be_visible()
+    expect(owner.locator("#entry-memo")).to_have_value("영수증 확인")
+    owner.locator("#entry-dialog").press("Escape")
+    expect(owner.locator("#entry-dialog")).to_be_hidden()
+    owner.locator("#refresh").click()
     expect(owner.locator("#out-total")).to_have_text("35,000원")
     rows = check_total(35000, 2)
-    assert any(row["id"] == grocery_id and row["amount"] == 30000 for row in rows), rows
+    assert any(row["id"] == grocery_id and row["amount"] == 30000 and row["memo"] == GROCERIES for row in rows), rows
 
     member.get_by_role("button", name=TRANSPORT + " 수정", exact=True).click()
     member.once("dialog", lambda dialog: dialog.accept())
@@ -131,7 +139,7 @@ def verify_three_member_flow(base, browser, swift_client):
     expect(outsider.locator("#out-total")).to_have_text("9,000원")
     outsider.get_by_role("searchbox", name="거래 검색").fill(GROCERIES)
     expect(outsider.locator("#entry-list .entry-row")).to_have_count(0)
-    assert outsider.request.get(url).status in (404, 405)
+    assert outsider.request.get(url).status == 404
     assert outsider.request.patch(url, data={"amount_krw": 1}).status == 404
     assert outsider.request.delete(url).status == 404
     export = outsider.request.get(base + "/api/exchange/export.csv")
