@@ -167,7 +167,10 @@ def verify_v4_import(path):
             login(client, OWNER)
             assert version(database) == 5
             # Editing after upgrade must not rewrite the period shown on the original receipt.
-            client.patch("/api/entries/" + entry["id"], json={"transaction_date": "2026-12-02"}).raise_for_status()
+            entry_url = "/api/entries/" + entry["id"]
+            upgraded = client.get(entry_url).raise_for_status().json()
+            client.patch(entry_url, headers={"If-Match": f'"{upgraded["revision"]}"'},
+                         json={"transaction_date": "2026-12-02"}).raise_for_status()
             receipt, = client.get("/api/exchange/batches").raise_for_status().json()["batches"]
             assert receipt["batch_id"] == batch and receipt["first_date"] == receipt["last_date"] == "2026-11-29"
             assert receipt["recorded_at"] == entry["recorded_at"]

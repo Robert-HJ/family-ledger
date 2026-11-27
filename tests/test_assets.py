@@ -49,7 +49,7 @@ class AssetTests(unittest.TestCase):
             "amount_krw": amount_krw,
         })
         self.assertEqual(response.status_code, 201, response.text)
-        return response.json()["id"]
+        return response.json()
 
     def test_card_purchase_and_payment_apply_once_and_respect_cutoff(self):
         self.assertEqual(self.setup_asset("생활비", "bank", 200000).status_code, 200)
@@ -82,7 +82,8 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(self.assets("2026-11-03", client=member)["현금"]["balance_krw"], 500)
         self.assertEqual(self.assets("2026-11-03", client=other)["현금"]["balance_krw"], 700)
         self.assertEqual(self.setup_asset("현금", "cash", 1200).status_code, 200)
-        changed = member.patch(f"/api/entries/{entry}", json={
+        url = f"/api/entries/{entry['id']}"
+        changed = member.patch(url, headers={"If-Match": f'"{entry["revision"]}"'}, json={
             "transaction_date": "2026-11-01", "amount_krw": 300, "account": "여비",
         })
         self.assertEqual(changed.status_code, 200, changed.text)
@@ -90,7 +91,8 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(assets["현금"]["balance_krw"], 1200)
         self.assertEqual(assets["여비"]["balance_krw"], -300)
         self.assertFalse(assets["여비"]["configured"])
-        self.assertEqual(member.delete(f"/api/entries/{entry}").status_code, 204)
+        removed = member.delete(url, headers={"If-Match": f'"{changed.json()["revision"]}"'})
+        self.assertEqual(removed.status_code, 204)
         self.assertNotIn("여비", self.assets("2026-11-30"))
 
     def test_imported_entries_show_both_transfer_legs_and_refund(self):

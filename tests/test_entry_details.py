@@ -61,14 +61,15 @@ class EntryDetailsTests(unittest.TestCase):
         url = "/api/entries/" + entry["id"]
         self.assertEqual(self.member.patch(url, json={"merchant": "변경"}).status_code, 403)
         self.assertEqual(self.owner.delete("/api/members/" + self.member_id).status_code, 204)
-        updated = self.owner.patch(url, json={"memo": "가격 확인"})
+        updated = self.owner.patch(url, headers={"If-Match": f'"{entry["revision"]}"'}, json={"memo": "가격 확인"})
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertEqual(updated.json()["payer_id"], self.member_id)
         recorded = self.owner.get("/api/entries?month=2026-11").json()[0]
         self.assertEqual(recorded["payer_name"], "member")
         rejected = self.owner.post("/api/entries", json=self.expense(client_id="new", payer_id=self.member_id))
         self.assertEqual(rejected.status_code, 422)
-        reset = self.owner.patch(url, json={"payer_id": None, "merchant": None, "tags": None}).json()
+        reset = self.owner.patch(url, headers={"If-Match": f'"{recorded["revision"]}"'},
+                                 json={"payer_id": None, "merchant": None, "tags": None}).json()
         self.assertEqual((reset["payer_id"], reset["merchant"], reset["tags"]), (self.owner_id, "", []))
 
     def test_foreign_payer_and_original_are_rejected(self):
@@ -107,15 +108,20 @@ class EntryDetailsTests(unittest.TestCase):
         first = self.posted(self.member, self.refund(original["id"], amount_krw=20000))
         self.posted(self.owner, self.refund(original["id"], amount_krw=25000))
         refund_url = "/api/entries/" + first["id"]
+        purchase_headers = {"If-Match": f'"{original["revision"]}"'}
+        refund_headers = {"If-Match": f'"{first["revision"]}"'}
         for change in ({"kind": "income"}, {"account": "현금"}, {"category": "교통"},
                        {"transaction_date": "2026-12-03"}, {"amount_krw": 44999}):
             with self.subTest(change=change):
-                self.assertEqual(self.owner.patch(purchase_url, json=change).status_code, 409)
-        self.assertEqual(self.owner.delete(purchase_url).status_code, 409)
-        self.assertEqual(self.member.patch(refund_url, json={"amount_krw": 25001}).status_code, 409)
-        self.assertEqual(self.member.patch(refund_url, json={"transaction_date": "2026-11-29"}).status_code, 422)
-        self.assertEqual(self.member.patch(refund_url, json={"amount_krw": 25000}).status_code, 200)
-        self.assertEqual(self.member.delete(refund_url).status_code, 204)
+                self.assertEqual(self.owner.patch(purchase_url, headers=purchase_headers, json=change).status_code, 409)
+        self.assertEqual(self.owner.delete(purchase_url, headers=purchase_headers).status_code, 409)
+        self.assertEqual(self.member.patch(refund_url, headers=refund_headers, json={"amount_krw": 25001}).status_code, 409)
+        invalid = self.member.patch(refund_url, headers=refund_headers, json={"transaction_date": "2026-11-29"})
+        self.assertEqual(invalid.status_code, 422)
+        edited = self.member.patch(refund_url, headers=refund_headers, json={"amount_krw": 25000})
+        self.assertEqual(edited.status_code, 200)
+        removed = self.member.delete(refund_url, headers={"If-Match": f'"{edited.json()["revision"]}"'})
+        self.assertEqual(removed.status_code, 204)
         released = self.posted(self.member, self.refund(original["id"], client_id="next", amount_krw=25000))
         self.assertEqual(released["amount_krw"], 25000)
         dec = self.owner.get("/api/summary?month=2026-12").json()
@@ -147,14 +153,19 @@ class EntryDetailsTests(unittest.TestCase):
         ))
         refund = self.posted(self.member, self.refund(first["id"]))
         url = "/api/entries/" + refund["id"]
-        relinked = self.member.patch(url, json={"original_entry_id": second["id"]})
+        relinked = self.member.patch(url, headers={"If-Match": f'"{refund["revision"]}"'},
+                                     json={"original_entry_id": second["id"]})
         self.assertEqual(relinked.status_code, 200, relinked.text)
         self.assertEqual((relinked.json()["category"], relinked.json()["account"]), ("교통", "현금"))
-        self.assertEqual(self.owner.delete("/api/entries/" + first["id"]).status_code, 204)
-        self.assertEqual(self.owner.delete("/api/entries/" + second["id"]).status_code, 409)
-        detached = self.member.patch(url, json={"original_entry_id": None})
+        first_url = "/api/entries/" + first["id"]
+        second_url = "/api/entries/" + second["id"]
+        second_headers = {"If-Match": f'"{second["revision"]}"'}
+        self.assertEqual(self.owner.delete(first_url, headers={"If-Match": f'"{first["revision"]}"'}).status_code, 204)
+        self.assertEqual(self.owner.delete(second_url, headers=second_headers).status_code, 409)
+        detached = self.member.patch(url, headers={"If-Match": f'"{relinked.json()["revision"]}"'},
+                                     json={"original_entry_id": None})
         self.assertIsNone(detached.json()["original_entry_id"])
-        self.assertEqual(self.owner.delete("/api/entries/" + second["id"]).status_code, 204)
+        self.assertEqual(self.owner.delete(second_url, headers=second_headers).status_code, 204)
 
     def test_additive_schema_preserves_the_v1_request_signature(self):
         previous_entry = self.posted(self.owner, self.expense())
@@ -195,8 +206,11 @@ class EntryDetailsTests(unittest.TestCase):
         undo_url = "/api/exchange/undo/" + commit.json()["batch_id"]
         refund = self.posted(self.member, self.refund(original["id"], amount_krw=1))
         self.assertEqual(self.owner.post(undo_url, json={}).status_code, 409)
-        self.assertEqual(self.member.delete("/api/entries/" + refund["id"]).status_code, 204)
-        self.assertEqual(self.owner.patch("/api/entries/" + original["id"], json={"merchant": "시장"}).status_code, 200)
+        removed = self.member.delete("/api/entries/" + refund["id"], headers={"If-Match": f'"{refund["revision"]}"'})
+        self.assertEqual(removed.status_code, 204)
+        edited = self.owner.patch("/api/entries/" + original["id"], headers={"If-Match": f'"{original["revision"]}"'},
+                                  json={"merchant": "시장"})
+        self.assertEqual(edited.status_code, 200)
         self.assertEqual(self.owner.post(undo_url, json={}).status_code, 409)
 
 

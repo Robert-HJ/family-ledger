@@ -192,7 +192,7 @@ class ExchangeTests(unittest.TestCase):
         batch = self.commit(preview).raise_for_status().json()
         entries = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
         changed = next(entry for entry in entries if entry['transaction_date'] == '2026-11-03')
-        self.owner.patch('/api/entries/' + changed['id'], json={
+        self.owner.patch('/api/entries/' + changed['id'], headers={"If-Match": f'"{changed["revision"]}"'}, json={
             'transaction_date': '2026-11-30',
         }).raise_for_status()
 
@@ -250,7 +250,9 @@ class ExchangeTests(unittest.TestCase):
         p = self.preview(fixture_packet()).json()
         batch = self.commit(p, [2,3]).json()['batch_id']
         entry = self.owner.get('/api/entries?month=2026-11').json()[0]
-        self.assertTrue(self.owner.patch('/api/entries/'+entry['id'], json={'memo':'수정'}).is_success)
+        edit = self.owner.patch('/api/entries/' + entry['id'], headers={"If-Match": f'"{entry["revision"]}"'},
+                                json={'memo': '수정'})
+        self.assertTrue(edit.is_success)
         self.assertEqual(self.owner.post('/api/exchange/undo/'+batch,json={}).status_code, 409)
         self.assertEqual(len(self.owner.get('/api/entries?month=2026-11').json()),2)
 

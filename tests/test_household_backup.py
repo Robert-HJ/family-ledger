@@ -83,7 +83,9 @@ class HouseholdBackupTests(unittest.TestCase):
             refund = self.entry(owner, "refund", kind="refund", original_entry_id=purchase["id"],
                                 amount_krw=5000, transaction_date="2026-12-02")
             deleted = self.entry(former, "deleted")
-            self.checked(former.delete(f"/api/entries/{deleted['id']}"), 204)
+            self.checked(former.delete(
+                f"/api/entries/{deleted['id']}", headers={"If-Match": f'"{deleted["revision"]}"'},
+            ), 204)
             self.checked(owner.delete(f"/api/members/{member['id']}"), 204)
             old_invite = self.invite(owner)
             outside_entry = self.entry(other, "other", memo=outside)
@@ -165,7 +167,13 @@ class HouseholdBackupTests(unittest.TestCase):
             }).status_code, 410)
             rejoined = self.register(former, "former", self.invite(owner))
             self.assertEqual(rejoined["id"], member["id"])
-            self.assertEqual(former.patch(f"/api/entries/{purchase['id']}", json={"memo": "still authored"}).status_code, 200)
+            purchase_url = f"/api/entries/{purchase['id']}"
+            restored_purchase = self.checked(former.get(purchase_url))
+            edited = former.patch(
+                purchase_url, headers={"If-Match": f'"{restored_purchase["revision"]}"'},
+                json={"memo": "still authored"},
+            )
+            self.assertEqual(edited.status_code, 200, edited.text)
 
     def test_refuses_existing_targets_wrong_household_and_whole_database(self):
         with self.client(self.live) as owner:

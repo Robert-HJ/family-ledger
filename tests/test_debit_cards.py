@@ -70,10 +70,15 @@ class DebitCardTests(unittest.TestCase):
         # The original submission is replayed even after the link has changed.
         self.assertEqual(self.assert_status(self.record("purchase"), 201), purchase)
         self.assert_status(self.setting(self.first_bank, "credit_card"), 409)
-        self.assert_status(self.owner.patch(f"/api/entries/{purchase['id']}", json={
-            "account": self.card, "amount_krw": 40000,
-        }), 200)
-        self.assert_status(self.owner.patch(f"/api/entries/{legacy['id']}", json={"memo": "이전 기록"}), 200)
+        purchase_url = f"/api/entries/{purchase['id']}"
+        purchase = self.assert_status(self.owner.patch(
+            purchase_url, headers={"If-Match": f'"{purchase["revision"]}"'},
+            json={"account": self.card, "amount_krw": 40000},
+        ), 200)
+        self.assert_status(self.owner.patch(
+            f"/api/entries/{legacy['id']}", headers={"If-Match": f'"{legacy["revision"]}"'},
+            json={"memo": "이전 기록"},
+        ), 200)
         self.assert_status(self.record("new-purchase", date="2026-12-01", amount=20000), 201)
 
         refund = self.assert_status(self.record("linked-refund", kind="refund", date="2026-12-02",
@@ -81,9 +86,10 @@ class DebitCardTests(unittest.TestCase):
         self.assertEqual(refund["account"], self.card)
         self.assertEqual(self.amounts("2026-11-30"), (160000, 100000, -7000))
         self.assertEqual(self.amounts(), (170000, 80000, -7000))
-        self.assert_status(self.owner.patch(f"/api/entries/{refund['id']}", json={
-            "original_entry_id": legacy["id"], "amount_krw": 3000,
-        }), 200)
+        self.assert_status(self.owner.patch(
+            f"/api/entries/{refund['id']}", headers={"If-Match": f'"{refund["revision"]}"'},
+            json={"original_entry_id": legacy["id"], "amount_krw": 3000},
+        ), 200)
         self.assertEqual(self.amounts(), (160000, 80000, -4000))
         self.assert_status(self.record("standalone-refund", kind="refund", date="2026-12-03", amount=1000), 201)
 
@@ -96,9 +102,12 @@ class DebitCardTests(unittest.TestCase):
         self.assertEqual(self.amounts(), (160000, 81000, -4000))
         self.assertEqual(self.assert_status(self.owner.get("/api/summary?month=2026-12"), 200)["net_expense_krw"], 16000)
 
-        self.assert_status(self.owner.patch(f"/api/entries/{purchase['id']}", json={"account": self.second_bank}), 200)
+        purchase = self.assert_status(self.owner.patch(
+            purchase_url, headers={"If-Match": f'"{purchase["revision"]}"'},
+            json={"account": self.second_bank},
+        ), 200)
         self.assertEqual(self.amounts(), (200000, 41000, -4000))
-        self.assert_status(self.owner.delete(f"/api/entries/{purchase['id']}"), 204)
+        self.assert_status(self.owner.delete(purchase_url, headers={"If-Match": f'"{purchase["revision"]}"'}), 204)
         self.assertEqual(self.amounts(), (200000, 81000, -4000))
         self.assert_status(self.record("purchase"), 410)
 

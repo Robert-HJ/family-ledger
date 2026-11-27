@@ -12,7 +12,7 @@ from threading import Lock
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -86,10 +86,14 @@ def month_rows(db, household_id, month):
     ).fetchall()
 
 
-def authored_entry(db, user, entry_id):
+def entry_to_change(db, user, entry_id, if_match):
     record = public_entry(db, user["household_id"], entry_id, include_debit_bank=True)
     if record["author_id"] != user["id"]:
         raise HTTPException(403, "작성자만 거래를 수정하거나 삭제할 수 있습니다.")
+    if if_match is None:
+        raise HTTPException(428, "거래 목록을 새로고침하거나 앱을 업데이트한 뒤 거래를 다시 열어 주세요.")
+    if if_match != [f'"{record["revision"]}"']:
+        raise HTTPException(412, "거래 내용이 바뀌었습니다. 최신 거래 내용을 다시 열어 확인해 주세요.")
     return record
 
 
@@ -185,16 +189,23 @@ def create_app(db_path=None, *, extra_routers=()):
         with db:
             return insert_entry(db, user, payload.client_id, fields)
 
-    @app.patch("/api/entries/{entry_id}")
+    @app.get("/api/entries/{entry_id}")
+    def get_entry(entry_id: str, user=Depends(current_user), db=Depends(connection)):
+        return public_entry(db, user["household_id"], entry_id)
+
+    @app.patch("/api/entries/{entry_id}", dependencies=[Depends(current_user)])
     def patch_entry(
-        entry_id: str, payload: EntryChanges, user=Depends(current_user), db=Depends(connection)
+        entry_id: str, payload: EntryChanges, request: Request,
+        if_match: Annotated[list[str] | None, Header()] = None, db=Depends(connection),
     ):
         changes = payload.model_dump(exclude_unset=True)
-        if not changes:
-            raise HTTPException(422, "변경할 값을 입력하세요.")
         with db:
             db.execute("BEGIN IMMEDIATE")
-            current = authored_entry(db, user, entry_id)
+            # The session may have been revoked while this request waited for the write lock.
+            user = current_user(request, db)
+            current = entry_to_change(db, user, entry_id, if_match)
+            if not changes:
+                raise HTTPException(422, "변경할 값을 입력하세요.")
             data = {key: current[key] for key in (*ENTRY_FIELDS, *DETAIL_FIELDS)}
             try:
                 updated = DetailedEntryFields.model_validate(data | changes).model_dump(mode="json")
@@ -213,11 +224,15 @@ def create_app(db_path=None, *, extra_routers=()):
             save_entry_details(db, entry_id, user["id"], updated)
             return public_entry(db, user["household_id"], entry_id)
 
-    @app.delete("/api/entries/{entry_id}", status_code=204)
-    def delete_entry(entry_id: str, user=Depends(current_user), db=Depends(connection)):
+    @app.delete("/api/entries/{entry_id}", status_code=204, dependencies=[Depends(current_user)])
+    def delete_entry(
+        entry_id: str, request: Request,
+        if_match: Annotated[list[str] | None, Header()] = None, db=Depends(connection),
+    ):
         with db:
             db.execute("BEGIN IMMEDIATE")
-            authored_entry(db, user, entry_id)
+            user = current_user(request, db)
+            entry_to_change(db, user, entry_id, if_match)
             db.execute(
                 "UPDATE entries SET deleted=1 WHERE id=? AND household_id=? AND author_id=?",
                 (entry_id, user["household_id"], user["id"]),

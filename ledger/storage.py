@@ -110,6 +110,7 @@ ENTRY_FIELDS = (
     "memo",
 )
 DETAIL_FIELDS = ("payer_id", "merchant", "tags", "original_entry_id")
+ENTRY_REVISION_FIELDS = ("id", *ENTRY_FIELDS, *DETAIL_FIELDS, "debit_bank_account")
 LINKED_REFUND_CONFLICT = "linked_refunds_prevent_entry_change"
 PUBLIC_ENTRY = """
   SELECT e.id,e.transaction_date,e.recorded_at,e.kind,e.amount_krw,e.category,e.account,e.counter_account,
@@ -197,6 +198,10 @@ def public_entry(db, household_id, entry_id, *, include_debit_bank=False):
 def entry_json(row, *, include_debit_bank=False):
     entry = dict(row)
     entry["tags"] = json.loads(entry["tags"])
+    # Fingerprint the saved values, including the hidden balance account.
+    values = [entry[field] for field in ENTRY_REVISION_FIELDS]
+    encoded = json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    entry["revision"] = hashlib.sha256(encoded).hexdigest()
     if not include_debit_bank:
         entry.pop("debit_bank_account", None)
     return entry

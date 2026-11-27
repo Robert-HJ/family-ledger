@@ -188,9 +188,11 @@ class ServerTests(unittest.TestCase):
         self.assertLessEqual(before - timedelta(milliseconds=1), datetime.fromisoformat(timestamp))
         self.assertLessEqual(datetime.fromisoformat(timestamp), after)
         entry_url = "/api/entries/" + created["id"]
+        headers = {"If-Match": f'"{created["revision"]}"'}
         self.assertEqual(self.owner.post("/api/entries", json=original | {"recorded_at": timestamp}).status_code, 422)
-        self.assertEqual(self.owner.patch(entry_url, json={"recorded_at": None}).status_code, 422)
-        edited = self.owner.patch(entry_url, json={"transaction_date": "2000-02-01"}).raise_for_status().json()
+        self.assertEqual(self.owner.patch(entry_url, headers=headers, json={"recorded_at": None}).status_code, 422)
+        edited = self.owner.patch(entry_url, headers=headers,
+                                  json={"transaction_date": "2000-02-01"}).raise_for_status().json()
         self.assertEqual(edited["recorded_at"], timestamp)
         replayed = self.owner.post("/api/entries", json=original).raise_for_status().json()
         self.assertEqual(replayed, edited)
@@ -210,7 +212,8 @@ class ServerTests(unittest.TestCase):
         replayed = reopened.post("/api/entries", json=original).raise_for_status().json()
         self.assertEqual(replayed["id"], previous["id"])
         self.assertIsNone(replayed["recorded_at"])
-        edited = reopened.patch("/api/entries/" + previous["id"], json={"memo": "이전 거래"})
+        edited = reopened.patch("/api/entries/" + previous["id"], headers={"If-Match": f'"{replayed["revision"]}"'},
+                                json={"memo": "이전 거래"})
         self.assertIsNone(edited.raise_for_status().json()["recorded_at"])
         new = reopened.post("/api/entries", json=original | {"client_id": "new-after-upgrade"})
         self.assertIsNotNone(new.raise_for_status().json()["recorded_at"])
@@ -240,9 +243,11 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(outsider.patch(url, json={"amount_krw": 10}).status_code, 404)
         self.assertEqual(outsider.delete(url).status_code, 404)
         self.assertEqual(outsider.get("/api/entries?month=2026-11").json(), [])
-        self.assertEqual(self.owner.patch(url, json={"amount_krw": 10}).json()["amount_krw"], 10)
+        edited = self.owner.patch(url, headers={"If-Match": f'"{rec["revision"]}"'},
+                                  json={"amount_krw": 10}).raise_for_status().json()
+        self.assertEqual(edited["amount_krw"], 10)
         self.assertEqual(self.owner.get("/api/summary?month=2026-11").json()["net_expense_krw"], 10)
-        self.assertTrue(self.owner.delete(url).is_success)
+        self.assertTrue(self.owner.delete(url, headers={"If-Match": f'"{edited["revision"]}"'}).is_success)
         self.assertEqual(self.owner.get("/api/entries?month=2026-11").json(), [])
         self.assertEqual(self.owner.post("/api/entries", json=self.entry()).status_code, 410)
 

@@ -41,7 +41,8 @@ class ExportDetailsTests(unittest.TestCase):
         }
         self.add(outsider, expense | {"merchant": "다른가구거래처"})
         deleted = self.add(self.owner, expense | {"merchant": "삭제된거래처"})
-        self.owner.delete("/api/entries/" + deleted["id"]).raise_for_status()
+        self.owner.delete("/api/entries/" + deleted["id"],
+                          headers={"If-Match": f'"{deleted["revision"]}"'}).raise_for_status()
         self.owner.delete("/api/members/" + payer).raise_for_status()
 
     def account(self, email, name, **extra):
@@ -60,7 +61,8 @@ class ExportDetailsTests(unittest.TestCase):
 
     def test_non_xml_text_does_not_prevent_exporting_the_household(self):
         raw = "가상" + chr(1) + "시장"
-        self.owner.patch("/api/entries/" + self.purchase["id"], json={"merchant": raw}).raise_for_status()
+        self.owner.patch("/api/entries/" + self.purchase["id"], headers={"If-Match": f'"{self.purchase["revision"]}"'},
+                         json={"merchant": raw}).raise_for_status()
         csv_response = self.owner.get("/api/exchange/export.csv").raise_for_status()
         row = next(csv.DictReader(StringIO(csv_response.content.decode("utf-8-sig"))))
         self.assertEqual(row["거래처"], "가상�시장")
