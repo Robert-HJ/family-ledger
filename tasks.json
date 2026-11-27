@@ -204,23 +204,23 @@
   {
     "id": "category_rollup",
     "title": "장부·월 예산에서 같은 대분류의 식비 대조",
-    "state": "active",
+    "state": "done",
     "needs": [
       "month_end_web",
       "month_end_ios"
     ],
     "acceptance": "직접 식비와 등록한 장보기·외식 및 부분 환불을 한 번씩 합산한다. 대분류 소계가 예산 사용액과 일치하고, 웹·Swift 양쪽에서 소분류와 결제수단으로 좁힌 결과를 표시 거래와 대조한다. 이름 변경·보관·다른 가구·미등록 분류도 확인한다. 새 거래에서 가구에 등록된 현재 분류를 선택하고 직접 입력도 할 수 있다.",
-    "checkpoint": "서버의 거래 분류 경로 조회, 웹·iPhone 대분류/소분류 상세와 신규 입력 분류 선택을 구현 중이다. tests/test_server.py, tests/browser/category_hierarchy_smoke.py, ios/Tests에서 금액·이름 변경·보관·격리 및 첫 사용을 확인한다."
+    "evidence": "611c732 새 체크아웃에서 Python·Chromium·Swift 통과. 대분류 49,000원 = 직접 9,000원 + 장보기 33,000원 + 외식 7,000원, 예산과 일치. 장보기 카드 순지출 29,000원에 6,000원 환불 포함. 월 경계·이름 변경·보관·가구 격리와 이전 서버도 확인했다. 독립 리뷰로 분류 변경 직후 보이던 잘못된 0원과 오래된 입력 후보를 재현하고 수정했다."
   },
   {
     "id": "swift_verification",
     "title": "재개한 담당도 Swift 실서버 검증을 같은 명령으로 실행",
-    "state": "active",
+    "state": "done",
     "needs": [
       "resume_work"
     ],
     "acceptance": "빈 체크아웃과 일회용 DB에서 Swift 패키지·서버 통합 검사를 실행하고 커밋과 성공·실패를 후보 JSON에 남긴다. Apple SDK 검사 여부는 별도 표시한다.",
-    "checkpoint": "tools/verify_candidate.py --swift와 저장소 내부의 테스트 서버 구동 방법을 구현 중이다. 이전 /tmp 도우미 파일이 없는 새 복제본에서 검증한다."
+    "evidence": "f9c6d7a 및 611c732. 임시 도우미 없이 --swift로 빈 체크아웃에서 Swift 28개(로컬 서버 연동 6개 포함)를 실행했고 docs/verification/611c732.json에 저장했다. 도구가 없는 실패 경로와 신호 중단 결과 보존도 검사했다."
   },
   {
     "id": "preview_revision",
@@ -235,7 +235,7 @@
   {
     "id": "parity_review",
     "title": "제품 인수 시나리오와 실제 검증 결과 최종 대조",
-    "state": "ready",
+    "state": "done",
     "needs": [
       "resume_work",
       "month_end_web",
@@ -248,7 +248,8 @@
       "debit_link",
       "category_rollup"
     ],
-    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다."
+    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다.",
+    "evidence": "611c732 독립 리뷰. 웹 분류와 예산, Swift 서버 연동, 이름 변경·보관 후 직접 입력 및 소분류·부분 환불을 재검증했다. Python 105개, Chromium 8개, Swift 28개, DB 버전 1→4 및 로컬 HTTPS 리허설 통과. Apple SDK, 기기 설치와 운영 배포는 개별 대기로 유지한다."
   },
   {
     "id": "web_deploy",
