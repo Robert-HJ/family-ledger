@@ -66,7 +66,7 @@ function showAuth() {
 }
 function resetSession() {
   state.session++; state.fetchId++; state.me = null; state.entries = []; state.categories = []; state.members = [];
-  state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; state.filterDate = ""; state.filterCategory = "";
+  state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; clearFocus();
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
   monthRequest = null; entryOpener = null;
   resetForegroundRefresh();
@@ -146,7 +146,11 @@ $("current-month").addEventListener("click", () => changeMonth(today().slice(0, 
 $("refresh").addEventListener("click", () => {
   if (monthRequest?.month !== state.month) loadMonth();
 });
-function clearFocus() { state.filterDate = ""; state.filterCategory = ""; }
+function clearFocus() {
+  state.filterDate = "";
+  state.filterCategory = "";
+  $("account-filter").length = 1;
+}
 async function loadMonth({quiet = false} = {}) {
   const request = {id: ++state.fetchId, month: state.month};
   monthRequest = request;
@@ -213,8 +217,18 @@ function setView(view) {
 for (const node of document.querySelectorAll("[data-view]")) node.addEventListener("click", () => setView(node.dataset.view));
 function renderViews(loading) {
   const list = state.view === "list" || (state.view === "calendar" && Boolean(state.filterDate));
+  const focus = state.filterDate || state.filterCategory;
+  const category = state.view === "list" ? state.filterCategory : "";
   shown("ledger-list", list);
   shown("list-filters", state.view === "list");
+  shown("date-filter", state.view === "list" && Boolean(focus));
+  shown("category-review", Boolean(category));
+  if (focus) text("clear-date", `${state.filterDate ? dateTitle(state.filterDate) : focus} ×`);
+  if (category) {
+    $("account-filter").disabled = loading;
+    if (loading) text("category-subtotal", "—");
+    else updateCategoryAccounts(category);
+  }
   if (loading) {
     for (const key of ["entry-list", "calendar-grid", "category-list"]) text(key, "불러오는 중…");
   } else {
@@ -261,18 +275,35 @@ function entryRow(item) {
   }
   return row;
 }
+const isExpense = item => item.kind === "expense" || item.kind === "refund";
+const expenseChange = item => item.kind === "refund" ? -item.amount_krw : item.amount_krw;
+const categoryName = item => item.category || "기타";
+const belongsToCategory = (item, category) => isExpense(item) && categoryName(item) === category;
+
+function updateCategoryAccounts(category) {
+  const select = $("account-filter");
+  const selected = select.value;
+  const accounts = new Set(state.entries.filter(item => belongsToCategory(item, category)).map(item => item.account));
+  if (selected) accounts.add(selected);
+  select.length = 1;
+  for (const name of [...accounts].sort((a, b) => a.localeCompare(b, "ko"))) {
+    const option = el("option", name); option.value = name; select.append(option);
+  }
+  select.value = selected;
+}
 function renderList() {
   const root = $("entry-list"); root.replaceChildren();
   const kind = $("kind-filter").value, needle = $("search").value.trim().toLocaleLowerCase();
+  const account = state.filterCategory ? $("account-filter").value : "";
   const focus = state.filterDate || state.filterCategory;
-  shown("date-filter", state.view === "list" && Boolean(focus));
-  if (focus) text("clear-date", `${state.filterDate ? dateTitle(state.filterDate) : focus} ×`);
   const filtered = state.entries.filter(item => (!kind || item.kind === kind)
     && (!state.filterDate || state.filterDate === item.transaction_date)
-    && (!state.filterCategory || ((item.kind === "expense" || item.kind === "refund") && item.category === state.filterCategory))
+    && (!state.filterCategory || belongsToCategory(item, state.filterCategory))
+    && (!account || item.account === account)
     && (!needle || [item.category, item.account, item.counter_account, item.memo, item.author_name, item.amount_krw,
       item.merchant, item.payer_name, ...(item.tags ?? []).map(tag => `#${tag}`)
     ].some(value => String(value ?? "").toLocaleLowerCase().includes(needle))));
+  if (state.filterCategory) text("category-subtotal", won(filtered.reduce((sum, item) => sum + expenseChange(item), 0)));
   if (!filtered.length) {
     root.append(empty(state.filterDate ? "이날 기록한 거래가 없습니다."
       : focus || kind || needle ? "조건에 맞는 거래가 없습니다." : "이번 달에 기록한 거래가 없습니다."));
@@ -287,9 +318,13 @@ function renderList() {
   }
 }
 $("search").addEventListener("input",renderList); $("kind-filter").addEventListener("change",renderList);
-$("clear-date").addEventListener("click",() => { clearFocus(); renderViews(false); });
+$("account-filter").addEventListener("change", renderList);
+$("clear-date").addEventListener("click", () => {
+  clearFocus(); renderViews(false); document.querySelector('[data-view="list"]').focus();
+});
 function focusCategory(category) {
-  state.filterDate = ""; state.filterCategory = category; $("kind-filter").value = ""; $("search").value = ""; setView("list");
+  clearFocus(); state.filterCategory = category; $("kind-filter").value = ""; $("search").value = ""; setView("list");
+  $("account-filter").focus();
 }
 function chooseCalendarDate(date) {
   state.filterDate = date === state.filterDate ? "" : date;
@@ -337,9 +372,9 @@ function renderCategories() {
   const root = $("category-list"); root.replaceChildren();
   const totals = new Map();
   for (const item of state.entries) {
-    if (item.kind !== "expense" && item.kind !== "refund") continue;
-    const name = item.category || "기타";
-    totals.set(name,(totals.get(name) || 0) + (item.kind==="expense" ? item.amount_krw : -item.amount_krw));
+    if (!isExpense(item)) continue;
+    const name = categoryName(item);
+    totals.set(name, (totals.get(name) || 0) + expenseChange(item));
   }
   if (!totals.size) { root.append(empty("집계할 지출이 없습니다.")); return; }
   const max = Math.max(1,...[...totals.values()].map(v=>Math.abs(v)));

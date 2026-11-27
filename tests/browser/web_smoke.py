@@ -350,6 +350,78 @@ def verify_accounts(page, phone):
     expect(phone.locator("#auth-submit")).to_be_visible()
 
 
+def seed_category_detail(page, base):
+    def add(client_id, date, kind, amount, **details):
+        response = page.request.post(base + "/api/entries", data={
+            "client_id": client_id, "transaction_date": date, "kind": kind, "amount_krw": amount, **details,
+        })
+        assert response.status == 201, response.text()
+        return response.json()["id"]
+
+    purchase = add("month-end-purchase", "2025-11-29", "expense", 35000,
+                   category="식비", account="생활비 카드", memo="장보기")
+    add("month-end-second", "2025-11-30", "expense", 28000,
+        category="식비", account="생활비 카드", memo="마트")
+    add("month-end-other-account", "2025-11-30", "expense", 7000,
+        category="식비", account="현금", memo="생활비 카드 대신 현금")
+    add("month-end-refund", "2025-11-30", "refund", 3000, original_entry_id=purchase, memo="당월 부분 환불")
+    add("month-end-other-category", "2025-11-30", "expense", 5000,
+        category="교통", account="생활비 카드", memo="택시")
+    add("month-end-card-payment", "2025-11-30", "card_payment", 63000,
+        account="생활비 통장", counter_account="생활비 카드")
+    add("month-end-later-refund", "2025-12-02", "refund", 10000, original_entry_id=purchase, memo="익월 부분 환불")
+
+
+def verify_category_detail(page, phone, base):
+    seed_category_detail(page, base)
+    for client, activate in ((page, "click"), (phone, "tap")):
+        client.locator("#month").fill("2025-11")
+        expect(client.locator("#out-total")).to_have_text("72,000원")
+        expect(client.locator("#transfer-total")).to_have_text("63,000원")
+        getattr(client.get_by_role("button", name="분류별", exact=True), activate)()
+        getattr(client.get_by_role("button", name="식비 67,000원"), activate)()
+        entries = client.locator("#entry-list .entry-row")
+        subtotal = client.locator("#category-subtotal")
+        account = client.get_by_role("combobox", name="결제수단", exact=True)
+        expect(account).to_be_focused()
+        expect(account).to_have_value("")
+        expect(subtotal).to_have_text("67,000원")
+        expect(entries).to_have_count(4)
+        account.select_option("생활비 카드")
+        expect(subtotal).to_have_text("60,000원")
+        expect(entries).to_have_count(3)
+        expect(entries.filter(has_text="당월 부분 환불")).to_be_visible()
+        expect(entries.filter(has_text="생활비 카드 대신 현금")).to_have_count(0)
+        client.get_by_role("searchbox", name="거래 검색").fill("마트")
+        expect(subtotal).to_have_text("28,000원")
+        expect(entries).to_have_count(1)
+        client.get_by_role("searchbox", name="거래 검색").fill("없는 기록")
+        expect(subtotal).to_have_text("0원")
+        expect(entries).to_have_count(0)
+        client.get_by_role("searchbox", name="거래 검색").clear()
+        account.select_option("현금")
+        expect(subtotal).to_have_text("7,000원")
+        expect(entries).to_have_count(1)
+        assert client.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+
+        client.locator("#next-month").click()
+        expect(client.locator("#period")).to_have_text("2025년 12월")
+        expect(client.locator("#out-total")).to_have_text("-10,000원")
+        expect(account).not_to_be_visible()
+        getattr(client.get_by_role("button", name="분류별", exact=True), activate)()
+        getattr(client.get_by_role("button", name="식비 -10,000원"), activate)()
+        expect(account).to_have_value("")
+        expect(account.locator("option")).to_have_text(["모든 결제수단", "생활비 카드"])
+        account.select_option("생활비 카드")
+        expect(subtotal).to_have_text("-10,000원")
+        expect(entries).to_have_count(1)
+        expect(entries.first).to_contain_text("익월 부분 환불")
+        client.locator("#clear-date").click()
+        expect(account).not_to_be_visible()
+        client.locator("#current-month").click()
+        expect(client.locator("#out-total")).to_have_text("30,000원")
+
+
 def verify(base):
     with sync_playwright() as playwright:
         config = {"headless": True}
@@ -430,6 +502,7 @@ def verify(base):
             phone.get_by_label("비밀번호", exact=True).fill("Test-only-password")
             phone.locator("#auth-submit").click()
             expect(phone.locator("#out-total")).to_have_text("30,000원")
+            verify_category_detail(page, phone, base)
             page.locator("#tools-nav").click()
             expect(page.get_by_role("heading", name="엑셀 가져오기")).to_be_visible()
             verify_exchange(page, phone)

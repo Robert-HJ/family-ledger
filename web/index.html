@@ -81,6 +81,12 @@
             <select id="kind-filter" aria-label="거래 종류 선택"><option value="">모든 거래</option><option value="expense">지출</option><option value="income">수입</option><option value="refund">환불</option><option value="transfer">이체</option><option value="card_payment">카드대금 납부</option></select>
           </div>
           <div id="date-filter" hidden><button class="chip" id="clear-date" type="button"></button></div>
+          <div class="category-review" id="category-review" hidden>
+            <label class="category-account" for="account-filter">결제수단
+              <select id="account-filter"><option value="">모든 결제수단</option></select>
+            </label>
+            <div class="category-subtotal" role="status"><span>순지출 소계</span><strong id="category-subtotal">—</strong></div>
+          </div>
           <div id="entry-list"></div>
         </section>
         <section id="category-area" aria-label="분류별 순지출" hidden>
