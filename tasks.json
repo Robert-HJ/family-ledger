@@ -225,12 +225,12 @@
   {
     "id": "preview_revision",
     "title": "중간 결과의 화면과 서버를 같은 커밋으로 실행",
-    "state": "active",
+    "state": "done",
     "needs": [
       "resume_work"
     ],
     "acceptance": "확인할 커밋에서 웹과 API를 함께 실행한다. 새 커밋이 생겨도 실행 중인 미리보기 파일은 같은 버전을 유지하고, 다시 실행하면 가상 장부를 보존한다.",
-    "checkpoint": "구버전의 서버가 현재 작업 폴더의 새 화면을 읽고 있었다(3000번 포트 /openapi.json의 거래 조회 인자는 month만 표시). tools/preview.py에서 선택한 스냅숏과 전용 sample.sqlite3로 실행하고, 새 복제본의 독립 포트에서 확인한다."
+    "evidence": "c37feae. 두 커밋의 HTML과 실제 API를 독립적으로 대조하고 재기동 후 가상 거래 2,700원의 ID·금액이 유지됨을 확인했다. 이전 스냅숏을 변경하고 같은 커밋을 다시 실행해도 Git의 원본으로 복구됐다. 3000번 미리보기의 웹 파일 세 개, API와 실행 커밋도 재조회했다. docs/verification/c37feae.json"
   },
   {
     "id": "parity_review",
