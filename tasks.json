@@ -497,10 +497,29 @@
     ],
     "state": "active",
     "acceptance": "원본 거래는 사용하지 않는다. 가상 거래 3,000행의 공식 형식을 실제 웹 화면에서 선택하고 두 달의 기대 금액, 다른 구성원, 새 브라우저 재시도와 이관 되돌리기를 확인한다. 별도 입력한 기존 거래를 보존한다.",
-    "checkpoint": "tests/browser/excel_formats_smoke.py의 소규모 검사를 확인했다. 실제 브라우저와 임시 서버에서 지원 상한의 전체 이관·재시도·되돌리기가 검증되지 않아 합성 사례를 실행한다.",
+    "checkpoint": "work/large-workbook에서 tests/browser/max_workbook_smoke.py의 미커밋 변경과 담당을 확인한다. python3 tests/browser/max_workbook_smoke.py로 실제 브라우저·임시 원장의 지원 상한 이관과 되돌리기를 검증한다.",
     "assignments": [
       {
         "role": "브라우저를 사용한 대용량 이관과 복구 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "branch": "work/large-workbook"
+  },
+  {
+    "id": "resume_task_worktree",
+    "title": "개발 담당이 종료됐을 때 별도 작업 폴더에서 마지막 변경 찾기",
+    "state": "active",
+    "needs": [
+      "resume_work"
+    ],
+    "branch": "work/recover-worktree",
+    "acceptance": "새 점검 프로세스가 활성 작업에 명시된 Git 브랜치의 마지막 커밋과 실제 작업 폴더의 미커밋 변경 유무를 확인한다. 경과 시간만으로 작업자 생존 여부를 판단하지 않는다.",
+    "checkpoint": "현재 watch_progress.py는 main의 커밋과 문서 체크포인트만 보고해 별도 브랜치의 코드를 놓친다. tools/watch_progress.py와 tests/test_watch_progress.py에서 새 프로세스로 재현한다.",
+    "assignments": [
+      {
+        "role": "재개 지점 관측 및 재시작 검증",
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
       }
