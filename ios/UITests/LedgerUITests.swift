@@ -200,7 +200,9 @@ final class LedgerUITests: XCTestCase {
         continueAfterFailure = false
         let origin = "http://127.0.0.1:8194"
         let password = "fixture-ui-password"
-        let author = URLSession(configuration: .ephemeral)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieAcceptPolicy = .always
+        let author = URLSession(configuration: configuration)
         defer { author.invalidateAndCancel() }
         let readerEmail = "refresh-reader@ledger-ui.example"
         let reader = try await fixtureRequest(author, origin, "auth/login", method: "POST", fields: [
@@ -293,7 +295,8 @@ final class LedgerUITests: XCTestCase {
 
     private func fixtureRequest(_ session: URLSession, _ origin: String, _ path: String, method: String,
                                 fields: [String: Any] = [:], revision: String? = nil) async throws -> [String: Any] {
-        var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/" + path)))
+        let url = try XCTUnwrap(URL(string: origin + "/api/" + path))
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(origin, forHTTPHeaderField: "Origin")
         if let revision { request.setValue("\"\(revision)\"", forHTTPHeaderField: "If-Match") }
@@ -302,8 +305,14 @@ final class LedgerUITests: XCTestCase {
             request.httpBody = try JSONSerialization.data(withJSONObject: fields)
         }
         let (data, response) = try await session.data(for: request)
-        let status = try XCTUnwrap(response as? HTTPURLResponse).statusCode
+        let http = try XCTUnwrap(response as? HTTPURLResponse)
+        let status = http.statusCode
         XCTAssertTrue((200..<300).contains(status), "\(method) /api/\(path) returned \(status)")
+        if let header = http.value(forHTTPHeaderField: "Set-Cookie"),
+           let storage = session.configuration.httpCookieStorage {
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url)
+            storage.setCookies(cookies, for: url, mainDocumentURL: nil)
+        }
         if status == 204 { return [:] }
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
