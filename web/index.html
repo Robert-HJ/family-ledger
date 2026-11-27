@@ -162,9 +162,10 @@
 
   <dialog id="entry-dialog" aria-labelledby="dialog-title">
     <form id="entry-form" autocomplete="off">
-      <div class="dialog-head"><h2 id="dialog-title">거래 입력</h2><button class="close" id="close-dialog" type="button" aria-label="닫기">×</button></div>
+      <div class="dialog-head"><h2 id="dialog-title" tabindex="-1">거래 입력</h2><button class="close" id="close-dialog" type="button" aria-label="닫기">×</button></div>
       <p id="entry-visibility" class="scope-visibility"></p>
-      <p id="entry-link" class="link-note" hidden></p>
+      <p id="entry-link" class="link-note" role="status" hidden></p>
+      <button id="entry-original" class="secondary link-note" type="button" aria-describedby="entry-link" hidden>원거래 보기</button>
       <details class="entry-extra" id="entry-presets" hidden>
         <summary>자주 쓰는 거래 불러오기</summary>
         <select class="preset-picker" id="preset-picker" aria-label="자주 쓰는 거래 선택" disabled></select>

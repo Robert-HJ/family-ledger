@@ -81,7 +81,7 @@ struct LedgerMonthCloseView: View {
             if phase == .active { Task { await refresh() } }
         }
         .sheet(item: $editing) { entry in
-            let source = report?.month.entries.first { $0.id == entry.originalEntryId }
+            let source = store.isActive(client) ? report?.month.originalExpense(for: entry) : nil
             EntryEditor(client: client, user: user, entry: entry, draft: EntryDraft(entry: entry), refundSource: source) { _ in
                 onEntryChanged()
                 Task { await refresh() }
@@ -171,7 +171,7 @@ struct LedgerMonthCloseView: View {
             let entry = report?.month.entries.first { $0.id == id }
             Form {
                 if let entry {
-                    LedgerEntryDetailSections(entry: entry)
+                    LedgerEntryDetailSections(client: client, entry: entry)
                 } else {
                     Text("이 달에 표시되지 않는 거래예요.")
                 }

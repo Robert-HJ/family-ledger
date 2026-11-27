@@ -572,8 +572,8 @@ final class ServerIntegrationTests: XCTestCase {
         let invite = try await owner.invite()
         let memberProfile = try await member.register(email: "member-\(suffix)@example.test", password: password,
                                                       name: "두리", household: "", invite: invite)
-        _ = try await outsider.register(email: "outsider-\(suffix)@example.test", password: password,
-                                        name: "보람", household: "별도 장부", invite: "")
+        let outsiderProfile = try await outsider.register(email: "outsider-\(suffix)@example.test", password: password,
+                                                          name: "보람", household: "별도 장부", invite: "")
 
         let purchaseDate = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
         var purchase = EntryDraft(date: purchaseDate)
@@ -628,6 +628,23 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(recorded.authorId, memberProfile.id)
         XCTAssertEqual(recorded.payerId, ownerProfile.id)
 
+        let ownerShared = owner.scoped(to: ownerProfile)
+        let memberShared = member.scoped(to: memberProfile)
+        for familyClient in [ownerShared, memberShared] {
+            let source = try await familyClient.originalExpense(for: recorded)
+            XCTAssertEqual(source.id, original.id)
+            XCTAssertEqual(source.transactionDate, "2026-11-30")
+            XCTAssertEqual(source.title, "동네 마트")
+            XCTAssertEqual(source.merchant, "동네 마트")
+            XCTAssertEqual(source.amountKrw, 10_000)
+        }
+        do {
+            _ = try await outsider.scoped(to: outsiderProfile).originalExpense(for: recorded)
+            XCTFail("An unrelated household read the refund's source.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 404)
+        }
+
         var edited = EntryDraft(entry: recorded)
         edited.merchant = ""
         edited.tagsText = "반품"
@@ -663,6 +680,20 @@ final class ServerIntegrationTests: XCTestCase {
         let cardRefunds = decemberCategory.selection(account: original.account)
         XCTAssertEqual(cardRefunds.entries.map(\.id), [recorded.id])
         XCTAssertEqual(cardRefunds.netExpenseKrw, Decimal(december.netExpenseKrw))
+
+        let personalProfile = try await ownerShared.switchLedger(to: .personal)
+        do {
+            _ = try await ownerShared.originalExpense(for: recorded)
+            XCTFail("A stale shared-ledger request resolved a refund after the ledger switched.")
+        } catch let failure as HTTPFailure {
+            XCTAssertTrue(failure.ledgerContextChanged)
+        }
+        do {
+            _ = try await owner.scoped(to: personalProfile).originalExpense(for: recorded)
+            XCTFail("The personal ledger read a shared refund's source.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 404)
+        }
     }
 
     func testNativeClientReadsHouseholdAssetsMonthCloseAndBudgetsAndReusesPreset() async throws {

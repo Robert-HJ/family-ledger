@@ -184,7 +184,7 @@ struct LedgerHomeView: View {
             case .family:
                 FamilyView(client: client, user: user)
             case .entryDetail(let id):
-                LedgerEntryDetails(entryID: id, scope: loadScope, loaded: $loaded)
+                LedgerEntryDetails(client: client, entryID: id, scope: loadScope, loaded: $loaded)
             case .favorite(let entry):
                 let scope = user.sessionScope(server: client.address.url)
                 let suggestedName = favoriteSaves.pendingName(for: entry, scope: scope)
@@ -525,8 +525,8 @@ struct LedgerHomeView: View {
         return HStack(spacing: 4) {
             if entry.authorId == user.id {
                 Button {
-                    let original = monthEntries.first { $0.id == entry.originalEntryId }
-                    editing = EntrySelection(editing: entry, refundSource: original)
+                    let source = store.isActive(client) ? activeSnapshot?.originalExpense(for: entry) : nil
+                    editing = EntrySelection(editing: entry, refundSource: source)
                 } label: {
                     row(entry)
                 }
@@ -664,6 +664,7 @@ struct LedgerHomeView: View {
 
 private struct LedgerEntryDetails: View {
     @Environment(\.dismiss) private var dismiss
+    let client: LedgerAPI
     let entryID: String
     let scope: LedgerMonthLoadScope
     @Binding var loaded: (scope: LedgerMonthLoadScope, snapshot: LedgerMonthSnapshot)?
@@ -677,7 +678,7 @@ private struct LedgerEntryDetails: View {
         NavigationStack {
             Form {
                 if let entry {
-                    LedgerEntryDetailSections(entry: entry)
+                    LedgerEntryDetailSections(client: client, entry: entry)
                 } else {
                     Text("이 달에 표시되지 않는 거래예요.")
                 }
@@ -694,6 +695,7 @@ private struct LedgerEntryDetails: View {
 }
 
 struct LedgerEntryDetailSections: View {
+    let client: LedgerAPI
     let entry: LedgerEntry
 
     var body: some View {
@@ -714,8 +716,8 @@ struct LedgerEntryDetailSections: View {
                 detail("분류", value: entry.category)
             }
         }
-        if entry.originalEntryId != nil {
-            Section("원거래") { Text("연결된 지출") }
+        if entry.kind == .refund, entry.originalEntryId != nil {
+            LedgerRefundOriginSection(client: client, refund: entry)
         }
         Section {
             if let merchant = entry.merchant, !merchant.isEmpty {
@@ -739,6 +741,90 @@ struct LedgerEntryDetailSections: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(value))
+    }
+}
+
+struct LedgerRefundOriginSection: View {
+    let client: LedgerAPI
+    let refund: LedgerEntry
+    @State private var showingOriginal = false
+
+    var body: some View {
+        Section("원거래") {
+            Button {
+                showingOriginal = true
+            } label: {
+                Label("원거래 보기", systemImage: "arrow.up.right")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("entry.refund-origin.open")
+        }
+        .sheet(isPresented: $showingOriginal) {
+            LedgerRefundOriginView(client: client, refund: refund)
+                .id(refund.originalEntryId)
+        }
+    }
+}
+
+private struct LedgerRefundOriginView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: LedgerStore
+    let client: LedgerAPI
+    let refund: LedgerEntry
+    @State private var original: LedgerEntry?
+    @State private var failed = false
+    @State private var attempt = UUID()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !store.isActive(client) {
+                    InlineIssue(message: "현재 장부에서 원거래를 확인할 수 없어요.")
+                } else if let original {
+                    Section {
+                        LabeledContent("날짜", value: original.transactionDate)
+                        if let merchant = original.merchant, !merchant.isEmpty {
+                            LabeledContent("거래처", value: merchant)
+                        } else {
+                            LabeledContent("거래", value: original.title)
+                        }
+                        LabeledContent("금액", value: LedgerAmount.transaction(original.amountKrw, kind: original.kind))
+                    }
+                } else if failed {
+                    Section {
+                        InlineIssue(message: "원거래를 불러오지 못했어요.")
+                        Button("다시 불러오기") {
+                            failed = false
+                            attempt = UUID()
+                        }
+                    }
+                } else {
+                    ProgressView("원거래를 불러오는 중")
+                }
+            }
+            .navigationTitle("원거래 보기")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { dismiss() }
+                        .accessibilityIdentifier("entry.refund-origin.close")
+                }
+            }
+        }
+        .task(id: attempt) { await loadOriginal() }
+    }
+
+    @MainActor private func loadOriginal() async {
+        guard !Task.isCancelled, store.isActive(client) else { return }
+        original = nil
+        do {
+            let source = try await client.originalExpense(for: refund)
+            guard !Task.isCancelled, store.isActive(client) else { return }
+            original = source
+        } catch {
+            guard !Task.isCancelled, store.isActive(client) else { return }
+            if !store.handleSessionFailure(error, from: client) { failed = true }
+        }
     }
 }
 

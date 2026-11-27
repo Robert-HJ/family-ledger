@@ -293,7 +293,7 @@
       "recovery"
     ],
     "acceptance": "사용자가 승인한 실제 호스트에서 HTTPS 로그인·영속 저장·백업과 복원 결과를 검증한다.",
-    "reason": "운영할 호스트·영속 저장 위치와 해당 계정 배포 승인이 필요하다. 아이폰이나 GitHub 연결 없이도 이 조건만 충족하면 진행한다."
+    "reason": "사용자 요청으로 독립 호스팅을 나중에 시작한다. 운영 호스트·영속 저장·배포 권한이 준비되면 재개한다. GPT 비공개 체험판의 기능 개발과 서버·Swift 검증은 계속할 수 있다."
   },
   {
     "id": "ios",
@@ -745,9 +745,14 @@
         "role": "웹 기초잔액·가져오기 안내 및 검증",
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
+      },
+      {
+        "role": "웹 기준일 잔액 대조와 사용 흐름 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
       }
     ],
-    "checkpoint": "자산 설정과 엑셀 선택·기간·최종 확인에 기초잔액 기준을 표시했다. 웹 장부·가져오기 이력·체크카드 Chromium 검사 통과. 다음은 과거로 범위를 확장할 때의 실제 계좌별 사전·사후 대사와 기대값 검증이다."
+    "checkpoint": "웹 엑셀 가져오기에서 자산 대조 화면에 진입해 선택한 날짜의 실제 은행·저축·현금 잔액과 원장의 정확한 차이를 본다. 10월 지출 5만원을 이관하고, 관리자가 직접 기초잔액을 55만원으로 고친 뒤 전후 55만원·50만원을 Chromium에서 확인했다. tests/browser/asset_reconciliation_smoke.py. 남은 범위는 이관 확정 전 계좌별 예상 잔액·기간 대조와 iPhone 흐름이다."
   },
   {
     "id": "manual_card_statement",
@@ -757,5 +762,54 @@
       "family_month_product_audit"
     ],
     "acceptance": "직접 입력한 청구서로 이번 청구 7만원과 다음 회차 4만원을 구분한다. 7만원 납부 뒤 총미납 4만원, 추가 지출 0원이다. 할부 3회·부분 환불을 포함해 이미 집계한 구매와 회차를 이중 계상하지 않으며 웹과 iPhone에서 원거래를 대조한다."
+  },
+  {
+    "id": "household_user_scenarios",
+    "title": "가족 사용 성공·실패 시나리오와 체험판·운영 소스 대조",
+    "state": "done",
+    "needs": [
+      "family_month_product_audit"
+    ],
+    "assignments": [
+      {
+        "role": "가족 사용 시나리오 기획과 독립 반례 검토",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "공통 웹 및 Python 소스와 체험판 대조",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "acceptance": "기본 장부·가족 권한·엑셀·실패 복구의 시작 조건과 기대값, 환경별 검증 근거 및 필요한 사용자 검사를 구분한다. 실제 체험판과 동일한 Git 커밋의 원장·웹 소스를 대조할 수 있다.",
+    "evidence": "docs/household-acceptance.md, tests/test_site_preview_parity.py 및 tools/verify_site_preview.py. 독립 검토에서 기존 분류·월 예산·할부 전제와 CSV/XLSX 처리 차이를 점검했다. 실참여자·실기기 검사는 별도다."
+  },
+  {
+    "id": "refund_source_month_navigation",
+    "title": "익월 환불에서 원구매를 다시 확인하고 다른 장부로의 노출 방지",
+    "state": "done",
+    "needs": [
+      "personal_shared_product"
+    ],
+    "assignments": [
+      {
+        "role": "웹 가족 흐름 구현·Chromium 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "iPhone 원거래 조회·공통 서버 연동",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "금액과 권한·실패 복구 독립 검토",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "acceptance": "저장된 환불에서 권한 있는 지출 날짜·제목·금액을 조회하고, 웹에서는 이전 달의 원거래를 연다. 불러오기 실패는 재시도할 수 있고 장부 변경 후 늦은 응답은 노출되지 않는다.",
+    "evidence": "tests/browser/household_month_journey_smoke.py. 세 가족의 11월 지출 48,000원·카드 납부 30,000원·미납 18,000원, 12월 환불 6,000원 뒤 미납 12,000원. 독립 Chromium 재실행 통과. Swift HTTP 연동에서 월 경계·가구와 개인 장부 권한 확인. 실제 iPhone 시트 조작은 기기 검증으로 남겼다."
   }
 ]

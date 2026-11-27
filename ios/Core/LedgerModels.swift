@@ -286,6 +286,11 @@ struct LedgerMonthSnapshot {
         summary = monthTotals
         dayTotals = days
     }
+
+    func originalExpense(for refund: LedgerEntry) -> LedgerEntry? {
+        guard refund.kind == .refund, let originalID = refund.originalEntryId else { return nil }
+        return entries.first { $0.id == originalID && $0.kind == .expense }
+    }
 }
 
 struct LedgerTotals {

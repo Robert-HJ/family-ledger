@@ -30,6 +30,16 @@ Debian 13, Python 3.12.14, SQLite 3.53.1, Uvicorn 단일 프로세스에서 같�
 
 Chromium 156 데스크톱(1280×720)에서는 일별 거래와 잔액이 표시된 뒤 월말 점검을 눌렀다. 68건 사례에서 클릭부터 그릴 기회까지의 중앙값/p95는 월말 점검 59/66 ms, 전체 예산 상세 29/35 ms(59건), 카드 상세 29/39 ms(47건), 미분류 상세 29/30 ms(14건)였다. 동작마다 12회 측정했다. 집중 사례에서는 전체 예산 상세 1,785건에 대해 271/836 ms가 걸렸다(별도 10회). 상세는 이미 받은 스냅숏에서 그려지므로 이 차이에는 브라우저에서 많은 거래 행을 배치하는 비용이 포함된다.
 
+## GPT 체험판과 독립 서버를 대조하는 방법
+
+개발 중에는 현재 비공개 체험판을 사용한다. GitHub의 검증된 커밋에서 웹 파일과 Python 원장을 반영한 뒤, 해당 저장소 루트에서 다음 명령을 실행한다.
+
+```sh
+python3 tools/verify_site_preview.py /workspace/sites/family-ledger-web/dist --ref HEAD
+```
+
+이 검사는 세 진입 화면의 체험판용 연결 코드·초기 안내를 고려해 웹 파일을 대조하고, 체험판 ZIP의 Python 코드와 가상 예제 파일을 바이트 단위로 확인한다. 체험판에는 브라우저 저장과 요청 전달을 위한 별도 코드가 있다. 독립 Uvicorn 서버, Swift HTTP 클라이언트, 배포된 HTTPS, 서명한 iPhone에서 같은 숫자와 권한을 확인할 검사는 [가족 사용 시나리오](household-acceptance.md)에 있다.
+
 ## 개인 계정의 외부 웹 체험
 
 외부 서버가 없는 가족은 alwaysdata의 개인용 Free 플랜을 합성 장부로 시험할 수 있다. 계정 소유자가 Free를 선택하면 기본 웹 주소와 디스크 1GB, 메모리 256MB가 제공된다. 무료 계정은 가입 첫해에 120일마다 관리자 화면에 로그인해야 한다. 가입 과정에서 별도 카드 확인을 요구할 수 있으므로 계정 소유자가 직접 처리한다. [요금과 제한](https://help.alwaysdata.com/en/docs/admin-billing/billing/public-cloud-prices/) · [휴면 계정 조건](https://help.alwaysdata.com/en/docs/admin-billing/profile/alerts-notifications/) · [공식 가입](https://www.alwaysdata.com/en/register/)
