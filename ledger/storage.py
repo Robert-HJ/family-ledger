@@ -65,10 +65,17 @@ CREATE TABLE IF NOT EXISTS entries(
   amount_krw INTEGER NOT NULL CHECK(typeof(amount_krw)='integer' AND amount_krw > 0),
   category TEXT NOT NULL, account TEXT NOT NULL, counter_account TEXT NOT NULL DEFAULT '',
   memo TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)),
-  recorded_at TEXT,
+  recorded_at TEXT, debit_bank_account TEXT,
   UNIQUE(household_id,author_id,client_id)
 );
 CREATE INDEX IF NOT EXISTS entries_month ON entries(household_id,deleted,transaction_date);
+CREATE TABLE IF NOT EXISTS debit_card_links(
+  household_id TEXT NOT NULL REFERENCES households(id),
+  name TEXT NOT NULL,
+  bank_account TEXT NOT NULL CHECK(name<>bank_account),
+  PRIMARY KEY(household_id,name),
+  FOREIGN KEY(household_id,bank_account) REFERENCES asset_settings(household_id,name)
+);
 CREATE TABLE IF NOT EXISTS entry_details(
   entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
   payer_id TEXT REFERENCES users(id),
@@ -106,6 +113,7 @@ DETAIL_FIELDS = ("payer_id", "merchant", "tags", "original_entry_id")
 LINKED_REFUND_CONFLICT = "linked_refunds_prevent_entry_change"
 PUBLIC_ENTRY = """
   SELECT e.id,e.transaction_date,e.recorded_at,e.kind,e.amount_krw,e.category,e.account,e.counter_account,
+         e.debit_bank_account,
          e.memo,e.author_id,u.name AS author_name,COALESCE(d.payer_id,e.author_id) AS payer_id,
          COALESCE(p.name,u.name) AS payer_name,COALESCE(d.merchant,'') AS merchant,
          COALESCE(d.tags_json,'[]') AS tags,d.original_entry_id
@@ -148,13 +156,16 @@ def initialize(app):
             with db:
                 if state.extension_init:
                     state.extension_init(db)
-            if version < 3:
+            if version < SCHEMA_VERSION:
                 with db:
                     # Read the schema under the write lock in case another process upgraded it.
                     db.execute("BEGIN IMMEDIATE")
-                    if not any(row[1] == "recorded_at" for row in db.execute("PRAGMA table_info(entries)")):
+                    columns = {row[1] for row in db.execute("PRAGMA table_info(entries)")}
+                    if "recorded_at" not in columns:
                         db.execute("ALTER TABLE entries ADD COLUMN recorded_at TEXT")
-                    db.execute("PRAGMA user_version=3")
+                    if "debit_bank_account" not in columns:
+                        db.execute("ALTER TABLE entries ADD COLUMN debit_bank_account TEXT")
+                    db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             state.initialized = True
         finally:
             db.close()
@@ -169,24 +180,48 @@ def connection(request: Request):
         db.close()
 
 
-def public_entry(db, household_id, entry_id):
+def public_entry(db, household_id, entry_id, *, include_debit_bank=False):
     row = db.execute(
         PUBLIC_ENTRY + " WHERE e.household_id=? AND e.id=? AND e.deleted=0",
         (household_id, entry_id),
     ).fetchone()
     if row is None:
         raise HTTPException(404, "거래를 찾을 수 없습니다.")
-    return entry_json(row)
+    return entry_json(row, include_debit_bank=include_debit_bank)
 
 
-def entry_json(row):
+def entry_json(row, *, include_debit_bank=False):
     entry = dict(row)
     entry["tags"] = json.loads(entry["tags"])
+    if not include_debit_bank:
+        entry.pop("debit_bank_account", None)
     return entry
 
 
+def resolve_debit_bank(db, household, fields, current):
+    """Resolve new uses of a debit card; preserve the bank on edits and legacy rows."""
+    debit_kinds = ("expense", "refund")
+    same_kind = current and fields["kind"] == current["kind"]
+    same_account = current and fields["account"] == current["account"]
+    if not same_kind or fields["counter_account"] != current["counter_account"]:
+        if fields["counter_account"] and db.execute("""
+            SELECT 1 FROM debit_card_links WHERE household_id=? AND name=?
+        """, (household, fields["counter_account"])).fetchone():
+            raise HTTPException(422, "이체나 카드대금 납부에 체크카드를 지정할 수 없습니다.")
+    if same_account and (same_kind or current["kind"] in debit_kinds and fields["kind"] in debit_kinds):
+        return current["debit_bank_account"]
+    linked_bank = db.execute("""
+        SELECT bank_account FROM debit_card_links WHERE household_id=? AND name=?
+    """, (household, fields["account"])).fetchone()
+    if linked_bank:
+        if fields["kind"] not in debit_kinds:
+            raise HTTPException(422, "체크카드는 지출과 환불의 결제수단으로 지정하세요.")
+        return linked_bank["bank_account"]
+    return None
+
+
 def resolve_entry_details(db, user, fields, current=None):
-    """Resolve a refund and payer under the transaction that will write it."""
+    """Resolve a refund, debit balance account, and payer in the write transaction."""
     household = user["household_id"]
     author = user["id"]
     original_id = fields.get("original_entry_id")
@@ -195,7 +230,7 @@ def resolve_entry_details(db, user, fields, current=None):
         entry_id = current["id"] if current else ""
         if original_id == entry_id:
             raise HTTPException(422, "환불을 자기 자신에게 연결할 수 없습니다.")
-        original = public_entry(db, household, original_id)
+        original = public_entry(db, household, original_id, include_debit_bank=True)
         if original["kind"] != "expense" or original["transaction_date"] > fields["transaction_date"]:
             raise HTTPException(422, "환불일 이전의 지출을 선택하세요.")
         refunded = db.execute("""
@@ -206,8 +241,10 @@ def resolve_entry_details(db, user, fields, current=None):
         if refunded + fields["amount_krw"] > original["amount_krw"]:
             raise HTTPException(409, "환불 합계는 원래 지출액을 초과할 수 없습니다.")
         fields = fields | {"category": original["category"], "account": original["account"]}
+        debit_bank = original["debit_bank_account"]
         default_payer = original["payer_id"]
     else:
+        debit_bank = resolve_debit_bank(db, household, fields, current)
         default_payer = author
     if payer_id and payer_id != author and (not current or payer_id != current["payer_id"]):
         if not db.execute("""
@@ -215,7 +252,7 @@ def resolve_entry_details(db, user, fields, current=None):
             AND NOT EXISTS (SELECT 1 FROM revoked_members r WHERE r.user_id=u.id)
         """, (payer_id, household)).fetchone():
             raise HTTPException(422, "현재 가구의 결제자를 선택하세요.")
-    return fields | {"payer_id": payer_id or default_payer}
+    return fields | {"payer_id": payer_id or default_payer, "debit_bank_account": debit_bank}
 
 
 def save_entry_details(db, entry_id, author_id, fields):
@@ -264,10 +301,10 @@ def insert_entry(db, user, client_id, fields):
     db.execute("""
         INSERT INTO entries(id,household_id,author_id,client_id,request_hash,
                             transaction_date,kind,amount_krw,category,account,counter_account,memo,
-                            recorded_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                            debit_bank_account,recorded_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     """, (entry_id, user["household_id"], user["id"], client_id, signature,
-          *(fields[key] for key in ENTRY_FIELDS)))
+          *(fields[key] for key in ENTRY_FIELDS), fields["debit_bank_account"]))
     save_entry_details(db, entry_id, user["id"], fields)
     return public_entry(db, user["household_id"], entry_id)
 

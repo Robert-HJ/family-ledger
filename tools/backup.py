@@ -39,6 +39,7 @@ HOUSEHOLD_TABLES = (
     ("entry_details", "entry_id,payer_id,merchant,tags_json,original_entry_id",
      "entry_id IN (SELECT id FROM entries WHERE household_id=?)"),
     ("asset_settings", "household_id,name,kind,opening_balance_krw", "household_id=?"),
+    ("debit_card_links", "household_id,name,bank_account", "household_id=?"),
     ("planning_categories", "id,household_id,kind,name,parent_id,path,archived", "household_id=?"),
     ("planning_category_paths", "household_id,kind,path,category_id", "household_id=?"),
     ("planning_budgets", "id,household_id,month,category_id,amount_krw", "household_id=?"),
@@ -49,6 +50,7 @@ HOUSEHOLD_TABLES = (
 EPHEMERAL_TABLES = (
     "sessions", "invites", "invite_rejoin_grants", "recovery_codes", "auth_attempts", "exchange_previews",
 )
+OPTIONAL_LEGACY_ENTRY_COLUMNS = ("recorded_at", "debit_bank_account")
 
 
 def check_snapshot(db):
@@ -141,10 +143,23 @@ def check_household_archive(db, household_id):
             raise ValueError(f"가구 기록의 연결이 올바르지 않습니다 ({table}).")
 
 
+def check_debit_bank_targets(db):
+    for table, account_column in (("entries", "debit_bank_account"), ("debit_card_links", "bank_account")):
+        if db.execute(f"""
+            SELECT 1 FROM {table} AS child
+            WHERE child.{account_column} IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM asset_settings AS bank
+                WHERE bank.household_id=child.household_id AND bank.name=child.{account_column}
+                  AND bank.kind='bank'
+            ) LIMIT 1
+        """).fetchone():
+            raise ValueError(f"체크카드의 연결 통장이 올바르지 않습니다 ({table}).")
+
+
 def copy_household(source, destination, household_id, *, restore=False):
     """Rebuild a single household from a committed snapshot using the current schema."""
-    from ledger.extensions import initialize
-    from ledger.storage import SCHEMA
+    from ledger.server import create_app
+    from ledger.storage import initialize
 
     with closing(open_source(source)) as src, new_snapshot(destination) as candidate:
         src.execute("PRAGMA trusted_schema=OFF")
@@ -158,12 +173,13 @@ def copy_household(source, destination, household_id, *, restore=False):
         if restore:
             check_household_archive(src, household_id)
         tables = {row[0] for row in src.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-        has_recorded_at = any(row[1] == "recorded_at" for row in src.execute("PRAGMA table_info(entries)"))
+        entry_columns = {row[1] for row in src.execute("PRAGMA table_info(entries)")}
 
+        # Build the empty candidate through normal startup migrations.
+        initialize(create_app(candidate))
         with closing(sqlite3.connect(candidate)) as dst:
+            dst.execute("PRAGMA journal_mode=DELETE")
             dst.execute("PRAGMA foreign_keys=ON")
-            dst.executescript(SCHEMA)
-            initialize(dst)
             with dst:
                 dst.execute("BEGIN")
                 dst.execute("PRAGMA defer_foreign_keys=ON")
@@ -178,17 +194,19 @@ def copy_household(source, destination, household_id, *, restore=False):
                     order = " ORDER BY rowid" if table in ("entries", "planning_templates") else ""
                     source_columns = columns
                     if table == "entries":
-                        columns += ",recorded_at"
-                        source_columns += ",recorded_at" if has_recorded_at else ",NULL"
+                        columns += "," + ",".join(OPTIONAL_LEGACY_ENTRY_COLUMNS)
+                        source_columns += "," + ",".join(
+                            column if column in entry_columns else "NULL" for column in OPTIONAL_LEGACY_ENTRY_COLUMNS
+                        )
                     values = src.execute(
                         f"SELECT {source_columns} FROM {table} WHERE {scope}{order}", (household_id,),
                     )
                     placeholders = ",".join("?" for _ in values.description)
                     dst.executemany(f"INSERT INTO {table}({columns}) VALUES({placeholders})", values)
-                dst.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 if not restore:
                     dst.execute(f"PRAGMA application_id={HOUSEHOLD_ARCHIVE_ID}")
                 check_household_archive(dst, household_id)
+                check_debit_bank_targets(dst)
                 check_snapshot(dst)
 
 

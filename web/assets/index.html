@@ -46,11 +46,19 @@
         <option value="bank">은행 계좌</option>
         <option value="savings">저축</option>
         <option value="credit_card">신용카드</option>
+        <option value="debit_card">체크카드</option>
       </select>
-      <label for="opening">기초잔액 (원)</label>
-      <input id="opening" name="opening_balance_krw" type="number" step="1" required
-             min="-9000000000000000" max="9000000000000000">
-      <p class="hint">첫 기록 직전 잔액을 입력하세요. 카드 미납액이나 마이너스 잔액은 음수로 입력하세요.</p>
+      <div id="opening-field">
+        <label for="opening">기초잔액 (원)</label>
+        <input id="opening" name="opening_balance_krw" type="number" step="1" required
+               min="-9000000000000000" max="9000000000000000">
+        <p class="hint">첫 기록 직전 잔액을 입력하세요. 카드 미납액이나 마이너스 잔액은 음수로 입력하세요.</p>
+      </div>
+      <div id="linked-bank-field" hidden>
+        <label for="linked-bank">연결 은행 계좌</label>
+        <select id="linked-bank" name="linked_bank_account" required disabled aria-describedby="linked-bank-hint"></select>
+        <p class="hint" id="linked-bank-hint"></p>
+      </div>
       <p id="settings-error" role="alert"></p>
       <div class="actions">
         <button id="cancel-settings" type="button" class="secondary">취소</button>

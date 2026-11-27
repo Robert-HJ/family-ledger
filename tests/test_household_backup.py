@@ -241,6 +241,8 @@ class HouseholdBackupTests(unittest.TestCase):
             household = self.register(owner, "owner")["household_id"]
             entry = self.entry(owner, "old-entry")
         with closing(sqlite3.connect(self.live)) as db, db:
+            db.execute("DROP TABLE debit_card_links")
+            db.execute("ALTER TABLE entries DROP COLUMN debit_bank_account")
             db.execute("ALTER TABLE entries DROP COLUMN recorded_at")
             db.execute("PRAGMA user_version=2")
 
@@ -249,3 +251,69 @@ class HouseholdBackupTests(unittest.TestCase):
         with closing(sqlite3.connect(self.live)) as original, closing(sqlite3.connect(self.restored)) as restored:
             self.assertEqual(original.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(restored.execute("SELECT id,recorded_at FROM entries").fetchall(), [(entry["id"], None)])
+
+    def test_restores_version_three_household_archive(self):
+        with self.client(self.live) as owner:
+            household = self.register(owner, "owner")["household_id"]
+            entry = self.entry(owner, "old-entry")
+        self.check_command("create-household", self.live, self.archive, household)
+        with closing(sqlite3.connect(self.archive)) as db, db:
+            db.execute("DROP TABLE debit_card_links")
+            db.execute("ALTER TABLE entries DROP COLUMN debit_bank_account")
+            db.execute("PRAGMA user_version=3")
+
+        self.check_command("restore-household", self.archive, self.restored, household)
+        with closing(sqlite3.connect(self.restored)) as db:
+            self.assertEqual(db.execute(
+                "SELECT id,recorded_at,debit_bank_account FROM entries"
+            ).fetchall(), [(entry["id"], entry["recorded_at"], None)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM debit_card_links").fetchone(), (0,))
+
+    def test_restores_debit_links_without_rebinding_old_purchases_and_refunds(self):
+        with self.client(self.live) as owner, self.client(self.live) as other:
+            household = self.register(owner, "owner")["household_id"]
+            self.register(other, "other")
+            for client, bank in ((owner, "기존 통장"), (owner, "새 통장"), (other, "sibling-bank-marker")):
+                self.checked(client.put("/api/assets", json={
+                    "name": bank, "kind": "bank", "opening_balance_krw": 100000,
+                }))
+            card = {"name": "체크카드", "kind": "debit_card", "opening_balance_krw": 0}
+            self.checked(owner.put("/api/assets", json=card | {"linked_bank_account": "기존 통장"}))
+            self.checked(other.put("/api/assets", json=card | {"linked_bank_account": "sibling-bank-marker"}))
+            purchase = self.entry(owner, "debit-purchase", account="체크카드")
+            self.checked(owner.put("/api/assets", json=card | {"linked_bank_account": "새 통장"}))
+            refund = self.entry(owner, "debit-refund", kind="refund", original_entry_id=purchase["id"],
+                                amount_krw=5000, transaction_date="2026-12-02")
+            expected = self.checked(owner.get("/api/assets?as_of=2026-12-31"))
+        self.check_command("create-household", self.live, self.archive, household)
+        self.check_command("restore-household", self.archive, self.restored, household)
+        for path in (self.archive, self.restored):
+            self.assertNotIn(b"sibling-bank-marker", path.read_bytes())
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT household_id,name,bank_account FROM debit_card_links").fetchall(),
+                                 [(household, "체크카드", "새 통장")])
+                targets = dict(db.execute("SELECT id,debit_bank_account FROM entries"))
+                self.assertEqual(targets, {purchase["id"]: "기존 통장", refund["id"]: "기존 통장"})
+        with self.client(self.restored) as owner:
+            self.checked(owner.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD}))
+            self.assertEqual(self.checked(owner.get("/api/assets?as_of=2026-12-31")), expected)
+            self.entry(owner, "debit-next", account="체크카드", amount_krw=10000, transaction_date="2026-12-03")
+            balances = self.checked(owner.get("/api/assets?as_of=2026-12-31"))["assets"]
+            self.assertEqual({row["name"]: row["balance_krw"] for row in balances if row["kind"] == "bank"},
+                             {"기존 통장": 75000, "새 통장": 90000})
+
+    def test_refuses_debit_posting_to_another_households_bank(self):
+        with self.client(self.live) as owner, self.client(self.live) as other:
+            household = self.register(owner, "owner")["household_id"]
+            self.register(other, "other")
+            self.checked(other.put("/api/assets", json={
+                "name": "다른 가구 통장", "kind": "bank", "opening_balance_krw": 100000,
+            }))
+            purchase = self.entry(owner, "purchase")
+        with closing(sqlite3.connect(self.live)) as db, db:
+            db.execute("UPDATE entries SET debit_bank_account=? WHERE id=?", ("다른 가구 통장", purchase["id"]))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        result = self.command("create-household", self.live, self.archive, household)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("체크카드", result.stderr)
+        self.assertFalse(self.archive.exists())

@@ -87,7 +87,7 @@ def month_rows(db, household_id, month):
 
 
 def authored_entry(db, user, entry_id):
-    record = public_entry(db, user["household_id"], entry_id)
+    record = public_entry(db, user["household_id"], entry_id, include_debit_bank=True)
     if record["author_id"] != user["id"]:
         raise HTTPException(403, "작성자만 거래를 수정하거나 삭제할 수 있습니다.")
     return record
@@ -194,10 +194,11 @@ def create_app(db_path=None, *, extra_routers=()):
             values = [updated[key] for key in ENTRY_FIELDS]
             db.execute(
                 """
-               UPDATE entries SET transaction_date=?,kind=?,amount_krw=?,category=?,account=?,counter_account=?,memo=?
+               UPDATE entries SET transaction_date=?,kind=?,amount_krw=?,category=?,account=?,counter_account=?,memo=?,
+                                  debit_bank_account=?
                WHERE id=? AND household_id=? AND author_id=? AND deleted=0
             """,
-                (*values, entry_id, user["household_id"], user["id"]),
+                (*values, updated["debit_bank_account"], entry_id, user["household_id"], user["id"]),
             )
             save_entry_details(db, entry_id, user["id"], updated)
             return public_entry(db, user["household_id"], entry_id)

@@ -21,7 +21,7 @@ function today() {
 }
 const transfer = kind => kind === "transfer" || kind === "card_payment";
 const state = {
-  me: null, month: today().slice(0, 7), entries: [], categories: [], members: [], view: "list", section: "ledger",
+  me: null, month: today().slice(0, 7), entries: [], categories: [], members: [], assetOptions: new Map(), view: "list", section: "ledger",
   filterDate: "", filterCategory: "", edit: null, openedEntry: null, refundSource: null, entryTags: [],
   clientId: null, fetchId: 0, membersFetchId: 0, registration: false, session: 0
 };
@@ -69,6 +69,7 @@ function showAuth() {
 }
 function resetSession() {
   state.session++; state.fetchId++; state.me = null; state.entries = []; state.categories = []; state.members = [];
+  state.assetOptions.clear();
   state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; clearFocus();
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
   entryPresets = []; presetRequest = null; favoriteRequests.clear();
@@ -402,7 +403,10 @@ function entryFields() {
   const familyKind = kind==="income" ? "income" : "expense";
   const configured = state.categories.filter(c=>c.kind===familyKind && !c.archived).map(c=>c.path || c.name);
   options("categories",configured.length ? configured : presets[familyKind]);
-  options("accounts", [...state.entries.flatMap(x=>[x.account,x.counter_account]),"현금","생활비 통장","생활비 카드"]);
+  const names = [...state.assetOptions.keys(), ...state.entries.flatMap(x => [x.account, x.counter_account]),
+    "현금", "생활비 통장", "생활비 카드"];
+  const allowsDebit = kind === "expense" || kind === "refund";
+  options("accounts", names.filter(name => allowsDebit || state.assetOptions.get(name) !== "debit_card"));
 }
 function clientId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -612,6 +616,12 @@ function openEntry(item = null, preset = null) {
   populateEntry(item, preset, null);
   $("entry-dialog").showModal();
   if (!item) $("entry-amount").focus();
+  const session = state.session, draft = state.clientId;
+  api("assets/options").then(value => {
+    if (session !== state.session || draft !== state.clientId || !$("entry-dialog").open) return;
+    state.assetOptions = new Map(Object.entries(value));
+    entryFields();
+  }).catch(() => {});
   fetchMembers().catch(() => {});
 }
 

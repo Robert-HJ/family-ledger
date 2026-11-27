@@ -1,6 +1,6 @@
 """Check previously upgraded databases before any table can be recreated."""
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 HOUSEHOLD_ARCHIVE_ID = int.from_bytes(b"FLHB", "big")
 
 
@@ -26,5 +26,10 @@ def check_versioned_tables(db, version):
     ).fetchone()
     if trigger is None:
         raise ValueError(f"DB 버전 {version}의 연결 환불 보호 규칙이 없습니다. 정상 백업을 확인하세요.")
-    if version >= 3 and not any(row[1] == "recorded_at" for row in db.execute("PRAGMA table_info(entries)")):
+    entries = {row[1] for row in db.execute("PRAGMA table_info(entries)")}
+    if version >= 3 and "recorded_at" not in entries:
         raise ValueError(f"DB 버전 {version}의 거래 기록 시각 열이 없습니다. 정상 백업을 확인하세요.")
+    if version >= 4:
+        links = {row[1] for row in db.execute("PRAGMA table_info(debit_card_links)")}
+        if "debit_bank_account" not in entries or not {"household_id", "name", "bank_account"} <= links:
+            raise ValueError(f"DB 버전 {version}의 체크카드 연결 정보가 불완전합니다. 정상 백업을 확인하세요.")

@@ -1,5 +1,6 @@
 const byId = id => document.getElementById(id);
-const kinds = { cash: "현금", bank: "은행 계좌", savings: "저축", credit_card: "신용카드" };
+const kinds = { cash: "현금", bank: "은행 계좌", savings: "저축", credit_card: "신용카드", debit_card: "체크카드" };
+const assetKind = asset => asset?.linked_bank_account ? "debit_card" : asset?.kind;
 const formatter = new Intl.NumberFormat("ko-KR");
 const won = amount => formatter.format(amount) + "원";
 
@@ -60,7 +61,11 @@ function movement(label, amount, sign, className) {
 function assetRow(asset) {
   const row = node("li", undefined, "asset-row");
   const details = node("div");
-  details.append(node("h3", asset.name), node("p", kinds[asset.kind] ?? "종류 미설정", "asset-kind"));
+  const kind = assetKind(asset);
+  const description = kind === "debit_card"
+    ? kinds.debit_card + " · 연결 계좌 " + asset.linked_bank_account
+    : kinds[kind] ?? "종류 미설정";
+  details.append(node("h3", asset.name), node("p", description, "asset-kind"));
   if (isOwner) {
     const edit = node("button", "설정", "text-button edit");
     edit.type = "button";
@@ -69,6 +74,9 @@ function assetRow(asset) {
     details.append(edit);
   }
 
+  row.append(details);
+  if (kind === "debit_card" && !asset.inflow_krw && !asset.outflow_krw) return row;
+
   const movements = node("dl", undefined, "movements");
   movements.append(
     movement("들어온 금액", asset.inflow_krw, "+", "incoming"),
@@ -76,13 +84,13 @@ function assetRow(asset) {
   );
   const total = node("div", undefined, "asset-total");
   total.append(
-    node("small", "잔액"),
+    node("small", kind === "debit_card" ? "연결 전 거래 잔액" : "잔액"),
     node("strong", won(asset.balance_krw), asset.balance_krw < 0 ? "debt" : ""),
   );
   if (asset.unpaid_krw !== null) {
     total.append(node("p", "미납액 " + won(asset.unpaid_krw), asset.unpaid_krw > 0 ? "debt" : ""));
   }
-  row.append(details, movements, total);
+  row.append(movements, total);
   return row;
 }
 
@@ -108,11 +116,36 @@ function showSettings(asset) {
   byId("settings-title").textContent = asset ? "자산 설정" : "자산 추가";
   byId("asset-name").value = asset?.name ?? "";
   byId("asset-name").readOnly = Boolean(asset);
-  byId("asset-kind").value = asset?.kind ?? "";
+  const kind = assetKind(asset);
+  const kindField = byId("asset-kind");
+  for (const option of kindField.options) {
+    option.disabled = kind === "debit_card" ? option.value !== kind
+      : option.value === "debit_card" && (asset?.configured || kind === "credit_card");
+  }
+  kindField.value = kind ?? "";
   byId("opening").value = asset?.opening_balance_krw ?? 0;
+  byId("linked-bank").replaceChildren(
+    new Option("은행 계좌를 선택하세요", ""),
+    ...displayedAssets.filter(item => item.kind === "bank" && item.name !== asset?.name)
+      .map(item => new Option(item.name, item.name)),
+  );
+  byId("linked-bank").value = asset?.linked_bank_account ?? "";
+  updateKindFields();
   byId("settings-error").textContent = "";
   dialog.showModal();
   byId(asset ? "asset-kind" : "asset-name").focus();
+}
+
+function updateKindFields() {
+  const debit = byId("asset-kind").value === "debit_card";
+  const linked = byId("linked-bank");
+  byId("linked-bank-field").hidden = !debit;
+  byId("opening-field").hidden = debit;
+  linked.disabled = !debit;
+  byId("opening").disabled = debit;
+  byId("linked-bank-hint").textContent = linked.options.length > 1
+    ? "연결 계좌 변경은 새 거래부터 적용됩니다."
+    : "먼저 은행 계좌를 추가하세요.";
 }
 
 byId("date-form").addEventListener("submit", event => {
@@ -122,6 +155,7 @@ byId("date-form").addEventListener("submit", event => {
 byId("today").addEventListener("click", () => loadBalances(null));
 byId("add-asset").addEventListener("click", () => showSettings());
 byId("cancel-settings").addEventListener("click", () => dialog.close());
+byId("asset-kind").addEventListener("change", updateKindFields);
 settings.addEventListener("submit", async event => {
   event.preventDefault();
   const name = byId("asset-name").value.trim();
@@ -138,14 +172,16 @@ settings.addEventListener("submit", async event => {
   button.disabled = true;
   errorText.textContent = "";
   try {
+    const kind = byId("asset-kind").value;
+    const body = { name, kind, opening_balance_krw: Number(byId("opening").value) };
+    if (kind === "debit_card") {
+      body.opening_balance_krw = 0;
+      body.linked_bank_account = byId("linked-bank").value;
+    }
     await api("/api/assets", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name,
-        kind: byId("asset-kind").value,
-        opening_balance_krw: Number(byId("opening").value),
-      }),
+      body: JSON.stringify(body),
     });
     dialog.close();
     await loadBalances(selectedDate, "자산 설정을 저장했습니다.");
