@@ -111,6 +111,15 @@
         <select class="preset-picker" id="preset-picker" aria-label="자주 쓰는 거래 선택" disabled></select>
         <p class="preset-message" id="preset-picker-status" role="status" hidden></p>
       </details>
+      <details class="entry-extra" id="favorite-entry" hidden>
+        <summary>자주 쓰는 거래로 저장</summary>
+        <div class="favorite-controls">
+          <label class="field" for="favorite-name">항목 이름<input id="favorite-name" maxlength="40"></label>
+          <button class="secondary" id="save-preset" type="button">항목 저장</button>
+        </div>
+        <p class="preset-message" id="preset-save-status" role="status" hidden></p>
+        <p class="form-error" id="preset-save-error" role="alert" hidden></p>
+      </details>
       <fieldset id="entry-fields" class="entry-fields">
         <div class="field two amount-field"><label for="entry-amount">금액 (원)</label><input id="entry-amount" required type="text" inputmode="numeric" pattern="[0-9,]+" placeholder="0" maxlength="18" autofocus></div>
         <div class="field"><label for="entry-kind">거래 종류</label><select id="entry-kind" required><option value="expense">지출</option><option value="income">수입</option><option value="refund">환불</option><option value="transfer">계좌 간 이체</option><option value="card_payment">카드대금 납부</option></select></div>
@@ -129,14 +138,6 @@
           </div>
         </details>
       </fieldset>
-      <details class="entry-extra" id="favorite-entry" hidden>
-        <summary>자주 쓰는 거래로 저장</summary>
-        <div class="favorite-controls">
-          <label class="field" for="favorite-name">항목 이름<input id="favorite-name" maxlength="40"></label>
-          <button class="secondary" id="save-preset" type="button">항목 저장</button>
-        </div>
-        <p class="preset-message" id="preset-save-status" role="status" hidden></p>
-      </details>
       <p class="form-error" id="entry-error" role="alert" hidden></p>
       <div class="dialog-actions"><button id="delete-entry" class="danger" type="button" hidden>거래 삭제</button><button id="entry-refund" class="secondary" type="button" hidden>부분 환불 기록</button><button id="save-entry" class="primary">저장</button></div>
     </form>

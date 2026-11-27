@@ -465,8 +465,8 @@ $("save-preset").addEventListener("click", async () => {
   const item = state.openedEntry, session = state.session;
   if (!item || item.kind === "refund" || saving) return;
   const name = $("favorite-name").value.trim();
-  message("entry-error", ""); message("preset-save-status", "");
-  if (!name) { message("entry-error", "자주 쓰는 거래의 이름을 입력해 주세요."); $("favorite-name").focus(); return; }
+  message("preset-save-error", ""); message("preset-save-status", "");
+  if (!name) { message("preset-save-error", "자주 쓰는 거래의 이름을 입력해 주세요."); $("favorite-name").focus(); return; }
   const body = {
     name, kind: item.kind, amount_krw: item.amount_krw, category: item.category, account: item.account,
     counter_account: item.counter_account || "", memo: item.memo, merchant: item.merchant ?? "", tags: item.tags ?? []
@@ -481,7 +481,7 @@ $("save-preset").addEventListener("click", async () => {
   } catch (error) {
     if (session !== state.session) return;
     if (error.status === 410) favoriteRequests.delete(signature);
-    message("entry-error", error.message);
+    message("preset-save-error", error.message);
   } finally { setSaving(false); }
 });
 $("favorite-name").addEventListener("keydown", event => {
@@ -563,7 +563,7 @@ function populateEntry(item, preset, origin) {
   shown("entry-presets", !item && !origin);
   shown("favorite-entry", Boolean(item && item.kind !== "refund"));
   $("favorite-name").value = item ? [...(item.merchant || item.memo || entryTitle(item)).trim()].slice(0, 40).join("").trim() : "";
-  message("preset-picker-status", ""); message("preset-save-status", "");
+  message("preset-picker-status", ""); message("preset-save-status", ""); message("preset-save-error", "");
   text("dialog-title", origin ? "부분 환불 기록" : readOnly ? "거래 보기" : item ? "거래 수정" : "거래 입력");
   text("save-entry", item ? "변경 저장" : "저장");
   shown("save-entry", !readOnly);
@@ -598,7 +598,7 @@ function populateEntry(item, preset, origin) {
   $("entry-merchant").value = origin ? "" : fields?.merchant || "";
   const hasDetails = Boolean($("entry-merchant").value || state.entryTags.length || (item?.payer_id && item.payer_id !== item.author_id));
   shown("entry-extra", !readOnly || hasDetails);
-  $("entry-extra").open = hasDetails;
+  $("entry-extra").open = hasDetails && !preset;
   shown("entry-tag", !readOnly);
   shown("add-tag", !readOnly);
   updatePayerOptions(item?.payer_id || "");

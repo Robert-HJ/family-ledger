@@ -82,7 +82,7 @@ def verify(base):
             owner.get_by_text("자주 쓰는 거래로 저장", exact=True).click()
             expect(owner.get_by_label("항목 이름")).to_have_value("마트")
             owner.get_by_role("button", name="항목 저장", exact=True).click()
-            expect(owner.locator("#entry-error")).to_be_visible()
+            expect(owner.locator("#preset-save-error")).to_be_in_viewport()
             owner.locator("#close-dialog").press("Enter")
             owner.get_by_role("button", name="장보기 수정").press("Enter")
             owner.get_by_text("자주 쓰는 거래로 저장", exact=True).click()
@@ -112,6 +112,7 @@ def verify(base):
             expect(member.locator("#entry-payer")).to_have_value("")
             expect(member.locator("#entry-merchant")).to_have_value("마트")
             expect(member.locator("#entry-tags")).to_contain_text("#주간 장보기")
+            expect(member.locator("#save-entry")).to_be_in_viewport()
 
             entry_posts = lose_first_response(member, "entries")
             member.locator("#entry-amount").fill("28000")
