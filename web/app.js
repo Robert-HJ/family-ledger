@@ -28,6 +28,7 @@ const state = {
   clientId: null, fetchId: 0, membersFetchId: 0, registration: false, session: 0
 };
 let saving = false;
+let entryConflict = null;
 let monthRequest = null;
 let categoryRequest = null;
 let assetOptionsRequest = null;
@@ -55,6 +56,7 @@ async function api(path, options = {}) {
   const session = state.session;
   const method = options.method || "GET";
   const headers = applyLedgerContext({Accept: "application/json"}, state.me);
+  if (options.ifMatch) headers["If-Match"] = options.ifMatch;
   const init = { method, credentials: "same-origin", headers, redirect: options.redirect, signal: options.signal };
   if (method !== "GET") {
     init.headers["Content-Type"] = "application/json";
@@ -98,6 +100,7 @@ function resetSession() {
   state.assetOptions.clear();
   state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; clearFocus();
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
+  setEntryConflict(null);
   entryPresets = []; presetRequest = null; favoriteRequests.clear();
   for (const id of ["preset-picker", "categories", "accounts", "counter-accounts", "entry-payer", "entry-tags"]) {
     $(id).replaceChildren();
@@ -847,6 +850,7 @@ function populateEntry(item, preset, origin) {
   shown("delete-entry", Boolean(state.edit));
   shown("entry-refund", item?.kind === "expense");
   message("entry-error", "");
+  setEntryConflict(state.edit && !entryWriteTag(state.edit) ? "unavailable" : null);
   message("entry-link", origin ? `원거래 ${origin.transaction_date} · ${entryTitle(origin)} · ${won(origin.amount_krw)}`
     : linked ? "원거래에 연결된 환불" : "");
 
@@ -917,12 +921,78 @@ $("entry-dialog").addEventListener("close", () => {
   entryOpener = null;
 });
 function setSaving(value) {
-  saving=value;
-  for (const id of ["save-entry","delete-entry","close-dialog","entry-refund","save-preset"]) $(id).disabled=value;
+  saving = value;
+  for (const id of ["save-entry", "delete-entry", "entry-refund", "save-preset"]) {
+    $(id).disabled = saving || Boolean(entryConflict);
+  }
+  $("close-dialog").disabled = saving;
+  $("entry-reload").disabled = saving;
 }
+
+function entryWriteTag(item) {
+  const revision = item.revision;
+  return typeof revision === "string" && /^[0-9a-f]{64}$/.test(revision) ? `"${revision}"` : null;
+}
+
+function setEntryConflict(conflict) {
+  entryConflict = conflict;
+  const notices = {
+    stale: "처음 열었을 때와 거래 내용이 달라졌습니다. 최신 내용으로 바꾸면 지금 입력한 내용이 지워집니다.",
+    unavailable: "이 화면의 거래가 최신 내용인지 확인할 수 없습니다. 최신 내용으로 바꾸면 지금 입력한 내용이 지워집니다.",
+    gone: "이 거래를 찾을 수 없습니다. 입력한 내용은 창을 닫기 전에 복사할 수 있습니다."
+  };
+  message("entry-conflict", notices[conflict] || "");
+  shown("entry-reload", Boolean(conflict && conflict !== "gone"));
+  setSaving(saving);
+}
+
+function reportEntryRequestError(error) {
+  const conflicts = {404: "gone", 412: "stale", 428: "unavailable"};
+  const conflict = conflicts[error.status];
+  if (!conflict) { message("entry-error", error.message); return; }
+  setEntryConflict(conflict);
+  loadMonth({quiet: true});
+}
+
+function finishEntryRequest(session) {
+  if (session !== state.session) return;
+  setSaving(false);
+  if (entryConflict) $(entryConflict === "gone" ? "close-dialog" : "entry-reload").focus();
+}
+
+$("entry-reload").addEventListener("click", async () => {
+  if (!state.me || restarting || saving || !state.edit || !entryConflict || entryConflict === "gone") return;
+  const session = state.session, snapshot = state.edit;
+  setSaving(true); message("entry-error", "");
+  try {
+    const latest = await api("entries/" + encodeURIComponent(snapshot.id));
+    if (session !== state.session) return;
+    if (latest?.id !== snapshot.id || !entryWriteTag(latest)) {
+      message("entry-error", "최신 거래를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+      return;
+    }
+    populateEntry(latest, null, null);
+    $("entry-amount").focus();
+    if (latest.transaction_date !== snapshot.transaction_date) {
+      const selectDate = state.view === "calendar" || Boolean(state.filterDate);
+      state.month = latest.transaction_date.slice(0, 7);
+      clearFocus();
+      if (selectDate) state.filterDate = latest.transaction_date;
+      $("search").value = ""; $("kind-filter").value = "";
+      await loadMonth();
+    } else {
+      await loadMonth({quiet: true});
+    }
+  } catch (error) {
+    if (session === state.session) reportEntryRequestError(error);
+  } finally {
+    finishEntryRequest(session);
+  }
+});
+
 $("entry-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  if (!state.me || restarting || saving || $("entry-fields").disabled) return;
+  if (!state.me || restarting || saving || entryConflict || $("entry-fields").disabled) return;
   const session = state.session;
   message("entry-error","");
   const kind = $("entry-kind").value, isTransfer = transfer(kind);
@@ -936,39 +1006,50 @@ $("entry-form").addEventListener("submit",async e=>{
     transaction_date: $("entry-date").value, kind, amount_krw: amount, category: isTransfer ? kindNames[kind] : $("entry-category").value.trim(),
     account, counter_account: isTransfer ? counter : null, memo: $("entry-memo").value.trim()
   };
-  const editing = Boolean(state.edit);
+  const snapshot = state.edit;
+  const ifMatch = snapshot ? entryWriteTag(snapshot) : undefined;
+  if (snapshot && !ifMatch) { setEntryConflict("unavailable"); return; }
   const merchant = $("entry-merchant").value.trim();
   const payerId = $("entry-payer").value;
   let tags;
   try { tags = draftTags(); }
   catch (error) { message("entry-error", error.message); return; }
-  if (merchant !== (state.edit?.merchant ?? "")) body.merchant = merchant;
-  if (JSON.stringify(tags) !== JSON.stringify(state.edit?.tags ?? [])) body.tags = tags;
-  const previousPayer = state.edit?.payer_id;
-  const previousDefault = previousPayer === state.me.id && !state.edit?.original_entry_id;
+  if (merchant !== (snapshot?.merchant ?? "")) body.merchant = merchant;
+  if (JSON.stringify(tags) !== JSON.stringify(snapshot?.tags ?? [])) body.tags = tags;
+  const previousPayer = snapshot?.payer_id;
+  const previousDefault = previousPayer === state.me.id && !snapshot?.original_entry_id;
   if (payerId !== (previousDefault ? "" : previousPayer ?? "")) body.payer_id = payerId || null;
   if (state.refundSource) body.original_entry_id = state.refundSource.id;
-  if (!editing) body.client_id = state.clientId;
+  if (!snapshot) body.client_id = state.clientId;
   setSaving(true);
   try {
-    await api(editing ? "entries/"+encodeURIComponent(state.edit.id) : "entries", {method: editing?"PATCH":"POST",body});
+    await api(snapshot ? "entries/" + encodeURIComponent(snapshot.id) : "entries",
+      {method: snapshot ? "PATCH" : "POST", body, ifMatch});
     $("entry-dialog").close(); state.month=body.transaction_date.slice(0,7); clearFocus();
     if (state.view === "calendar") state.filterDate = body.transaction_date;
     $("search").value=""; $("kind-filter").value="";
-    message("notice", editing ? "거래를 수정했습니다." : state.refundSource ? "부분 환불을 기록했습니다." : "거래를 저장했습니다.");
+    message("notice", snapshot ? "거래를 수정했습니다." : state.refundSource ? "부분 환불을 기록했습니다." : "거래를 저장했습니다.");
     await loadMonth();
-  } catch(err) { if (session === state.session) message("entry-error",err.message); }
-  finally { if (session === state.session) setSaving(false); }
+  } catch (error) {
+    if (session !== state.session) return;
+    if (snapshot) reportEntryRequestError(error);
+    else message("entry-error", error.message);
+  } finally { finishEntryRequest(session); }
 });
 $("delete-entry").addEventListener("click",async()=>{
-  if (!state.edit || saving || !window.confirm("이 거래를 삭제할까요? 가족의 장부와 합계에 바로 반영됩니다.")) return;
+  const snapshot = state.edit;
+  if (!state.me || restarting || !snapshot || saving || entryConflict) return;
+  const ifMatch = entryWriteTag(snapshot);
+  if (!ifMatch) { setEntryConflict("unavailable"); return; }
+  if (!window.confirm("이 거래를 삭제할까요? 가족의 장부와 합계에 바로 반영됩니다.")) return;
   const session = state.session;
   setSaving(true); message("entry-error","");
   try {
-    await api("entries/"+encodeURIComponent(state.edit.id),{method:"DELETE"});
+    await api("entries/" + encodeURIComponent(snapshot.id), {method: "DELETE", ifMatch});
     $("entry-dialog").close(); message("notice","거래를 삭제했습니다."); await loadMonth();
-  } catch(err) { if (session === state.session) message("entry-error",err.message); }
-  finally { if (session === state.session) setSaving(false); }
+  } catch (error) {
+    if (session === state.session) reportEntryRequestError(error);
+  } finally { finishEntryRequest(session); }
 });
 function showLedgerNav(ledger) {
   for (const [id, active] of [["ledger-nav", ledger], ["members-nav", !ledger]]) {
