@@ -30,6 +30,14 @@ Debian 13, Python 3.12.14, SQLite 3.53.1, Uvicorn 단일 프로세스에서 같�
 
 Chromium 156 데스크톱(1280×720)에서는 일별 거래와 잔액이 표시된 뒤 월말 점검을 눌렀다. 68건 사례에서 클릭부터 그릴 기회까지의 중앙값/p95는 월말 점검 59/66 ms, 전체 예산 상세 29/35 ms(59건), 카드 상세 29/39 ms(47건), 미분류 상세 29/30 ms(14건)였다. 동작마다 12회 측정했다. 집중 사례에서는 전체 예산 상세 1,785건에 대해 271/836 ms가 걸렸다(별도 10회). 상세는 이미 받은 스냅숏에서 그려지므로 이 차이에는 브라우저에서 많은 거래 행을 배치하는 비용이 포함된다.
 
+## 개인 계정의 외부 웹 체험
+
+외부 서버가 없는 가족은 alwaysdata의 개인용 Free 플랜을 합성 장부로 시험할 수 있다. 계정 소유자가 Free를 선택하면 기본 웹 주소와 디스크 1GB, 메모리 256MB가 제공된다. 무료 계정은 가입 첫해에 120일마다 관리자 화면에 로그인해야 한다. 가입 과정에서 별도 카드 확인을 요구할 수 있으므로 계정 소유자가 직접 처리한다. [요금과 제한](https://help.alwaysdata.com/en/docs/admin-billing/billing/public-cloud-prices/) · [휴면 계정 조건](https://help.alwaysdata.com/en/docs/admin-billing/profile/alerts-notifications/) · [공식 가입](https://www.alwaysdata.com/en/register/)
+
+배포 권한을 받은 뒤 사이트 유형은 **User program**, 애플리케이션은 Python 3.12에서 저장소의 `ledger.server:app`과 `requirements.txt`를 사용한다. 웹 프로세스 한 개를 할당된 IP와 포트에 연결한다. `LEDGER_PUBLIC_ORIGIN`은 계정의 실제 HTTPS 주소, `LEDGER_DB`는 공개 파일 경로 밖의 영속 파일로 지정한다. 플랫폼 문서상 HTTP 서버는 로컬 디스크를 사용하고 SSH·예약 작업은 NFS에서 같은 파일에 접근한다. 실행 중인 WAL 원장의 온라인 백업은 HTTP 서버와 같은 호스트에서 수행할 경로를 검증해야 한다. [Python ASGI 실행](https://help.alwaysdata.com/en/docs/web-hosting/languages/python/configuration/) · [저장소 구조](https://help.alwaysdata.com/en/docs/technical-specifications/architecture/)
+
+계정에 실제 연결한 뒤에는 HTTPS 쓰기·보안 쿠키, 두 가족 계정 사이의 거래 반영과 개인 내역 격리, 웹 프로세스 재시작, 백업에서 새 경로로 복원, 한국에서 탭 전환과 이관 시 메모리를 점검한다. 이 호스팅에서 통과한 기록과 운영용 복원 수단을 확보한 뒤 실데이터 이관을 별도로 결정한다.
+
 ## 운영 컨테이너
 
 보유한 Linux 서버가 있으면 아래 구성을 그대로 사용할 수 있다. 새 서버가 필요할 때의 기본 제안은 Docker와 Caddy를 올릴 수 있는 Amazon Lightsail Linux 가상 서버다. 공식 요금표의 공인 IPv4·메모리 1GB·디스크 40GB 구성은 기본 월 7달러다. 도메인·별도 스냅샷·초과 전송·세금은 별도일 수 있다. 계정 소유자가 선택한 뒤 실제 리전의 결제 화면과 도메인을 확인하고 배포한다. [공식 요금표](https://aws.amazon.com/lightsail/pricing/)

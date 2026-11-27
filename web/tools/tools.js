@@ -611,7 +611,8 @@ $("commit-import").addEventListener("click", () => {
   const scope = ledgerScope(profile);
   const destination = scope === "personal" ? ledgerScopeLabel(scope) : `${ledgerScopeLabel(scope)} · ${profile.household_name}`;
   if (!window.confirm([destination, ledgerScopeVisibility(scope), `선택한 거래 · ${dates} · ${rows.length}건`,
-    importTotalsText(totals), "이 거래를 서버에 보내 장부에 가져올까요?"].join("\n"))) return;
+    importTotalsText(totals), $("import-history-balance-hint").textContent,
+    "이 거래를 서버에 보내 장부에 가져올까요?"].join("\n"))) return;
   run([$("commit-import")], () => exchangeOperation(async () => {
     importMessage("import-feedback");
     showImportedMonth();
