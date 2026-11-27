@@ -43,6 +43,8 @@ let switchingScope = false;
 let foregroundTimer = 0;
 let foregroundHandled = false;
 let entryOpener = null;
+let entryReturnId = null;
+let originalRequest = null;
 let entryPresets = [];
 let presetRequest = null;
 let signupCheckEmail = "";
@@ -108,6 +110,7 @@ function resetSession() {
   state.assetOptions.clear();
   state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; clearFocus();
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
+  clearRefundOriginal(); entryReturnId = null;
   setEntryConflict(null);
   entryPresets = []; presetRequest = null; favoriteRequests.clear();
   for (const id of ["preset-picker", "categories", "accounts", "counter-accounts", "entry-payer", "entry-tags"]) {
@@ -599,7 +602,7 @@ function entryTitle(item) {
 }
 function entryRow(item, inMonthClose = false) {
   const editable = item.author_id === state.me?.id;
-  const canOpen = editable || item.kind === "expense" || inMonthClose;
+  const canOpen = editable || item.kind === "expense" || item.original_entry_id || inMonthClose;
   const row = el(canOpen ? "button" : "div", undefined, `entry-row ${item.kind}${editable ? " edit" : ""}`);
   const kind = el("span", kindNames[item.kind], "entry-kind");
   const details = el("span",undefined,"entry-details");
@@ -1165,6 +1168,81 @@ function defaultFavoriteName(item) {
   return [...(item.merchant || item.memo || entryTitle(item)).trim()].slice(0, 40).join("").trim();
 }
 
+function clearRefundOriginal() {
+  originalRequest?.abort();
+  originalRequest = null;
+  shown("entry-original", false);
+  $("entry-original").removeAttribute("aria-disabled");
+  message("entry-link", "");
+}
+
+function describeOriginal(item) {
+  return `원거래 ${item.transaction_date} · ${entryTitle(item)} · ${won(item.amount_krw)}`;
+}
+
+function showRefundOriginal(item, origin) {
+  clearRefundOriginal();
+  if (origin) message("entry-link", describeOriginal(origin));
+  if (!item?.original_entry_id) return;
+  shown("entry-original", true);
+  message("entry-link", "원거래를 불러오는 중…");
+  resolveRefundOriginal();
+}
+
+function changedRefundDraft(item) {
+  const fields = {
+    "entry-date": item.transaction_date, "entry-amount": String(item.amount_krw), "entry-memo": item.memo || "",
+    "entry-merchant": item.merchant || "", "entry-payer": item.payer_id || "", "entry-tag": ""
+  };
+  return Object.entries(fields).some(([id, value]) => $(id).value !== value) ||
+    JSON.stringify(state.entryTags) !== JSON.stringify(item.tags ?? []);
+}
+
+async function resolveRefundOriginal(open = false) {
+  const id = state.openedEntry?.original_entry_id;
+  if (!id || (open && saving) || originalRequest) return;
+  const controller = new AbortController(), session = state.session;
+  originalRequest = controller;
+  $("entry-original").setAttribute("aria-disabled", "true");
+  const current = () => originalRequest === controller && session === state.session &&
+    $("entry-dialog").open && state.openedEntry?.original_entry_id === id;
+  try {
+    const original = await api("entries/" + encodeURIComponent(id), {signal: controller.signal});
+    if (!current()) return;
+    if (original?.id !== id || original.kind !== "expense") {
+      message("entry-link", "원거래를 볼 수 없습니다.");
+      return;
+    }
+    message("entry-link", describeOriginal(original));
+    if (!open || saving) return;
+    if (state.edit && changedRefundDraft(state.edit) &&
+        !window.confirm("저장하지 않은 변경을 버리고 원거래를 볼까요?")) return;
+    openOriginalPurchase(original);
+  } catch (error) {
+    if (current()) message("entry-link", [403, 404].includes(error.status) ? "원거래를 볼 수 없습니다."
+      : "원거래를 불러오지 못했습니다. 다시 시도해 주세요.");
+  } finally {
+    if (originalRequest === controller) {
+      originalRequest = null;
+      $("entry-original").removeAttribute("aria-disabled");
+    }
+  }
+}
+
+function openOriginalPurchase(original) {
+  const month = original.transaction_date.slice(0, 7);
+  if (month !== state.month) monthCloseSelection = null;
+  state.month = month;
+  clearFocus(); message("notice", "");
+  $("search").value = ""; $("kind-filter").value = "";
+  entryOpener = null;
+  entryReturnId = `ledger-entry-${original.id}`;
+  populateEntry(original, null, null);
+  $("dialog-title").focus();
+  setView("list");
+  loadMonth();
+}
+
 function populateEntry(item, preset, origin) {
   const readOnly = Boolean(item && item.author_id !== state.me.id);
   state.edit = readOnly ? null : item;
@@ -1188,15 +1266,13 @@ function populateEntry(item, preset, origin) {
   message("entry-error", "");
   setEntryConflict(state.edit && !entryWriteTag(state.edit) ? "unavailable" : null);
   renderEntryFields(preset);
+  showRefundOriginal(item, origin);
 }
 
 function renderEntryFields(preset, preserveExtra = false) {
   const item = state.openedEntry, origin = state.refundSource;
   const readOnly = Boolean(item && !state.edit);
   const linked = Boolean(origin || item?.original_entry_id);
-  message("entry-link", origin ? `원거래 ${origin.transaction_date} · ${entryTitle(origin)} · ${won(origin.amount_krw)}`
-    : linked ? "원거래에 연결된 환불" : "");
-
   const fields = item || preset || origin;
   $("entry-fields").disabled = readOnly;
   $("entry-kind").value = origin ? "refund" : fields?.kind || "expense";
@@ -1254,6 +1330,7 @@ function refreshSharedEntry(month, entries, fromMonthClose = false) {
   shown("favorite-entry", latest.kind !== "refund");
   shown("entry-refund", latest.kind === "expense");
   renderEntryFields(null, true);
+  if (latest.original_entry_id !== item.original_entry_id) showRefundOriginal(latest, null);
   if (dialog.contains(focused) && focused.closest("[hidden]")) $("close-dialog").focus({preventScroll: true});
 }
 
@@ -1273,6 +1350,7 @@ $("entry-refund").addEventListener("click", () => {
   populateEntry(null, null, state.openedEntry);
   $("entry-amount").focus();
 });
+$("entry-original").addEventListener("click", () => resolveRefundOriginal(true));
 $("add-tag").addEventListener("click", addTags);
 $("entry-tag").addEventListener("keydown", event => {
   if (event.key !== "Enter" || event.isComposing) return;
@@ -1287,8 +1365,12 @@ $("new-entry").addEventListener("click",()=>openEntry());
 $("close-dialog").addEventListener("click",()=>{ if (!saving) $("entry-dialog").close(); });
 $("entry-dialog").addEventListener("cancel",e=>{ if (saving) e.preventDefault(); });
 $("entry-dialog").addEventListener("close", () => {
-  restoreLedgerFocus(entryOpener);
+  clearRefundOriginal();
+  if (entryReturnId) {
+    ($(entryReturnId) || document.querySelector('[data-view][aria-pressed="true"]'))?.focus();
+  } else restoreLedgerFocus(entryOpener);
   entryOpener = null;
+  entryReturnId = null;
 });
 function setSaving(value) {
   saving = value;

@@ -29,6 +29,35 @@
         <button id="today" type="button" class="text-button">오늘</button>
       </form>
       <p class="hint">기준일까지 기록된 거래가 잔액에 반영됩니다.</p>
+      <section id="reconciliation" aria-labelledby="reconciliation-title">
+        <h2 id="reconciliation-title">계좌 잔액 대조</h2>
+        <p class="hint">선택한 기준일의 장부 잔액과 실제 마감 잔액을 비교합니다. 체크카드는 연결 계좌를 선택하세요.</p>
+        <p id="reconciliation-empty" class="hint" hidden>이 장부에 대조할 은행 계좌, 현금 또는 저축 자산이 없습니다.</p>
+        <form id="reconciliation-form" hidden>
+          <p class="hint"><time id="reconciliation-date"></time> <a href="#as-of">기준일 바꾸기</a></p>
+          <div class="reconciliation-fields">
+            <div>
+              <label for="reconciliation-asset">대조할 자산</label>
+              <select id="reconciliation-asset" required></select>
+            </div>
+            <div>
+              <label for="reconciliation-amount">실제 잔액 (원)</label>
+              <input id="reconciliation-amount" type="text" autocomplete="off" maxlength="64" required
+                     aria-describedby="reconciliation-amount-hint reconciliation-error">
+            </div>
+            <button type="submit" class="secondary" id="reconciliation-submit">잔액 대조</button>
+          </div>
+          <p id="reconciliation-amount-hint" class="hint">마이너스 잔액은 앞에 -를 붙이세요.</p>
+          <p id="reconciliation-pending" class="hint" hidden>기준일을 조회한 뒤 잔액을 대조하세요.</p>
+          <p id="reconciliation-error" class="error" role="alert"></p>
+        </form>
+        <p id="reconciliation-status" role="status"></p>
+        <dl id="reconciliation-result" hidden>
+          <div><dt>장부 잔액</dt><dd id="reconciliation-ledger"></dd></div>
+          <div><dt>실제 잔액</dt><dd id="reconciliation-actual"></dd></div>
+          <div><dt>차이 (실제 − 장부)</dt><dd id="reconciliation-difference"></dd></div>
+        </dl>
+      </section>
       <p id="empty" hidden>기록된 자산이 없습니다.</p>
       <ul id="asset-list" class="asset-list" aria-label="자산별 잔액"></ul>
     </section>

@@ -11,10 +11,13 @@ const won = amount => formatter.format(amount) + "원";
 const dialog = byId("settings");
 const settings = byId("settings-form");
 const dateField = byId("as-of");
+const reconciliationAsset = byId("reconciliation-asset");
+const reconciliationAmount = byId("reconciliation-amount");
 let isOwner = false;
 let profile = null;
 let restarting = false;
 let selectedDate = null;
+let balanceDate = null;
 let requestNumber = 0;
 let displayedAssets = [];
 
@@ -25,6 +28,8 @@ function restartSession() {
   isOwner = false;
   requestNumber++;
   displayedAssets = [];
+  balanceDate = null;
+  renderReconciliation();
   if (dialog.open) dialog.close();
   settings.reset();
   byId("linked-bank").replaceChildren();
@@ -137,15 +142,88 @@ function assetRow(asset) {
   return row;
 }
 
+function clearReconciliationResult() {
+  reconciliationAmount.removeAttribute("aria-invalid");
+  byId("reconciliation-error").textContent = "";
+  byId("reconciliation-status").textContent = "";
+  byId("reconciliation-result").hidden = true;
+  for (const field of ["ledger", "actual", "difference"]) {
+    byId("reconciliation-" + field).textContent = "";
+  }
+}
+
+function resetReconciliationAmount() {
+  reconciliationAmount.value = "";
+  clearReconciliationResult();
+}
+
+function syncReconciliationDate() {
+  const current = balanceDate === dateField.value;
+  byId("reconciliation-submit").disabled = !current;
+  byId("reconciliation-pending").hidden = current;
+}
+
+function renderReconciliation() {
+  const selected = reconciliationAsset.value;
+  const eligible = displayedAssets.filter(asset => ["cash", "bank", "savings"].includes(assetKind(asset)));
+  reconciliationAsset.replaceChildren(
+    new Option("자산을 선택하세요", ""),
+    ...eligible.map(asset => new Option(asset.name, asset.name)),
+  );
+  reconciliationAsset.value = eligible.some(asset => asset.name === selected) ? selected : "";
+  byId("reconciliation-form").hidden = !eligible.length;
+  byId("reconciliation-empty").hidden = Boolean(eligible.length);
+  const date = byId("reconciliation-date");
+  date.dateTime = balanceDate ?? "";
+  date.textContent = balanceDate ? `${balanceDate} 기준` : "";
+  resetReconciliationAmount();
+  syncReconciliationDate();
+}
+
+byId("reconciliation-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const asset = displayedAssets.find(item => item.name === reconciliationAsset.value);
+  if (restarting || balanceDate !== dateField.value || !asset) return;
+  clearReconciliationResult();
+  const text = reconciliationAmount.value.trim();
+  if (!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text)) {
+    reconciliationAmount.setAttribute("aria-invalid", "true");
+    byId("reconciliation-error").textContent = "원 단위 정수로 입력하세요.";
+    reconciliationAmount.focus();
+    return;
+  }
+  const actual = BigInt(text.replaceAll(",", ""));
+  const expected = BigInt(asset.balance_krw);
+  const difference = actual - expected;
+  const status = byId("reconciliation-status");
+  status.classList.toggle("difference", difference !== 0n);
+  byId("reconciliation-ledger").textContent = won(expected);
+  byId("reconciliation-actual").textContent = won(actual);
+  byId("reconciliation-difference").textContent = (difference > 0n ? "+" : "") + won(difference);
+  byId("reconciliation-result").hidden = false;
+  status.textContent = difference === 0n ? "잔액 일치" : "잔액 차이 있음";
+});
+reconciliationAsset.addEventListener("change", resetReconciliationAmount);
+reconciliationAmount.addEventListener("input", clearReconciliationResult);
+dateField.addEventListener("input", () => {
+  resetReconciliationAmount();
+  syncReconciliationDate();
+});
+
 async function loadBalances(cutoff, message = "") {
   const request = ++requestNumber;
   const query = cutoff ? "?" + new URLSearchParams({ as_of: cutoff }) : "";
+  balanceDate = null;
+  resetReconciliationAmount();
+  syncReconciliationDate();
   try {
     const result = await api("/api/assets" + query);
     if (request !== requestNumber) return;
     selectedDate = cutoff;
     dateField.value = result.as_of;
+    balanceDate = result.as_of;
     displayedAssets = result.assets;
+    renderReconciliation();
     byId("asset-list").replaceChildren(...result.assets.map(assetRow));
     byId("empty").hidden = result.assets.length > 0;
     byId("ledger").hidden = false;
@@ -249,6 +327,7 @@ async function initialize() {
     byId("add-asset").hidden = !isOwner;
     const date = new URLSearchParams(location.search).get("as_of");
     await loadBalances(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date ?? "") ? date : null);
+    if (!restarting && location.hash === "#reconciliation") byId("reconciliation").scrollIntoView();
   } catch (error) {
     showError(error);
   }

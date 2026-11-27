@@ -69,9 +69,11 @@ struct EntryEditor: View {
                 if let legacyDraft {
                     legacyDraftNotice(legacyDraft)
                 }
-                if linkedRefund {
+                if let entry, entry.kind == .refund, entry.originalEntryId != nil {
+                    LedgerRefundOriginSection(client: client, refund: entry)
+                } else if linkedRefund {
                     Section("원거래") {
-                        if let original = selectedOriginal {
+                        if let original = selectedOriginal, store.isActive(client) {
                             Text(original.merchant.flatMap { $0.isEmpty ? nil : $0 } ?? original.category)
                             Text(original.transactionDate + " · " + LedgerAmount.won(original.amountKrw))
                                 .font(.subheadline).foregroundStyle(.secondary)

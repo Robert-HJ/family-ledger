@@ -261,6 +261,15 @@ final class LedgerAPI {
         return result.code
     }
     func entry(id: String) async throws -> LedgerEntry { try decode(await data("entries/\(id)")) }
+    func originalExpense(for refund: LedgerEntry) async throws -> LedgerEntry {
+        let unavailable = LedgerMessage("연결된 지출을 확인할 수 없습니다.")
+        guard context != nil, refund.kind == .refund, let id = refund.originalEntryId,
+              !id.isEmpty else { throw unavailable }
+        let original = try await entry(id: id)
+        guard original.id == id, original.kind == .expense else { throw unavailable }
+        return original
+    }
+
     func save(_ draft: EntryDraft, editing entry: LedgerEntry? = nil) async throws {
         let ifMatch = try entry.map(requiredETag)
         let encoded = try LedgerJSON.encoder.encode(draft.payload(forUpdate: entry != nil))
