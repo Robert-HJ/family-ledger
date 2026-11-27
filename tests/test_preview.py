@@ -37,10 +37,10 @@ def launch(root, revision, *flags):
             else:
                 log.seek(0)
                 raise AssertionError(f"No preview launch record for {revision}: {log.read()}")
-            with httpx.Client(base_url=f"http://127.0.0.1:{info['port']}", timeout=0.3, trust_env=False) as client:
+            with httpx.Client(base_url=f"http://127.0.0.1:{info['port']}", trust_env=False) as client:
                 while time.monotonic() < deadline and process.poll() is None:
                     try:
-                        client.get("/").raise_for_status()
+                        client.get("/", timeout=0.3).raise_for_status()
                         break
                     except httpx.TransportError:
                         time.sleep(0.05)

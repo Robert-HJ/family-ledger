@@ -47,13 +47,19 @@ def verify_separate_retry(browser, base, *, lost_reply):
         workbook = exchange_workbook(7300, "LOCAL_ONLY_UNSELECTED")
         rows = open_import(page, base, workbook)
         select(rows, 1)
-        with preview_submission(page) as original:
+        history_requests = []
+        page.route("**/api/exchange/batches", lambda route: history_requests.append(route), times=1)
+        with preview_submission(page) as original, page.expect_request("**/api/exchange/batches"):
             submit_exchange(page)
         expect(page.locator("#preview")).to_be_hidden()
-        expect(page.locator("#import-batches li")).to_have_count(1)
         original_source = original.value.post_data_json["source"]
 
+        # Start opening the workbook as soon as the post-commit history can resume.
+        expect(page.get_by_label("엑셀 파일")).to_be_disabled()
+        expect(page.get_by_role("button", name="미리보기", exact=True)).to_be_disabled()
+        history_requests.pop().continue_()
         rows = open_exchange_workbook(page, workbook)
+        expect(page.locator("#import-batches li")).to_have_count(1)
         select(rows, 0)
         submit_exchange(page)
         expect(rows.nth(0)).to_contain_text("중복 가능성")

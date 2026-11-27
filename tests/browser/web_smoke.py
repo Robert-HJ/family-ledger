@@ -122,11 +122,19 @@ def exchange_workbook(hidden_amount, hidden_note):
 
 
 def open_exchange_workbook(page, data):
-    page.locator("#preview-form input").set_input_files({
+    file_picker = page.get_by_label("엑셀 파일")
+    expect(file_picker).to_be_visible()
+    expect(file_picker).to_be_enabled()
+    file_picker.set_input_files({
         "name": "LOCAL_ONLY_ORIGINAL.xlsx", "mimeType": XLSX_MIME, "buffer": data,
     })
-    page.get_by_role("button", name="미리보기", exact=True).press("Enter")
-    page.get_by_label("시트", exact=True).select_option("LOCAL_ONLY_SELECTED_TAB")
+    page.get_by_role("button", name="미리보기", exact=True).click()
+    try:
+        expect(page.locator("#preview")).to_be_visible()
+    except AssertionError as error:
+        notice = " ".join(page.locator("#notice").all_text_contents()).strip()
+        raise AssertionError(f"Workbook preview did not open. App notice: {notice or '(empty)'}") from error
+    page.get_by_role("combobox", name="시트", exact=True).select_option("LOCAL_ONLY_SELECTED_TAB")
     amount = page.get_by_role("combobox", name="금액(원)", exact=True)
     expect(amount.locator("option", has_text="지출원")).to_have_count(1)
     amount.select_option("지출원")
