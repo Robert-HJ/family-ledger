@@ -60,3 +60,18 @@ class WatchProgressTests(unittest.TestCase):
             self.assertEqual(second["checkpoint"]["head"], first["checkpoint"]["head"])
             self.assertEqual(second["runnable"], ["ledger"])
             self.assertIn("작업자", result.stderr)
+
+    def test_verified_release_is_reported_with_optional_remote_pending(self):
+        from tools.queue import inspect_queue
+
+        report = inspect_queue([
+            {"id": "web_deploy", "state": "done", "evidence": "verified HTTPS"},
+            {"id": "ios_install", "state": "done", "evidence": "device result"},
+            {"id": "release", "state": "done", "needs": ["web_deploy", "ios_install"],
+             "evidence": "accepted both platforms"},
+            {"id": "private_remote", "state": "blocked", "reason": "remote pending"},
+        ])
+        with TemporaryDirectory() as folder:
+            result = observe(Path(folder), "01", "abc", report)
+            self.assertEqual(result["action"], "report_release")
+            self.assertEqual(report["blocked"][0]["id"], "private_remote")

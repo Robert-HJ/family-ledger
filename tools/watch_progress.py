@@ -22,6 +22,7 @@ def observe(state_dir, slot, head, report):
         "task": task.get("id"),
         "checkpoint": task.get("checkpoint"),
         "status": report["status"],
+        "release_complete": report.get("release_complete", False),
     }
     path = state_dir / "family-ledger-observation.json"
     with (state_dir / "family-ledger-observation.lock").open("a") as lock:
@@ -35,7 +36,9 @@ def observe(state_dir, slot, head, report):
 
         unchanged = previous.get("checkpoint") == checkpoint
         action = report["status"]
-        if task and unchanged:
+        if checkpoint["release_complete"]:
+            action = "report_release"
+        elif task and unchanged:
             action = "inspect_owner_and_resume"
         result = {"slot": slot, "checkpoint": checkpoint, "action": action}
         # A stopped observation must leave the last complete one readable.

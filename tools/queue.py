@@ -51,6 +51,7 @@ def inspect_queue(steps):
         status = "reconcile"
     return {
         "status": status,
+        "release_complete": "release" in done,
         "next": candidates[0] if candidates else None,
         "runnable": [step["id"] for step in candidates],
         "blocked": blocked,
@@ -70,6 +71,8 @@ def print_report(report):
         print(task["acceptance"])
         if task["state"] == "active" and task.get("checkpoint"):
             print(f"재개 지점 [{task['id']}] {task['checkpoint']}")
+    elif report["release_complete"] and report["status"] != "complete":
+        print("정식판 인계가 검증됐습니다. 별도로 남은 작업은 아래에서 확인하세요.")
     elif report["status"] == "complete":
         print("등록된 작업을 모두 완료했습니다.")
     else:
