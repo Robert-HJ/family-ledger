@@ -32,7 +32,7 @@ def git(*args):
 
 
 def checkout(pathspec):
-    return git("rev-parse", "HEAD"), bool(git("status", "--porcelain=v1", "--untracked-files=all", *pathspec))
+    return git("rev-parse", "HEAD"), git("status", "--porcelain=v1", "--untracked-files=all", *pathspec)
 
 
 def publish(path, report):
@@ -65,13 +65,16 @@ def run_command(command):
 
 
 def run_checks(path, pathspec):
-    revision, dirty = checkout(pathspec)
+    revision, initial_status = checkout(pathspec)
     commands = [
         ("unit", ["-m", "unittest", "discover", "-s", "tests", "-v"]),
         ("upgrade", ["tests/upgrade_smoke.py"]),
         ("queue", ["tools/queue.py"]),
     ]
-    for script in sorted((ROOT / "tests/browser").glob("*_smoke.py")):
+    browsers = sorted((ROOT / "tests/browser").glob("*_smoke.py"))
+    if not browsers:
+        raise ValueError("No tests/browser/*_smoke.py checks were found")
+    for script in browsers:
         commands.append((f"browser/{script.name}", [str(script.relative_to(ROOT))]))
     checks = [
         {"name": name, "command": [sys.executable, *args], "status": "pending", "exit_code": None}
@@ -79,7 +82,7 @@ def run_checks(path, pathspec):
     ]
     report = {
         "revision": revision,
-        "dirty": dirty,
+        "dirty": bool(initial_status),
         "status": "running",
         "started_at": now(),
         "checks": checks,
@@ -111,12 +114,12 @@ def run_checks(path, pathspec):
             break
         if check["status"] == "failed":
             status, exit_code = "failed", 1
-    final_revision, final_dirty = checkout(pathspec)
-    changed = (revision, dirty) != (final_revision, final_dirty)
+    final_revision, final_status = checkout(pathspec)
+    changed = (revision, initial_status) != (final_revision, final_status)
     if changed and status == "passed":
         status, exit_code = "checkout_changed", 1
     report.update(status=status, finished_at=now(), final_revision=final_revision,
-                  final_dirty=final_dirty, checkout_changed=changed)
+                  final_dirty=bool(final_status), checkout_changed=changed)
     publish(path, report)
     print(f"Candidate verification: {status}. Report: {path}", flush=True)
     return exit_code

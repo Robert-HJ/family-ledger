@@ -15,7 +15,7 @@ class CandidateVerificationTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.report = self.root / "candidate.json"
-        self.write(".gitignore", "__pycache__/\n")
+        self.write(".gitignore", "__pycache__/\n.check-started\n")
         self.write("tools/queue.py", "print('ready')\n")
         self.write("tests/test_sample.py", "import unittest\n\nclass Sample(unittest.TestCase):\n    def test_example(self):\n        pass\n")
         self.write("tests/upgrade_smoke.py", "")
@@ -55,16 +55,16 @@ class CandidateVerificationTests(unittest.TestCase):
         ])
 
     def test_terminal_signal_records_interruption_and_leaves_future_checks_pending(self):
-        self.write("tests/upgrade_smoke.py", "import time\ntime.sleep(30)\n")
+        self.write("tests/upgrade_smoke.py", "import time\nfrom pathlib import Path\nPath('.check-started').touch()\ntime.sleep(30)\n")
         self.commit()
         process = subprocess.Popen(self.command(), cwd=self.root, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline and process.poll() is None:
-                if self.report.exists():
+                if (self.root / ".check-started").exists():
                     report = json.loads(self.report.read_text(encoding="utf-8"))
-                    if report["checks"][1]["status"] == "running":
-                        break
+                    self.assertEqual(report["checks"][1]["status"], "running")
+                    break
                 time.sleep(0.02)
             else:
                 self.fail("Upgrade check did not start")
