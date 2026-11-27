@@ -209,8 +209,18 @@
       "month_end_web",
       "month_end_ios"
     ],
-    "acceptance": "직접 식비와 등록한 장보기·외식 및 부분 환불을 한 번씩 합산한다. 대분류 소계가 예산 사용액과 일치하고, 웹·Swift 양쪽에서 소분류와 결제수단으로 좁힌 결과를 표시 거래와 대조한다. 이름 변경·보관·다른 가구·미등록 분류도 확인한다.",
-    "checkpoint": "ledger/planning.py와 GET /api/entries의 category_paths 선택 기능, web/app.js, ios/Core/LedgerModels.swift 및 화면 담당이 작업 중. 저장된 거래 분류는 보존한다. 새 프로세스는 git diff와 tests/browser/category_hierarchy_smoke.py, 서버·Swift 테스트를 확인한다."
+    "acceptance": "직접 식비와 등록한 장보기·외식 및 부분 환불을 한 번씩 합산한다. 대분류 소계가 예산 사용액과 일치하고, 웹·Swift 양쪽에서 소분류와 결제수단으로 좁힌 결과를 표시 거래와 대조한다. 이름 변경·보관·다른 가구·미등록 분류도 확인한다. 새 거래에서 가구에 등록된 현재 분류를 선택하고 직접 입력도 할 수 있다.",
+    "checkpoint": "서버의 거래 분류 경로 조회, 웹·iPhone 대분류/소분류 상세와 신규 입력 분류 선택을 구현 중이다. tests/test_server.py, tests/browser/category_hierarchy_smoke.py, ios/Tests에서 금액·이름 변경·보관·격리 및 첫 사용을 확인한다."
+  },
+  {
+    "id": "swift_verification",
+    "title": "재개한 담당도 Swift 실서버 검증을 같은 명령으로 실행",
+    "state": "active",
+    "needs": [
+      "resume_work"
+    ],
+    "acceptance": "빈 체크아웃과 일회용 DB에서 Swift 패키지·서버 통합 검사를 실행하고 커밋과 성공·실패를 후보 JSON에 남긴다. Apple SDK 검사 여부는 별도 표시한다.",
+    "checkpoint": "tools/verify_candidate.py --swift와 저장소 내부의 테스트 서버 구동 방법을 구현 중이다. 이전 /tmp 도우미 파일이 없는 새 복제본에서 검증한다."
   },
   {
     "id": "parity_review",
