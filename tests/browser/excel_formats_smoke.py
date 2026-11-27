@@ -60,6 +60,74 @@ def open_statement(page):
     expect(page.locator("#preview-totals")).to_contain_text("종류")
 
 
+def review_selection(page, *, dates, count, totals, confirm):
+    messages = []
+
+    def handle(dialog):
+        messages.append(dialog.message)
+        if confirm:
+            dialog.accept()
+        else:
+            dialog.dismiss()
+
+    page.once("dialog", handle)
+    page.locator("#commit-import").click()
+    assert len(messages) == 1, messages
+    message = messages[0]
+    for expected in ("예시 가족", *dates, f"{count}건", totals):
+        assert expected in message, message
+    assert "LOCAL_ONLY" not in message, message
+    return message
+
+
+def verify_desktop_reconciliation(page, base):
+    page.goto(base + "/tools/#exchange")
+    expect(page.locator("#import-history-refresh")).to_be_enabled()
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "LOCAL_ONLY_DESKTOP_SHEET"
+    sheet.append(["거래일", "종류", "자산", "분류", "금액", "상대계좌", "메모"])
+    sheet.append(["2025-02-12", "환불", "현금", "식비", 155, None, "LOCAL_ONLY_SELECTED_NOTE"])
+    sheet.append(["2025-02-20", "수입", "현금", "급여", 30000])
+    sheet.append(["2025-01-29", "지출", "현금", "식비", 1200])
+    sheet.append(["2025-02-11", "이체", "현금", "저축", 700, "저축"])
+    sheet.append(["2025-02-10", "지출", "현금", "식비", 415])
+    page.locator("#preview-form input").set_input_files({
+        "name": "LOCAL_ONLY_DESKTOP.xlsx", "mimeType": XLSX_MIME, "buffer": workbook_bytes(book),
+    })
+    page.get_by_role("button", name="미리보기", exact=True).click()
+    page.locator("#select-ready").click()
+    start = page.get_by_label("시작일", exact=True)
+    end = page.get_by_label("종료일", exact=True)
+    start.fill("2025-02-01")
+    end.fill("2025-02-28")
+    page.get_by_label("3행 가져오기", exact=True).uncheck()
+    requests = []
+    page.on("request", lambda request: requests.append(request) if request.method == "POST" else None)
+    message = review_selection(page, dates=("2025-02-10", "2025-02-12"), count=3,
+                               totals="수입 0원 · 순지출 260원 · 이체 700원", confirm=False)
+    assert all(date not in message for date in ("2025-02-01", "2025-02-28", "2025-02-20", "2025-01-29")), message
+    summary = page.request.get(base + "/api/summary?month=2025-02").json()
+    assert summary["transaction_count"] == 0, summary
+    assert not requests, [request.url for request in requests]
+
+    start.fill("2025-01-01")
+    page.locator("#select-ready").click()
+    monthly = page.locator("#selection-summary")
+    expect(monthly).to_contain_text("2025-01 · 수입 0원 · 순지출 1,200원 · 이체 0원")
+    expect(monthly).to_contain_text("2025-02 · 수입 30,000원 · 순지출 260원 · 이체 700원")
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    review_selection(page, dates=("2025-01-29", "2025-02-20"), count=5,
+                     totals="수입 30,000원 · 순지출 1,460원 · 이체 700원", confirm=True)
+    expect(page.locator("#import-result")).to_contain_text("5건")
+    assert [request.url.split("/api/")[-1] for request in requests] == ["exchange/preview", "exchange/commit"]
+    assert [row["row"] for row in requests[0].post_data_json["rows"]] == [2, 3, 4, 5, 6]
+    for month, expected in (("2025-01", (8, 13450, 4150, 10000)), ("2025-02", (4, 30000, 260, 700))):
+        summary = page.request.get(base + f"/api/summary?month={month}").json()
+        actual = tuple(summary[key] for key in ("transaction_count", "income_krw", "net_expense_krw", "transfers_krw"))
+        assert actual == expected, summary
+
+
 def verify_typed_transfer(page, base, requests):
     legacy = [
         {"row": 2, "transaction_date": "2025-03-01", "kind": "expense", "account": "생활비",
@@ -179,7 +247,8 @@ def verify(base):
                 "수입 13,450원 · 순지출 2,950원 · 이체 10,000원"
             )
             assert not requests, [(request.method, request.url) for request in requests]
-            submit_exchange(page)
+            review_selection(page, dates=("2025-01-02", "2025-01-04"), count=7,
+                             totals="수입 13,450원 · 순지출 2,950원 · 이체 10,000원", confirm=True)
             expect(page.locator("#import-result")).to_contain_text("7건")
             posted = [request for request in requests if request.method == "POST"]
             assert [request.url.split("/api/")[-1] for request in posted] == ["exchange/preview", "exchange/commit"]
@@ -208,6 +277,9 @@ def verify(base):
             replay = [request for request in requests if request.method == "POST"]
             assert len(replay) == 1 and replay[0].post_data_json["source"] == posted[0].post_data_json["source"]
             verify_typed_transfer(page, base, requests)
+            desktop = browser.new_page(viewport={"width": 1280, "height": 900}, storage_state=page.context.storage_state())
+            desktop.on("pageerror", lambda error: errors.append(str(error)))
+            verify_desktop_reconciliation(desktop, base)
             assert not errors, errors
         finally:
             browser.close()

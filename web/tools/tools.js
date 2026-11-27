@@ -193,6 +193,20 @@ function clearPreview() {
   updateSelection();
 }
 
+const emptyImportTotals = () => ({income: 0n, expense: 0n, transfer: 0n});
+
+function addImportAmount(total, row) {
+  const amount = BigInt(row.amount_krw);
+  if (row.kind === "income") total.income += amount;
+  else if (row.kind === "expense") total.expense += amount;
+  else if (row.kind === "refund") total.expense -= amount;
+  else total.transfer += amount;
+}
+
+function importTotalsText(total) {
+  return `수입 ${won(total.income)} · 순지출 ${won(total.expense)} · 이체 ${won(total.transfer)}`;
+}
+
 function updateSelection() {
   const hasPreview = Boolean(state.preview?.legacySource);
   const pendingMapping = !$("mapping-form").hidden && $("mapping-form").dataset.changed === "true";
@@ -207,16 +221,12 @@ function updateSelection() {
   for (const row of state.preview?.rows ?? []) {
     if (!selected.has(row.row)) continue;
     const month = row.transaction_date.slice(0, 7);
-    const total = totals.get(month) ?? {income: 0n, expense: 0n, transfer: 0n};
-    const amount = BigInt(row.amount_krw);
-    if (row.kind === "income") total.income += amount;
-    else if (row.kind === "expense") total.expense += amount;
-    else if (row.kind === "refund") total.expense -= amount;
-    else total.transfer += amount;
+    const total = totals.get(month) ?? emptyImportTotals();
+    addImportAmount(total, row);
     totals.set(month, total);
   }
   const result = [...totals.entries()].sort().map(([month, total]) => node("p",
-    `${month} · 수입 ${won(total.income)} · 순지출 ${won(total.expense)} · 이체 ${won(total.transfer)}`));
+    `${month} · ${importTotalsText(total)}`));
   $("selection-summary").replaceChildren(node("p", `공유할 거래 ${selected.size}건`), ...result);
 }
 
@@ -524,18 +534,29 @@ $("separate-import").addEventListener("click", () => {
   showNotice("별개 거래로 추가할 행을 각각 선택하세요.");
 });
 $("commit-import").addEventListener("click", () => {
+  const profile = state.me;
   const selected = new Set(selectedRows());
   const legacySource = state.preview?.legacySource;
-  if (!legacySource || !selected.size || state.exchangeBusy) return;
-  if (!window.confirm(`선택한 ${selected.size}건을 서버에 보내 가족 장부에 가져올까요?`)) return;
+  if (!profile || !legacySource || !selected.size || state.exchangeBusy) return;
   const separateSource = state.preview.separateSource;
   const reviewed = new Set();
   const rows = state.preview.rows.filter(row => selected.has(row.row)).map(({status, message, ...fields}) => {
     if (status === "overlap") reviewed.add(fields.row);
     return fields;
   });
+  if (!rows.length) return;
+  let firstDate = rows[0].transaction_date;
+  let lastDate = firstDate;
+  const totals = emptyImportTotals();
+  for (const row of rows) {
+    if (row.transaction_date < firstDate) firstDate = row.transaction_date;
+    if (row.transaction_date > lastDate) lastDate = row.transaction_date;
+    addImportAmount(totals, row);
+  }
+  const dates = firstDate === lastDate ? firstDate : `${firstDate} ~ ${lastDate}`;
+  if (!window.confirm([`대상 가족 장부 · ${profile.household_name}`, `선택한 거래 · ${dates} · ${rows.length}건`,
+    importTotalsText(totals), "이 거래를 서버에 보내 장부에 가져올까요?"].join("\n"))) return;
   run([$("commit-import")], () => exchangeOperation(async () => {
-    const profile = state.me;
     importMessage("import-feedback");
     const selection = await importFingerprint(rows);
     requireCurrentSession(profile);
