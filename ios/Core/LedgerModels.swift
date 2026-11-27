@@ -242,6 +242,47 @@ struct LedgerEntry: Decodable, Identifiable {
     }
 }
 
+struct LedgerExpenseSelection {
+    let entries: [LedgerEntry]
+
+    fileprivate init(entries: [LedgerEntry]) { self.entries = entries }
+
+    var netExpenseKrw: Int {
+        entries.reduce(0) { $0 + ($1.kind == .refund ? -$1.amountKrw : $1.amountKrw) }
+    }
+}
+
+struct LedgerExpenseCategory: Identifiable {
+    let id: String
+    private let entries: [LedgerEntry]
+    let netExpenseKrw: Int
+
+    var title: String { id.isEmpty ? "분류 없음" : id }
+    var accounts: [String] { Set(entries.map(\.account)).sorted() }
+
+    private init(id: String, entries: [LedgerEntry]) {
+        self.id = id
+        self.entries = entries
+        netExpenseKrw = LedgerExpenseSelection(entries: entries).netExpenseKrw
+    }
+
+    static func grouped(_ entries: [LedgerEntry]) -> [Self] {
+        let expenses = entries.filter { $0.kind == .expense || $0.kind == .refund }
+        return Dictionary(grouping: expenses, by: \.category)
+            .map { Self(id: $0.key, entries: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.netExpenseKrw == rhs.netExpenseKrw { return lhs.id < rhs.id }
+                return lhs.netExpenseKrw > rhs.netExpenseKrw
+            }
+    }
+
+    func selection(account: String? = nil, query: String = "") -> LedgerExpenseSelection {
+        LedgerExpenseSelection(entries: entries.filter { entry in
+            (account == nil || entry.account == account) && entry.matches(query)
+        })
+    }
+}
+
 enum RequestedPayer: Encodable, Equatable {
     case defaultPayer
     case member(String)

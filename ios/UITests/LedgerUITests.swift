@@ -43,6 +43,26 @@ final class LedgerUITests: XCTestCase {
         waitForValue("8,500원", on: netExpense)
         XCTAssertTrue(textContaining("Fixture Family Grocery", in: app).waitForExistence(timeout: 10))
         XCTAssertTrue(textContaining("Fixture UI Cash", in: app).waitForExistence(timeout: 10))
+
+        let categorySegment = app.segmentedControls["ledger.display"].buttons["분류별"]
+        let categoryButton = categorySegment.waitForExistence(timeout: 2)
+            ? categorySegment : app.buttons.matching(identifier: "분류별").firstMatch
+        tap(categoryButton, using: app)
+        tap(app.buttons["ledger.category.식비"], using: app)
+        let subtotal = app.descendants(matching: .any).matching(identifier: "ledger.category.subtotal").firstMatch
+        waitForValue("8,500원", on: subtotal)
+
+        let accounts = app.buttons["ledger.category.account"]
+        tap(accounts, using: app)
+        tap(app.buttons["Fixture Card"], using: app)
+        waitForValue("3,000원", on: subtotal)
+        assertText("Fixture Family Grocery", in: app)
+        XCTAssertFalse(textContaining("Fixture UI Cash", in: app).exists)
+
+        tap(accounts, using: app)
+        tap(app.buttons["전체 결제수단"], using: app)
+        waitForValue("8,500원", on: subtotal)
+        assertText("Fixture UI Cash", in: app)
     }
 
     @MainActor

@@ -150,6 +150,12 @@ final class ServerIntegrationTests: XCTestCase {
         let december = try await owner.summary(month: "2026-12")
         XCTAssertEqual(november.netExpenseKrw, 10_000)
         XCTAssertEqual(december.netExpenseKrw, -2_500)
+        let novemberCategory = try XCTUnwrap(LedgerExpenseCategory.grouped(purchases).first)
+        let decemberCategory = try XCTUnwrap(LedgerExpenseCategory.grouped(editedRefunds).first)
+        XCTAssertEqual(novemberCategory.selection(account: original.account).netExpenseKrw, november.netExpenseKrw)
+        let cardRefunds = decemberCategory.selection(account: original.account)
+        XCTAssertEqual(cardRefunds.entries.map(\.id), [recorded.id])
+        XCTAssertEqual(cardRefunds.netExpenseKrw, december.netExpenseKrw)
     }
 
     func testNativeClientReadsHouseholdAssetsBudgetsAndReusesPreset() async throws {

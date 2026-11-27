@@ -30,6 +30,7 @@ private struct EntrySelection: Identifiable {
 private enum LedgerDisplay: String, CaseIterable, Identifiable {
     case daily = "일별"
     case calendar = "달력"
+    case category = "분류별"
     var id: Self { self }
 }
 
@@ -55,18 +56,19 @@ struct LedgerHomeView: View {
     @State private var destination: LedgerDestination?
     @State private var filter = ""
     @State private var search = ""
+    @State private var selectedCategory: String?
+    @State private var selectedAccount: String?
 
     private var selectedDay: Date? { display == .calendar ? period.selectedDay : nil }
     private var monthEntries: [LedgerEntry] { loadedMonth == period.key ? entries : [] }
     private var monthSummary: MonthSummary? { loadedMonth == period.key ? summary : nil }
-    private var visibleGroups: [String: [LedgerEntry]] {
+    private var visibleEntries: [LedgerEntry] {
         let date = selectedDay.map(LedgerCalendar.day)
-        let filtered = monthEntries.filter { entry in
+        return monthEntries.filter { entry in
             (date == nil || entry.transactionDate == date) &&
             (filter.isEmpty || entry.kind.rawValue == filter) &&
             entry.matches(search)
         }
-        return Dictionary(grouping: filtered, by: \.transactionDate)
     }
 
     var body: some View {
@@ -77,6 +79,8 @@ struct LedgerHomeView: View {
                 Button("다시 불러오기") { Task { await refresh() } }
             } else if loadedMonth != period.key {
                 ProgressView("거래를 불러오는 중")
+            } else if display == .category {
+                categoryReport
             } else {
                 transactionList
             }
@@ -122,6 +126,7 @@ struct LedgerHomeView: View {
             .background(.regularMaterial)
         }
         .task(id: period.key) { await refresh() }
+        .onChange(of: period.key) { _ in clearCategory() }
         .refreshable { await refresh() }
         .onChange(of: scenePhase) { phase in
             if phase == .active { Task { await refresh() } }
@@ -169,8 +174,10 @@ struct LedgerHomeView: View {
                         select: { period.select($0) }
                     )
                 }
-                Divider()
-                listControls
+                if display != .category {
+                    Divider()
+                    listControls
+                }
             }
             .padding(.vertical, 4)
             .listRowSeparator(.hidden)
@@ -205,15 +212,15 @@ struct LedgerHomeView: View {
     private var monthTotals: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) {
-                total("수입", id: "income", value: monthSummary?.incomeKrw, color: .ledgerIncome, measureUnconstrained: true)
-                total("순지출", id: "net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent, measureUnconstrained: true)
-                total("이체", id: "transfers", value: monthSummary?.transfersKrw, color: .primary, measureUnconstrained: true)
+                total("수입", id: "ledger.summary.income", value: monthSummary?.incomeKrw, color: .ledgerIncome, measureUnconstrained: true)
+                total("순지출", id: "ledger.summary.net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent, measureUnconstrained: true)
+                total("이체", id: "ledger.summary.transfers", value: monthSummary?.transfersKrw, color: .primary, measureUnconstrained: true)
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: 8) {
-                total("수입", id: "income", value: monthSummary?.incomeKrw, color: .ledgerIncome)
-                total("순지출", id: "net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent)
-                total("이체", id: "transfers", value: monthSummary?.transfersKrw, color: .primary)
+                total("수입", id: "ledger.summary.income", value: monthSummary?.incomeKrw, color: .ledgerIncome)
+                total("순지출", id: "ledger.summary.net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent)
+                total("이체", id: "ledger.summary.transfers", value: monthSummary?.transfersKrw, color: .primary)
             }
         }
         .accessibilityElement(children: .contain)
@@ -235,7 +242,7 @@ struct LedgerHomeView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(amount)
-        .accessibilityIdentifier("ledger.summary." + id)
+        .accessibilityIdentifier(id)
     }
 
     private var listControls: some View {
@@ -269,17 +276,89 @@ struct LedgerHomeView: View {
     }
 
     @ViewBuilder private var transactionList: some View {
-        let groups = visibleGroups
         if let selectedDay {
-            let key = LedgerCalendar.day(selectedDay)
-            daySection(day: key, entries: groups[key] ?? [])
-        } else if groups.isEmpty {
-            Text(emptyMessage(forDay: false)).foregroundStyle(.secondary)
+            daySection(day: LedgerCalendar.day(selectedDay), entries: visibleEntries)
         } else {
+            monthTransactionList(visibleEntries, empty: emptyMessage(forDay: false))
+        }
+    }
+
+    @ViewBuilder private func monthTransactionList(_ entries: [LedgerEntry], empty: String) -> some View {
+        if entries.isEmpty {
+            Text(empty).foregroundStyle(.secondary)
+        } else {
+            let groups = Dictionary(grouping: entries, by: \.transactionDate)
             ForEach(groups.keys.sorted(by: >), id: \.self) { day in
                 daySection(day: day, entries: groups[day] ?? [])
             }
         }
+    }
+
+    @ViewBuilder private var categoryReport: some View {
+        let categories = LedgerExpenseCategory.grouped(monthEntries)
+        if let category = categories.first(where: { $0.id == selectedCategory }) {
+            let selection = category.selection(account: selectedAccount, query: search)
+            Section {
+                categoryControls(category, subtotal: selection.netExpenseKrw)
+            }
+            monthTransactionList(selection.entries, empty: "조건에 맞는 지출이나 환불이 없어요.")
+        } else {
+            let searching = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let results = searching ? LedgerExpenseCategory.grouped(monthEntries.filter { $0.matches(search) }) : categories
+            Section("분류별 순지출") {
+                if results.isEmpty {
+                    Text(searching ? "조건에 맞는 지출이나 환불이 없어요." : "이번 달에 지출이나 환불이 없어요.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(results) { category in
+                    Button {
+                        selectedCategory = category.id
+                        selectedAccount = nil
+                    } label: {
+                        LabeledContent {
+                            Text(LedgerAmount.won(category.netExpenseKrw)).monospacedDigit()
+                        } label: {
+                            Label(category.title, systemImage: "chevron.right")
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(category.title)
+                    .accessibilityValue(LedgerAmount.won(category.netExpenseKrw))
+                    .accessibilityIdentifier("ledger.category." + category.id)
+                }
+            }
+        }
+    }
+
+    private func categoryControls(_ category: LedgerExpenseCategory, subtotal: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { clearCategory() } label: {
+                Label("모든 분류", systemImage: "chevron.left")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            Text(category.title).font(.headline).accessibilityAddTraits(.isHeader)
+            Menu {
+                Button("전체 결제수단") { selectedAccount = nil }
+                ForEach(category.accounts, id: \.self) { account in
+                    Button(account.isEmpty ? "결제수단 없음" : account) { selectedAccount = account }
+                }
+            } label: {
+                Label(selectedAccount.map { $0.isEmpty ? "결제수단 없음" : $0 } ?? "전체 결제수단",
+                      systemImage: "line.3.horizontal.decrease.circle")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityHint("결제수단을 선택합니다.")
+            .accessibilityIdentifier("ledger.category.account")
+            total("선택 내역 순지출", id: "ledger.category.subtotal", value: subtotal, color: .ledgerAccent)
+        }
+    }
+
+    private func clearCategory() {
+        selectedCategory = nil
+        selectedAccount = nil
     }
 
     private func emptyMessage(forDay: Bool) -> String {

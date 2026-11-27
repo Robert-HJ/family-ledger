@@ -111,6 +111,40 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try LedgerJSON.decoder.decode(MonthSummary.self, from: summary).netExpenseKrw, -10000)
     }
 
+    func testMonthlyExpenseBreakdownUsesOnlyVisibleExpensesAndRefunds() throws {
+        let items: [(String, String, Int, String, String, String)] = [
+            ("groceries", "expense", 35_000, "식비", "생활비 카드", "마트"),
+            ("cash", "expense", 28_000, "식비", "현금", "시장"),
+            ("refund", "refund", 7_000, "식비", "생활비 카드", "마트"),
+            ("income", "income", 140_000, "식비", "생활비 카드", "마트"),
+            ("transfer", "transfer", 90_000, "식비", "생활비 카드", "마트"),
+            ("payment", "card_payment", 15_000, "식비", "생활비 카드", "마트"),
+            ("refund-only", "refund", 8_000, "교통비", "이전 카드", "교통비"),
+            ("subcategory", "expense", 4_000, "식비 > 외식", "현금", "분식"),
+        ]
+        let json = try JSONSerialization.data(withJSONObject: items.map { id, kind, amount, category, account, memo in
+            ["id": id, "kind": kind, "amount_krw": amount, "category": category, "account": account,
+             "memo": memo, "author_id": "author", "author_name": "가족", "transaction_date": "2026-12-01"]
+        })
+        let entries = try LedgerJSON.decoder.decode([LedgerEntry].self, from: json)
+        let categories = LedgerExpenseCategory.grouped(entries)
+
+        XCTAssertEqual(categories.map(\.id), ["식비", "식비 > 외식", "교통비"])
+        XCTAssertEqual(categories.map(\.netExpenseKrw), [56_000, 4_000, -8_000])
+        let food = try XCTUnwrap(categories.first)
+        XCTAssertEqual(food.accounts, ["생활비 카드", "현금"])
+        let card = food.selection(account: "생활비 카드")
+        XCTAssertEqual(card.entries.map(\.id), ["groceries", "refund"])
+        XCTAssertEqual(card.netExpenseKrw, 28_000)
+        let search = food.selection(query: "서점")
+        XCTAssertTrue(search.entries.isEmpty)
+        XCTAssertEqual(search.netExpenseKrw, 0)
+        XCTAssertEqual(food.selection(query: "시장").entries.map(\.id), ["cash"])
+        XCTAssertEqual(food.selection(query: "시장").netExpenseKrw, 28_000)
+        XCTAssertTrue(food.selection(account: "생활비 카드", query: "시장").entries.isEmpty)
+        XCTAssertTrue(food.selection(account: "이전 카드").entries.isEmpty)
+    }
+
     func testAssetSnapshotPreservesCutoffBankBalanceCardUnpaidAndUnknownKind() throws {
         let data = Data(#"{"as_of":"2026-11-30","assets":[{"name":"통장","kind":"bank","configured":true,"balance_krw":95000,"opening_balance_krw":100000,"inflow_krw":0,"outflow_krw":5000,"unpaid_krw":null},{"name":"카드","kind":"credit_card","configured":true,"balance_krw":-5000,"opening_balance_krw":0,"inflow_krw":0,"outflow_krw":5000,"unpaid_krw":5000},{"name":"미분류","kind":null,"configured":false,"balance_krw":0,"opening_balance_krw":0,"inflow_krw":0,"outflow_krw":0,"unpaid_krw":null}]}"#.utf8)
         let snapshot = try LedgerJSON.decoder.decode(AssetSnapshot.self, from: data)
