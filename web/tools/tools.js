@@ -750,8 +750,37 @@ function entryData(values) {
 }
 
 function entryHint(entry) {
-  return [kinds[entry.kind], won(entry.amount_krw), entry.category, entry.counter_account ? `${entry.account} → ${entry.counter_account}` : entry.account]
+  const amount = won(entry.amount_krw);
+  const value = entry.mode === "installment" ? `할부 총액 ${amount}` : entry.mode === "monthly" ? `매월 ${amount}` : amount;
+  return [kinds[entry.kind], value, entry.category, entry.counter_account ? `${entry.account} → ${entry.counter_account}` : entry.account]
     .filter(Boolean).join(" · ");
+}
+
+async function postSchedule(entry, posting) {
+  const range = posting.first_date === posting.last_date ? posting.first_date : `${posting.first_date} ~ ${posting.last_date}`;
+  const total = won(BigInt(posting.amount_krw));
+  if (!window.confirm(`${entry.name}\n${range} · ${posting.count}회 · 합계 ${total}\n가족 장부에 기록할까요?`)) return;
+  let result;
+  try {
+    result = await api(`schedules/${entry.id}/post-through`, {
+      method: "POST", data: {through_count: posting.through_count},
+    });
+    if (!Number.isInteger(result?.posted_count) || typeof result.amount_krw_exact !== "string") {
+      throw new Error();
+    }
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) throw error;
+    throw new Error("기록 결과를 확인하지 못했습니다. 같은 회차로 다시 시도하거나 목록을 새로고침해 주세요.");
+  }
+  const message = result.posted_count
+    ? `${result.posted_count}건 (${won(BigInt(result.amount_krw_exact))})을 기록했습니다.`
+    : "확인한 회차는 이미 기록됐습니다.";
+  try {
+    await readTemplates("schedules");
+  } catch {
+    return message + " 목록을 새로고침해 현재 회차를 확인해 주세요.";
+  }
+  return message;
 }
 
 async function readTemplates(key) {
@@ -763,14 +792,13 @@ async function readTemplates(key) {
       if (schedule) {
         const progress = `${entry.posted_count}${entry.count ? `/${entry.count}` : ""}회 기록`;
         const next = entry.next_date ? `다음 ${entry.next_date} ${won(entry.next_amount_krw)}` : "완료";
-        hint = `${hint} · ${entry.mode === "installment" ? "할부 총액" : "매월 반복"} · ${progress} · ${next}`;
-        if (entry.due_count) hint += ` · 기록할 거래 ${entry.due_count}건`;
-        if (entry.author_id === state.me.id && entry.due_count) actions.push(action("도래한 거래 기록", async () => {
-          if (!window.confirm(`기록할 거래 ${entry.due_count}건을 가족 장부에 기록할까요?`)) return;
-          const result = await api(`schedules/${entry.id}/post-due`, {method: "POST"});
-          await readTemplates(key);
-          return `${result.posted_count}건 (${won(result.amount_krw)})을 기록했습니다.`;
-        }));
+        hint = `${hint} · ${progress} · ${next}`;
+        if (entry.due_count) hint += ` · 미기록 ${entry.due_count}회`;
+        if (entry.posting && entry.author_id === state.me.id) {
+          actions.push(action("도래한 거래 기록", () => postSchedule(entry, entry.posting)));
+        } else if (entry.due_count && entry.author_id === state.me.id && entry.posting === undefined) {
+          hint += " · 서버를 업데이트하면 이 회차를 기록할 수 있습니다.";
+        }
       } else {
         const link = node("a", "이 거래 입력", "chip");
         link.href = `/?${new URLSearchParams({preset: entry.id})}`;

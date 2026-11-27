@@ -64,20 +64,81 @@ class PlanningTests(unittest.TestCase):
 
     def test_installments_clamp_month_end_retain_anchor_and_exact_total(self):
         rule = self.post('schedules', self.template(mode='installment', count=3, start_date='2024-01-31'))
-        url = 'schedules/' + rule['id'] + '/post-due'
+        url = 'schedules/' + rule['id'] + '/post-through'
         self.assertEqual(rule['due_count'], 2)
-        self.assertEqual(self.post(url, {})['posted_count'], 2)
-        self.assertEqual(self.post(url, {})['posted_count'], 0)
+        self.assertEqual(self.post(url, {'through_count': 2})['posted_count'], 2)
+        self.assertEqual(self.post(url, {'through_count': 2})['posted_count'], 0)
         after = self.client.get('/api/schedules').json()[0]
         self.assertEqual(after['next_date'], '2024-03-31')
         self.clock.return_value = date(2024, 3, 31)
-        self.assertEqual(self.post(url, {})['posted_count'], 1)
+        self.assertEqual(self.post(url, {'through_count': 3})['posted_count'], 1)
         self.assertEqual(self.client.get('/api/schedules').json()[0]['next_date'], None)
         with self.db() as db:
             rows = db.execute('SELECT transaction_date,amount_krw,recorded_at FROM entries ORDER BY transaction_date').fetchall()
         self.assertEqual([r[0] for r in rows], ['2024-01-31', '2024-02-29', '2024-03-31'])
         self.assertEqual(sum(r[1] for r in rows), 10001)
         self.assertTrue(all(row['recorded_at'].endswith('Z') for row in rows))
+
+    def test_bounded_installment_confirmation_excludes_newly_due_occurrences(self):
+        rule = self.post('schedules', self.template(mode='installment', count=3, start_date='2024-01-31'))
+        url = 'schedules/' + rule['id'] + '/post-through'
+        approved = {'through_count': 2, 'count': 2, 'first_date': '2024-01-31',
+                    'last_date': '2024-02-29', 'amount_krw': '6668'}
+        self.assertEqual(rule.get('posting'), approved)
+        self.assertEqual(self.client.get('/api/schedules').json()[0]['posting'], approved)
+        self.assertEqual(self.client.post('/api/' + url, json={'through_count': 3}).status_code, 409)
+
+        self.clock.return_value = date(2024, 3, 31)
+        self.assertEqual(self.post(url, {'through_count': 2}),
+                         {'posted_count': 2, 'amount_krw': 6668, 'amount_krw_exact': '6668', 'remaining_due': 1})
+        self.assertEqual(self.post(url, {'through_count': 2}),
+                         {'posted_count': 0, 'amount_krw': 0, 'amount_krw_exact': '0', 'remaining_due': 1})
+        self.assertEqual(self.client.get('/api/schedules').json()[0]['posting'],
+                         {'through_count': 3, 'count': 1, 'first_date': '2024-03-31',
+                          'last_date': '2024-03-31', 'amount_krw': '3333'})
+        self.assertEqual(self.post(url, {'through_count': 3})['amount_krw_exact'], '3333')
+        self.assertIsNone(self.client.get('/api/schedules').json()[0]['posting'])
+        with self.db() as db:
+            rows = db.execute('SELECT transaction_date,amount_krw FROM entries ORDER BY transaction_date').fetchall()
+        self.assertEqual([tuple(row) for row in rows],
+                         [('2024-01-31', 3334), ('2024-02-29', 3334), ('2024-03-31', 3333)])
+
+    def test_bounded_backlog_preview_and_parallel_replay_preserve_exact_amount(self):
+        rule = self.post('schedules', self.template(mode='monthly', start_date='2014-01-31',
+                                                    amount_krw=8_999_999_999_999_999))
+        url = 'schedules/' + rule['id'] + '/post-through'
+        self.assertEqual(rule['due_count'], 122)
+        self.assertEqual(rule.get('posting'), {'through_count': 120, 'count': 120, 'first_date': '2014-01-31',
+                                              'last_date': '2023-12-31', 'amount_krw': '1079999999999999880'})
+        self.assertEqual(self.client.post('/api/' + url, json={'through_count': 121}).status_code, 409)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: self.post(url, {'through_count': 120}), range(2)))
+        self.assertEqual(sorted(results, key=lambda result: result['posted_count']), [
+            {'posted_count': 0, 'amount_krw': 0, 'amount_krw_exact': '0', 'remaining_due': 2},
+            {'posted_count': 120, 'amount_krw': 1_079_999_999_999_999_880,
+             'amount_krw_exact': '1079999999999999880', 'remaining_due': 2},
+        ])
+        self.assertEqual(self.client.get('/api/schedules').json()[0]['posting'],
+                         {'through_count': 122, 'count': 2, 'first_date': '2024-01-31',
+                          'last_date': '2024-02-29', 'amount_krw': '17999999999999998'})
+        self.assertEqual(self.post(url, {'through_count': 122})['amount_krw_exact'], '17999999999999998')
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM entries').fetchone()[0], 122)
+
+    def test_bounded_post_requires_author_and_positive_integer(self):
+        rule = self.post('schedules', self.template(mode='monthly', start_date='2024-02-29'))
+        url = '/api/schedules/' + rule['id'] + '/post-through'
+        for payload in ({}, {'through_count': 0}, {'through_count': -1}, {'through_count': True},
+                        {'through_count': 1.0}, {'through_count': '1'}, {'through_count': None},
+                        {'through_count': 1, 'extra': True}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post(url, json=payload).status_code, 422)
+        for uid, code in [('b', 404), ('m', 403)]:
+            self.assertEqual(self.client.post(url, json={'through_count': 1},
+                                              headers={'x-test-user': uid}).status_code, code)
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM entries').fetchone()[0], 0)
 
     def test_recurring_concurrent_post_and_stop_preserve_entries(self):
         rule = self.post('schedules', self.template(mode='monthly', start_date='2024-02-01', client_id='once'))
@@ -89,6 +150,33 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(sorted(counts), [0, 1])
         self.assertTrue(self.client.delete('/api/schedules/' + rule['id']).is_success)
         self.clock.return_value = date(2024, 5, 1)
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM entries').fetchone()[0], 1)
+
+    def test_legacy_confirmation_cannot_include_another_installment_at_month_end(self):
+        self.clock.return_value = date(2024, 2, 28)
+        rule = self.post('schedules', self.template(mode='monthly', start_date='2024-01-31'))
+        self.assertEqual(rule['due_count'], 1)
+
+        self.clock.return_value = date(2024, 2, 29)
+        url = '/api/schedules/' + rule['id'] + '/post-due'
+        self.assertEqual(self.client.post(url, json={}).status_code, 409)
+        self.assertEqual(self.client.get('/api/schedules').json()[0]['posted_count'], 0)
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM entries').fetchone()[0], 0)
+
+    def test_legacy_retry_cannot_post_a_later_installment_or_an_overdue_batch(self):
+        rule = self.post('schedules', self.template(mode='monthly', start_date='2024-02-29'))
+        url = 'schedules/' + rule['id'] + '/post-due'
+        self.assertEqual(self.post(url, {}), {'posted_count': 1, 'amount_krw': 10001, 'remaining_due': 0})
+        self.assertEqual(self.post(url, {}), {'posted_count': 0, 'amount_krw': 0, 'remaining_due': 0})
+
+        self.clock.return_value = date(2024, 3, 29)
+        self.assertEqual(self.client.post('/api/' + url, json={}).status_code, 409)
+        self.clock.return_value = date(2034, 4, 29)
+        self.assertGreater(self.client.get('/api/schedules').json()[0]['due_count'], 120)
+        self.assertEqual(self.client.post('/api/' + url, json={}).status_code, 409)
+        self.assertEqual(self.client.get('/api/schedules').json()[0]['posted_count'], 1)
         with self.db() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM entries').fetchone()[0], 1)
 

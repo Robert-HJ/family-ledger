@@ -21,6 +21,7 @@ Database = Annotated[sqlite3.Connection, Depends(connection)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 Month = Annotated[str, StringConstraints(pattern=r'^[0-9]{4}-(0[1-9]|1[0-2])$')]
+MAX_SCHEDULE_POST_COUNT = 120
 DEFAULTS = {
     'income': ('급여', '사업', '이자', '기타'),
     'expense': ('식비', '생활용품', '주거 및 공과금', '교통 및 차량', '건강', '교육 및 돌봄',
@@ -134,6 +135,10 @@ class ScheduleInput(TemplateInput):
         ):
             raise ValueError('할부는 회차별 금액이 1원 이상인 지출에서 설정하세요.')
         return self
+
+
+class SchedulePostingInput(RequestModel):
+    through_count: Annotated[int, Field(strict=True, gt=0)]
 
 
 def owner(user):
@@ -351,9 +356,20 @@ def template_json(row):
     if limit is not None:
         due = min(due, limit)
     active = not row['removed'] and (limit is None or done < limit)
+    due_count = max(0, due - done) if active else 0
+    next_date = occurrence(start, done).isoformat() if active else None
+    batch_count = min(MAX_SCHEDULE_POST_COUNT, due_count)
+    posting = None
+    if batch_count:
+        through_count = done + batch_count
+        posting = {
+            'through_count': through_count, 'count': batch_count, 'first_date': next_date,
+            'last_date': occurrence(start, through_count - 1).isoformat(),
+            'amount_krw': str(sum(occurrence_amount(data, index) for index in range(done, through_count))),
+        }
     return data | {
-        'posted_count': done, 'due_count': max(0, due - done) if active else 0, 'active': active,
-        'next_date': occurrence(start, done).isoformat() if active else None,
+        'posted_count': done, 'due_count': due_count, 'active': active,
+        'next_date': next_date, 'posting': posting,
         'next_amount_krw': occurrence_amount(data, done) if active else None,
     }
 
@@ -442,13 +458,33 @@ def stop_schedule(key: str, user: User, db: Database):
 
 @router.post('/schedules/{key}/post-due')
 def post_due(key: str, user: User, db: Database):
+    return post_schedule(key, user, db)
+
+
+@router.post('/schedules/{key}/post-through')
+def post_through(key: str, payload: SchedulePostingInput, user: User, db: Database):
+    result = post_schedule(key, user, db, payload.through_count)
+    return result | {'amount_krw_exact': str(result['amount_krw'])}
+
+
+def post_schedule(key, user, db, through_count=None):
     with db:
         # Serialize two devices before reading the next unposted installment.
         db.execute('BEGIN IMMEDIATE')
         template = template_json(authored_template(db, user, key, False))
         start = date.fromisoformat(template['start_date'])
         before = template['posted_count']
-        batch_count = min(120, template['due_count'])
+        max_count = min(MAX_SCHEDULE_POST_COUNT, template['due_count'])
+        batch_count = max_count
+        if through_count is None:
+            # Older clients send no confirmation bound. Only the first sole due occurrence is unambiguous.
+            if batch_count and (before != 0 or template['due_count'] != 1):
+                raise HTTPException(409, '화면을 새로고침하거나 앱을 업데이트한 뒤 기록할 회차를 확인해 주세요.')
+        else:
+            # The bound is absolute, so retries cannot consume the next batch.
+            batch_count = max(0, through_count - before)
+            if batch_count > max_count:
+                raise HTTPException(409, f'오늘까지 예정된 회차만 한 번에 최대 {MAX_SCHEDULE_POST_COUNT}건 기록할 수 있습니다.')
         total = 0
         for index in range(before, before + batch_count):
             fields = {k: template[k] for k in ('kind','account','counter_account','category','memo')}
@@ -456,5 +492,6 @@ def post_due(key: str, user: User, db: Database):
                           amount_krw=occurrence_amount(template, index))
             insert_entry(db, user, f'plan:{key}:{index}', fields)
             total += fields['amount_krw']
-        db.execute('UPDATE planning_templates SET posted_count=? WHERE id=?', (before + batch_count, key))
-        return {'posted_count': batch_count, 'amount_krw': total, 'remaining_due': template['due_count']-batch_count}
+        if batch_count:
+            db.execute('UPDATE planning_templates SET posted_count=? WHERE id=?', (before + batch_count, key))
+        return {'posted_count': batch_count, 'amount_krw': total, 'remaining_due': template['due_count'] - batch_count}
