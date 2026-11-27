@@ -22,7 +22,8 @@ struct ThreeMemberLedgerClient {
     }
 
     struct Month: Encodable {
-        let expense, transfers: Int
+        let income, expense, transfers: Decimal
+        let count: Int
         let transactions: [Transaction]
     }
 
@@ -52,10 +53,11 @@ struct ThreeMemberLedgerClient {
             draft.amountText = args[6]
             try await client.save(draft, editing: opened)
         case ("month", 5):
-            let summary = try await client.summary(month: args[4])
-            let rows = try await client.entries(month: args[4])
-            try emit(Month(expense: summary.netExpenseKrw, transfers: summary.transfersKrw,
-                           transactions: rows.map(Transaction.init)))
+            let snapshot = try await client.monthSnapshot(month: args[4])
+            let totals = snapshot.summary
+            try emit(Month(income: totals.incomeKrw, expense: totals.netExpenseKrw,
+                           transfers: totals.transfersKrw, count: totals.transactionCount,
+                           transactions: snapshot.entries.map(Transaction.init)))
         case ("assets", 5):
             guard let date = LedgerCalendar.parseDay(args[4]) else { throw LedgerMessage("Invalid asset date.") }
             let snapshot = try await client.assets(asOf: date)

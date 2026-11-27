@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import tempfile
 
+from openpyxl import load_workbook
 from playwright.sync_api import expect, sync_playwright
 
-from web_smoke import ROOT, main, register
+from web_smoke import ROOT, main, register, submit_exchange
 
 
 OWNER = "groceries@example.test"
@@ -52,6 +53,55 @@ def record(page, day, kind, amount, account, memo, *, category=None, destination
         page.locator("#entry-counter").fill(destination)
     page.locator("#save-entry").click()
     expect(page.locator("#entry-dialog")).not_to_be_visible()
+
+
+def verify_imported_months(base, owner, observer, native):
+    fixture = ROOT / "fixtures/household-example.xlsx"
+    book = load_workbook(fixture, read_only=True, data_only=True)
+    try:
+        answers = list(book["월별정답"].values)[1:]
+    finally:
+        book.close()
+
+    original_day, original_amount = "2026-11-03", 700
+    original_month = original_day[:7]
+    month(owner, original_month)
+    record(owner, original_day, "expense", original_amount, "현금", "직접 기록한 간식", category="식비")
+    owner.goto(base + "/tools/#exchange")
+    owner.locator("#preview-form input").set_input_files(fixture)
+    owner.get_by_role("button", name="미리보기", exact=True).click()
+    owner.locator("#select-ready").click()
+    expect(owner.locator("#selection-summary")).to_contain_text("거래 8건")
+    submit_exchange(owner)
+    batch = owner.locator("#import-batches").get_by_role("listitem").first
+    expect(batch).to_contain_text("8건")
+
+    def reconcile(key, count, income, expense, transfers):
+        month(observer, key)
+        expect(observer.locator("#in-total")).to_have_text(f"{income:,}원")
+        expect(observer.locator("#out-total")).to_have_text(f"{expense:,}원")
+        expect(observer.locator("#transfer-total")).to_have_text(f"{transfers:,}원")
+        expect(observer.locator("#entry-list .entry-row")).to_have_count(count)
+        displayed = native(OBSERVER, "month", key)
+        assert (displayed["count"], displayed["income"], displayed["expense"], displayed["transfers"]) == (
+            count, income, expense, transfers
+        ), displayed
+        assert len(displayed["transactions"]) == count
+        return displayed["transactions"]
+
+    for key, count, income, expense, transfers in answers:
+        has_original = key == original_month
+        rows = reconcile(key, count + int(has_original), income,
+                         expense + (original_amount if has_original else 0), transfers)
+        if has_original:
+            assert [row["amount"] for row in rows if row["memo"] == "예시마트"] == [18500, 18500]
+
+    owner.once("dialog", lambda dialog: dialog.accept())
+    batch.get_by_role("button", name="가져오기 되돌리기").click()
+    expect(batch).to_contain_text("되돌림")
+    remaining = reconcile(original_month, 1, 0, original_amount, 0)
+    assert [row["memo"] for row in remaining] == ["직접 기록한 간식"]
+    reconcile("2026-12", 0, 0, 0, 0)
 
 
 def verify_three_member_flow(base, browser, swift_client):
@@ -147,6 +197,7 @@ def verify_three_member_flow(base, browser, swift_client):
     unrelated = native(OUTSIDER, "month", MONTH)
     assert unrelated["expense"] == 9000, unrelated
     assert [row["memo"] for row in unrelated["transactions"]] == ["별도 가구 거래"], unrelated
+    verify_imported_months(base, owner, observer, native)
 
 
 def verify(base):
@@ -169,4 +220,4 @@ def verify(base):
 
 
 if __name__ == "__main__":
-    main(verify, "three household members, Swift and browser agreement, month boundary and household isolation")
+    main(verify, "three members, Swift and browser totals, Excel import and undo, month boundary and household isolation")
