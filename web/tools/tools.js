@@ -261,40 +261,52 @@ async function previewFile(file, sheet, mapping, kindMode) {
   renderPreview(preview);
 }
 
-async function sourceFor(selectedRows, legacySource) {
-  const source = await importFingerprint(selectedRows);
+async function sourceFor(selection, legacySource) {
   // Compare in the browser. The unselected rows' digest never leaves this device
   // unless the ledger already holds that exact digest from an earlier import.
-  const remembered = importSources().get(legacySource);
-  let knownLegacy = false;
-  let knownRemembered = false;
+  const records = importSources().filter(([workbook]) => workbook === legacySource).reverse();
+  const original = records.find(record => record.length === 2)?.[1];
+  const candidates = records.filter(record => record.length === 3);
+  const relevant = new Set([legacySource, original, ...candidates.map(record => record[2])]);
+  const known = new Set();
   let cursor = null;
   do {
     const query = cursor ? "?" + new URLSearchParams({after: cursor}) : "";
     const page = await api("exchange/sources" + query);
-    if (page.sources.includes(legacySource)) knownLegacy = true;
-    if (page.sources.includes(remembered)) knownRemembered = true;
+    for (const source of page.sources) {
+      if (relevant.has(source)) known.add(source);
+    }
     cursor = page.next;
   } while (cursor);
-  return knownRemembered ? remembered : knownLegacy ? legacySource : source;
+  // Source existence selects which source to preview. The server still checks
+  // every selected row under that source, including rows from an undone batch.
+  const alternate = candidates.find(([, fingerprint, source]) => fingerprint === selection && known.has(source));
+  if (alternate) return alternate[2];
+  if (known.has(original)) return original;
+  if (known.has(legacySource)) return legacySource;
+  return candidates.find(([, , source]) => known.has(source))?.[2] ?? selection;
 }
 
 function importSources() {
   try {
     const raw = JSON.parse(localStorage.getItem(`family-ledger.sources.${state.me.household_id}`) ?? "[]");
     const digest = /^[a-f0-9]{64}$/;
-    return new Map(raw.filter(pair => Array.isArray(pair) && pair.length === 2 && pair.every(hash => digest.test(hash))));
+    return raw.filter(record => Array.isArray(record) && [2, 3].includes(record.length)
+      && record.every(hash => typeof hash === "string" && digest.test(hash)));
   } catch {
-    return new Map();
+    return [];
   }
 }
 
-function rememberSource(legacySource, source) {
-  const sources = importSources();
-  sources.delete(legacySource);
-  sources.set(legacySource, source);
+function rememberSource(legacySource, source, selection) {
+  const sources = importSources().filter(record => {
+    if (record[0] !== legacySource) return true;
+    if (!selection) return record.length !== 2;
+    return record[1] !== selection || record[2] !== source;
+  });
+  sources.push(selection ? [legacySource, selection, source] : [legacySource, source]);
   try {
-    localStorage.setItem(`family-ledger.sources.${state.me.household_id}`, JSON.stringify([...sources].slice(-128)));
+    localStorage.setItem(`family-ledger.sources.${state.me.household_id}`, JSON.stringify(sources.slice(-128)));
   } catch { /* Invalid or unavailable browser storage falls back to server comparison. */ }
 }
 
@@ -525,7 +537,9 @@ $("commit-import").addEventListener("click", () => {
   run([$("commit-import")], () => exchangeOperation(async () => {
     const profile = state.me;
     importMessage("import-feedback");
-    const source = separateSource ?? await sourceFor(rows, legacySource);
+    const selection = await importFingerprint(rows);
+    requireCurrentSession(profile);
+    const source = separateSource ?? await sourceFor(selection, legacySource);
     const data = separateSource ? {source, rows, separate: true} : {source, rows};
     const confirmed = await api("exchange/preview", {method: "POST", data});
     const matches = new Map(confirmed.rows.map(row => [row.row, row]));
@@ -541,13 +555,12 @@ $("commit-import").addEventListener("click", () => {
     }
     // Retain the validated source locally even if the commit's reply never arrives.
     // sourceFor only reuses it once the server confirms it is known.
-    if (!separateSource) rememberSource(legacySource, source);
+    rememberSource(legacySource, source, separateSource ? selection : null);
     const batch = await changeImport("commit", {
       preview_id: confirmed.preview_id, rows: rows.map(row => row.row),
     }, "가져오기", "added");
     if (!batch) return;
     clearPreview();
-    if (separateSource) rememberSource(legacySource, source);
     if (!batch.added) importMessage("import-feedback", `이미 가져온 ${batch.skipped}건을 건너뛰었습니다.`);
     await readImportHistory();
     requireCurrentSession(profile);
