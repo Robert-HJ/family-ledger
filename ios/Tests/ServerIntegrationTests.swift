@@ -333,19 +333,21 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertTrue(otherEntries.isEmpty)
         XCTAssertEqual(summary.netExpenseKrw, 10_000)
 
-        let id = try XCTUnwrap(entries.first?.id)
+        let entry = try XCTUnwrap(entries.first)
         do {
-            try await member.delete(id: id)
+            try await member.delete(entry: entry)
             XCTFail("A member deleted another author's entry.")
         } catch let failure as HTTPFailure {
             XCTAssertEqual(failure.status, 403)
         }
 
-        draft.amountText = "8,000"
-        try await owner.save(draft, id: id)
+        var edit = EntryDraft(entry: entry)
+        edit.amountText = "8,000"
+        try await owner.save(edit, editing: entry)
         let updated = try await member.summary(month: "2026-11")
         XCTAssertEqual(updated.netExpenseKrw, 8_000)
-        try await owner.delete(id: id)
+        let latest = try await owner.entry(id: entry.id)
+        try await owner.delete(entry: latest)
         let afterDelete = try await member.entries(month: "2026-11")
         XCTAssertTrue(afterDelete.isEmpty)
         try await owner.logout()
@@ -391,7 +393,7 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(original.tags, ["장보기", "가족"])
         var editedPurchase = EntryDraft(entry: original)
         editedPurchase.selectPayer(nil, editing: true)
-        try await owner.save(editedPurchase, id: original.id)
+        try await owner.save(editedPurchase, editing: original)
 
         let refundDate = try XCTUnwrap(LedgerCalendar.parseDay("2026-12-01"))
         var refund = EntryDraft(refunding: original, date: refundDate)
@@ -418,11 +420,13 @@ final class ServerIntegrationTests: XCTestCase {
         edited.merchant = ""
         edited.tagsText = "반품"
         edited.selectPayer(memberProfile.id, editing: true)
-        try await member.save(edited, id: recorded.id)
+        try await member.save(edited, editing: recorded)
         let customPayer = try await owner.entries(month: "2026-12")
         XCTAssertEqual(customPayer.first?.payerId, memberProfile.id)
-        edited.selectPayer(nil, editing: true)
-        try await member.save(edited, id: recorded.id)
+        let updatedRefund = try XCTUnwrap(customPayer.first)
+        var defaultPayerEdit = EntryDraft(entry: updatedRefund)
+        defaultPayerEdit.selectPayer(nil, editing: true)
+        try await member.save(defaultPayerEdit, editing: updatedRefund)
         let editedRefunds = try await owner.entries(month: "2026-12")
         XCTAssertEqual(editedRefunds.first?.originalEntryId, original.id)
         XCTAssertEqual(editedRefunds.first?.merchant, "")
@@ -510,6 +514,80 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertTrue(distantAssets.assets.isEmpty)
         XCTAssertTrue(distantBudgets.isEmpty)
         XCTAssertTrue(distantPresets.isEmpty)
+    }
+
+    func testNativeEntryChangesRequireTheOpenedRevision() async throws {
+        let address = try integrationAddress()
+        let first = LedgerAPI(address: address, configuration: .ephemeral)
+        let second = LedgerAPI(address: address, configuration: .ephemeral)
+        let otherAuthor = LedgerAPI(address: address, configuration: .ephemeral)
+        let email = "entry-\(UUID().uuidString)@example.test"
+        let password = "test-only-password"
+        _ = try await first.register(email: email, password: password, name: "작성자", household: "가족 장부", invite: "")
+        _ = try await second.login(email: email, password: password)
+        let invite = try await first.invite()
+        _ = try await otherAuthor.register(email: "other-" + email, password: password, name: "구성원",
+                                           household: "", invite: invite)
+
+        var purchase = EntryDraft(date: try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30")))
+        purchase.amountText = "35000"
+        purchase.account = "현금"
+        try await first.save(purchase)
+        let firstList = try await first.entries(month: "2026-11")
+        let secondList = try await second.entries(month: "2026-11")
+        let openedFirst = try XCTUnwrap(firstList.first)
+        let openedSecond = try XCTUnwrap(secondList.first)
+        XCTAssertEqual(openedSecond.amountKrw, 35_000)
+
+        var edited = EntryDraft(entry: openedFirst)
+        edited.amountText = "30000"
+        edited.date = try XCTUnwrap(LedgerCalendar.parseDay("2026-12-01"))
+        try await first.save(edited, editing: openedFirst)
+
+        var stale = EntryDraft(entry: openedSecond)
+        stale.memo = "다른 기기의 메모"
+        do {
+            try await second.save(stale, editing: openedSecond)
+            XCTFail("A stale memo overwrote the 30,000-won entry.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 412)
+        }
+        do {
+            try await second.delete(entry: openedSecond)
+            XCTFail("A stale editor deleted the 30,000-won entry.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 412)
+        }
+
+        let reviewed = try await second.entry(id: openedSecond.id)
+        XCTAssertEqual(reviewed.amountKrw, 30_000)
+        XCTAssertEqual(reviewed.transactionDate, "2026-12-01")
+        XCTAssertEqual(reviewed.memo, "")
+        var reviewedDraft = EntryDraft(entry: reviewed)
+        reviewedDraft.memo = stale.memo
+        do {
+            try await otherAuthor.save(reviewedDraft, editing: reviewed)
+            XCTFail("A family member edited another author's entry.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 403)
+        }
+        try await second.save(reviewedDraft, editing: reviewed)
+        let latest = try await first.entry(id: reviewed.id)
+        XCTAssertEqual(latest.amountKrw, 30_000)
+        XCTAssertEqual(latest.memo, "다른 기기의 메모")
+        try await first.delete(entry: latest)
+        do {
+            _ = try await second.entry(id: reviewed.id)
+            XCTFail("A deleted entry remained available for review.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 404)
+        }
+        do {
+            try await second.save(reviewedDraft, editing: reviewed)
+            XCTFail("A stale editor wrote to a deleted entry.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 404)
+        }
     }
 
     func testNativeMemberCanLeaveWithoutDeletingHistory() async throws {

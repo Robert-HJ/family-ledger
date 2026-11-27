@@ -407,6 +407,13 @@ struct LedgerEntry: Decodable, Identifiable {
     let tags: [String]?
     let recordedAt: String?
     let reportGroup, reportCategory: String?
+    let revision: String?
+
+    var revisionETag: String? {
+        guard let revision, revision.utf8.count == 64,
+              revision.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return "\"\(revision)\""
+    }
 
     var title: String {
         if let merchant, !merchant.isEmpty { return merchant }

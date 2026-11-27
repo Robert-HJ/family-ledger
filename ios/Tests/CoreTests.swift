@@ -227,6 +227,22 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try LedgerJSON.decoder.decode(MonthSummary.self, from: summary).netExpenseKrw, -10000)
     }
 
+    func testLegacyEntryCannotBeEditedOrDeletedUntilItHasARevision() async throws {
+        let raw = #"{"id":"e","transaction_date":"2026-12-01","kind":"expense","amount_krw":10000,"category":"식비","account":"카드","memo":"","author_id":"a","author_name":"하나"}"#
+        let legacy = try LedgerJSON.decoder.decode(LedgerEntry.self, from: Data(raw.utf8))
+        XCTAssertEqual(legacy.amountKrw, 10_000)
+        XCTAssertNil(legacy.revisionETag)
+        let client = LedgerAPI(address: try ServerAddress("https://ledger.example.test"), configuration: .ephemeral)
+        do {
+            try await client.save(EntryDraft(entry: legacy), editing: legacy)
+            XCTFail("An edit without a usable revision reached the server.")
+        } catch is LedgerMessage {}
+        do {
+            try await client.delete(entry: legacy)
+            XCTFail("A delete without a usable revision reached the server.")
+        } catch is LedgerMessage {}
+    }
+
     func testMonthlyExpenseBreakdownUsesOnlyVisibleExpensesAndRefunds() throws {
         let items: [(String, String, Int, String, String, String)] = [
             ("groceries", "expense", 35_000, "식비", "생활비 카드", "마트"),

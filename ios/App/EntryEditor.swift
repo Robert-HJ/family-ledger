@@ -4,15 +4,28 @@ private enum PendingEntry {
     case none, retryable, unreadable
 }
 
+private enum EntryConflict {
+    case missingRevision, changed, deleted
+
+    var message: String {
+        switch self {
+        case .missingRevision: return "거래의 버전 정보를 확인할 수 없습니다. 최신 거래를 열어 주세요."
+        case .changed: return "열었을 때와 거래 내용이 달라졌습니다. 최신 거래를 확인한 뒤 다시 수정해 주세요."
+        case .deleted: return "이미 삭제된 거래입니다. 작성하던 내용은 아래에서 확인할 수 있습니다."
+        }
+    }
+}
+
 struct EntryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: LedgerStore
     let client: LedgerAPI
     let user: LedgerUser
-    let entry: LedgerEntry?
     let refundSource: LedgerEntry?
     let onSaved: (Date?) -> Void
+    @State private var entry: LedgerEntry?
     @State private var draft: EntryDraft
+    @State private var conflict: EntryConflict?
     @FocusState private var amountFocused: Bool
     @State private var busy = false
     @State private var issue: String?
@@ -35,9 +48,11 @@ struct EntryEditor: View {
 
     init(client: LedgerAPI, user: LedgerUser, entry: LedgerEntry?, draft: EntryDraft,
          refundSource: LedgerEntry? = nil, onSaved: @escaping (Date?) -> Void) {
-        self.client = client; self.user = user; self.entry = entry; self.onSaved = onSaved
+        self.client = client; self.user = user; self.onSaved = onSaved
         self.refundSource = refundSource
+        _entry = State(initialValue: entry)
         _draft = State(initialValue: draft)
+        _conflict = State(initialValue: entry.flatMap { $0.revisionETag == nil ? .missingRevision : nil })
     }
     var body: some View {
         NavigationStack {
@@ -103,7 +118,7 @@ struct EntryEditor: View {
                         LabeledContent("기록 시각", value: entry.recordedAtTitle ?? "알 수 없음")
                             .accessibilityIdentifier("entry.recorded-at")
                     }
-                }.disabled(busy || pending)
+                }.disabled(busy || pending || conflict != nil)
                 Section {
                     if linkedRefund {
                         LabeledContent("분류", value: draft.category)
@@ -129,7 +144,7 @@ struct EntryEditor: View {
                         InlineIssue(message: memberIssue)
                         Button("구성원 다시 불러오기") { Task { await loadMembers() } }
                     }
-                }.disabled(busy || pending)
+                }.disabled(busy || pending || conflict != nil)
                 Section("추가 정보") {
                     TextField("거래처", text: Binding(
                         get: { draft.merchant ?? "" },
@@ -140,21 +155,30 @@ struct EntryEditor: View {
                         set: { draft.tagsText = $0 }
                     ))
                     TextField("메모 (선택)", text: $draft.memo, axis: .vertical).lineLimit(1...4)
-                }.disabled(busy || pending)
-                if let issue { Section { InlineIssue(message: issue) } }
-                if entry != nil {
+                }.disabled(busy || pending || conflict != nil)
+                if conflict == nil, let issue { Section { InlineIssue(message: issue) } }
+                if entry != nil && conflict == nil {
                     Section { Button("이 거래 삭제", role: .destructive) { deleteConfirmed = true } }.disabled(busy)
                 }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let conflict { conflictNotice(conflict) }
             }
             .navigationTitle(entry != nil ? "거래 수정" : linkedRefund ? "부분 환불 입력" : "거래 입력")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) {
+                    if conflict == nil {
+                        Button("닫기") { dismiss() }.disabled(busy)
+                    } else {
+                        Button("거래 목록") { dismiss(); onSaved(nil) }.disabled(busy)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy { ProgressView() }
                     else {
                         Button(pending ? "다시 저장" : "저장") { save() }
-                            .disabled(pendingEntry == .unreadable)
+                            .disabled(pendingEntry == .unreadable || conflict != nil)
                             .accessibilityIdentifier("entry.save")
                     }
                 }
@@ -166,7 +190,7 @@ struct EntryEditor: View {
                     }
                 }
             }
-            .interactiveDismissDisabled(busy)
+            .interactiveDismissDisabled(busy || conflict != nil)
             .navigationDestination(isPresented: $choosingPreset) {
                 LedgerPresetPicker(client: client) { preset in
                     draft.apply(preset)
@@ -194,6 +218,55 @@ struct EntryEditor: View {
                     catch { issue = error.localizedDescription }
                 }
                 Button("취소", role: .cancel) {}
+            }
+        }
+    }
+
+    private func conflictNotice(_ conflict: EntryConflict) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            InlineIssue(message: conflict.message)
+                .accessibilityIdentifier("entry.conflict")
+            if conflict != .deleted {
+                Button("입력을 버리고 최신 거래 열기") { openLatestEntry() }
+                    .disabled(busy)
+                    .accessibilityIdentifier("entry.conflict.open-latest")
+            }
+            if let issue { InlineIssue(message: issue) }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial)
+    }
+
+    private func handleEntryFailure(_ error: Error) -> Bool {
+        guard let failure = error as? HTTPFailure else { return false }
+        if failure.status == 401 { store.report(failure); return true }
+        guard entry != nil else { return false }
+        switch failure.status {
+        case 404: conflict = .deleted
+        case 412: conflict = .changed
+        case 428: conflict = .missingRevision
+        default: return false
+        }
+        return true
+    }
+
+    private func openLatestEntry() {
+        guard let entry, let conflict, conflict != .deleted, !busy else { return }
+        busy = true; issue = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let latest = try await client.entry(id: entry.id)
+                guard latest.revisionETag != nil else {
+                    self.conflict = .missingRevision
+                    return
+                }
+                self.entry = latest
+                draft = EntryDraft(entry: latest)
+                self.conflict = nil
+            } catch {
+                if !handleEntryFailure(error) { issue = error.localizedDescription }
             }
         }
     }
@@ -308,7 +381,7 @@ struct EntryEditor: View {
         } catch { pendingEntry = .unreadable }
     }
     private func save() {
-        guard !busy, pendingEntry != .unreadable else { return }
+        guard !busy, conflict == nil, pendingEntry != .unreadable else { return }
         let wasPending = pending
         do {
             _ = try draft.payload(forUpdate: entry != nil)
@@ -322,15 +395,15 @@ struct EntryEditor: View {
         Task { @MainActor in
             defer { busy = false }
             do {
-                try await client.save(draft, id: entry?.id)
+                try await client.save(draft, editing: entry)
                 if entry == nil { try clearDraft() }
                 dismiss(); onSaved(draft.date)
             } catch {
-                if let failure = error as? HTTPFailure {
-                    if failure.status == 401 { store.report(failure); return }
+                if handleEntryFailure(error) { return }
+                if entry == nil, let failure = error as? HTTPFailure {
                     let rejected = [400, 422].contains(failure.status)
                         || (!wasPending && [404, 409].contains(failure.status))
-                    if entry == nil && rejected {
+                    if rejected {
                         do { try clearDraft() } catch { issue = error.localizedDescription; return }
                     }
                 }
@@ -339,14 +412,14 @@ struct EntryEditor: View {
         }
     }
     private func remove() {
-        guard let entry, !busy else { return }
+        guard let entry, !busy, conflict == nil else { return }
+        amountFocused = false
         busy = true; issue = nil
         Task { @MainActor in
             defer { busy = false }
-            do { try await client.delete(id: entry.id); dismiss(); onSaved(nil) }
+            do { try await client.delete(entry: entry); dismiss(); onSaved(nil) }
             catch {
-                if let failure = error as? HTTPFailure, failure.status == 401 { store.report(failure) }
-                else { issue = error.localizedDescription }
+                if !handleEntryFailure(error) { issue = error.localizedDescription }
             }
         }
     }

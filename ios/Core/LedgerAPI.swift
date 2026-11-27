@@ -48,7 +48,7 @@ final class LedgerAPI {
     }
     deinit { session.invalidateAndCancel() }
 
-    private func data(_ path: String, method: String = "GET", body: Data? = nil,
+    private func data(_ path: String, method: String = "GET", body: Data? = nil, ifMatch: String? = nil,
                       query: [URLQueryItem] = []) async throws -> Data {
         let url = address.url.appendingPathComponent("api").appendingPathComponent(path)
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
@@ -56,6 +56,7 @@ final class LedgerAPI {
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
         if method != "GET" {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(address.url.absoluteString, forHTTPHeaderField: "Origin")
@@ -205,9 +206,19 @@ final class LedgerAPI {
         let result: Code = try decode(await data("invites", method: "POST"))
         return result.code
     }
-    func save(_ draft: EntryDraft, id: String? = nil) async throws {
-        let encoded = try LedgerJSON.encoder.encode(draft.payload(forUpdate: id != nil))
-        _ = try await data(id.map { "entries/\($0)" } ?? "entries", method: id == nil ? "POST" : "PATCH", body: encoded)
+    func entry(id: String) async throws -> LedgerEntry { try decode(await data("entries/\(id)")) }
+    func save(_ draft: EntryDraft, editing entry: LedgerEntry? = nil) async throws {
+        let ifMatch = try entry.map(requiredETag)
+        let encoded = try LedgerJSON.encoder.encode(draft.payload(forUpdate: entry != nil))
+        _ = try await data(entry.map { "entries/\($0.id)" } ?? "entries",
+                           method: entry == nil ? "POST" : "PATCH", body: encoded, ifMatch: ifMatch)
     }
-    func delete(id: String) async throws { _ = try await data("entries/\(id)", method: "DELETE") }
+    func delete(entry: LedgerEntry) async throws {
+        _ = try await data("entries/\(entry.id)", method: "DELETE", ifMatch: requiredETag(entry))
+    }
+
+    private func requiredETag(_ entry: LedgerEntry) throws -> String {
+        guard let tag = entry.revisionETag else { throw LedgerMessage("최신 거래를 열어 내용을 확인해 주세요.") }
+        return tag
+    }
 }
