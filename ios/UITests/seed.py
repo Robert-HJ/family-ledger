@@ -49,6 +49,17 @@ def main():
         "category": "생활용품", "account": "Fixture Card", "memo": "Fixture Schedule Expense",
     })
 
+    refresh_reader = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+    write(refresh_reader, "auth/register", {
+        "email": "refresh-reader@ledger-ui.example", "password": "fixture-ui-password",
+        "name": "Fixture Refresh Reader", "household_name": "Fixture Refresh Household",
+    })
+    refresh_invite = write(refresh_reader, "invites", {})
+    write(build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar())), "auth/register", {
+        "email": "refresh-author@ledger-ui.example", "password": "fixture-ui-password",
+        "name": "Fixture Refresh Author", "invite_code": refresh_invite["code"],
+    })
+
 
 if __name__ == "__main__":
     main()

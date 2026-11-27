@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 
 final class LedgerUITests: XCTestCase {
@@ -192,6 +193,119 @@ final class LedgerUITests: XCTestCase {
         assertText("장부에 1건 저장했어요", in: app)
         tap(app.buttons["닫기"], using: app)
         waitForValue("39,001원", on: netExpense)
+    }
+
+    @MainActor
+    func testOpenPeerDetailRefreshesOnForeground() async throws {
+        continueAfterFailure = false
+        let origin = "http://127.0.0.1:8194"
+        let password = "fixture-ui-password"
+        let author = URLSession(configuration: .ephemeral)
+        defer { author.invalidateAndCancel() }
+        let readerEmail = "refresh-reader@ledger-ui.example"
+        let reader = try await fixtureRequest(author, origin, "auth/login", method: "POST", fields: [
+            "email": readerEmail, "password": password,
+        ])
+        let payerID = try XCTUnwrap(reader["id"] as? String)
+        _ = try await fixtureRequest(author, origin, "auth/login", method: "POST", fields: [
+            "email": "refresh-author@ledger-ui.example", "password": password,
+        ])
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Seoul"))
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM"
+        let month = try XCTUnwrap(calendar.dateInterval(of: .month, for: Date()))
+        let date = formatter.string(from: month.start) + "-01"
+        let nextDate = formatter.string(from: month.end) + "-01"
+        let original = try await fixtureRequest(author, origin, "entries", method: "POST", fields: [
+            "client_id": UUID().uuidString, "transaction_date": date, "kind": "expense", "amount_krw": 5100,
+            "category": "식비", "account": "Original Fixture Card", "merchant": "Fixture Foreground Grocery",
+        ])
+        let revision = try XCTUnwrap(original["revision"] as? String)
+        let id = try XCTUnwrap(original["id"] as? String)
+        let path = "entries/" + id
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-ledger.server", origin]
+        app.launch()
+        enter(readerEmail, in: app.textFields["signin.email"], using: app)
+        enter(password, in: app.secureTextFields["signin.password"], using: app)
+        tap(app.buttons["signin.submit"], using: app)
+
+        let row = app.buttons["ledger.entry.detail"]
+        tap(row, using: app)
+        let amount = detailField("금액", in: app)
+        waitForValue("−5,100원", on: amount)
+        waitForValue("Fixture Refresh Author", on: detailField("결제자", in: app))
+        waitForValue("Original Fixture Card", on: detailField("결제수단·자산", in: app))
+
+        XCUIDevice.shared.press(.home)
+        let corrected = try await fixtureRequest(author, origin, path, method: "PATCH", fields: [
+            "amount_krw": 4200, "account": "Updated Fixture Cash", "payer_id": payerID,
+        ], revision: revision)
+        app.activate()
+        if !amount.exists { scrollUp(in: app) }
+        waitForValue("−4,200원", on: amount)
+        waitForValue("Fixture Refresh Reader", on: detailField("결제자", in: app))
+        waitForValue("Updated Fixture Cash", on: detailField("결제수단·자산", in: app))
+        XCTAssertFalse(app.buttons["entry.save"].exists)
+        tap(app.buttons["닫기"], using: app)
+        let netExpense = app.descendants(matching: .any).matching(identifier: "ledger.summary.net-expense").firstMatch
+        waitForValue("4,200원", on: netExpense)
+        tap(row, using: app)
+
+        XCUIDevice.shared.press(.home)
+        let moved = try await fixtureRequest(author, origin, path, method: "PATCH", fields: [
+            "transaction_date": nextDate,
+        ], revision: try XCTUnwrap(corrected["revision"] as? String))
+        app.activate()
+        let unavailable = app.staticTexts["이 달에 표시되지 않는 거래예요."]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+        XCTAssertFalse(amount.exists)
+        tap(app.buttons["닫기"], using: app)
+        waitForValue("0원", on: netExpense)
+        XCTAssertFalse(row.exists)
+        XCTAssertFalse(app.buttons["거래 옵션 Fixture Foreground Grocery"].exists)
+
+        tap(app.buttons["다음 달"], using: app)
+        waitForValue("4,200원", on: netExpense)
+        tap(row, using: app)
+        waitForValue(nextDate, on: detailField("날짜", in: app))
+        XCUIDevice.shared.press(.home)
+        _ = try await fixtureRequest(author, origin, path, method: "DELETE",
+                                     revision: try XCTUnwrap(moved["revision"] as? String))
+        app.activate()
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+        XCTAssertFalse(amount.exists)
+        tap(app.buttons["닫기"], using: app)
+        waitForValue("0원", on: netExpense)
+        XCTAssertFalse(row.exists)
+        XCTAssertFalse(app.buttons["거래 옵션 Fixture Foreground Grocery"].exists)
+
+        tap(app.buttons["장부 메뉴"], using: app)
+        tap(app.buttons["가족 및 계정"], using: app)
+        tap(app.buttons["로그아웃"], using: app)
+        XCTAssertTrue(app.textFields["signin.email"].waitForExistence(timeout: 5))
+    }
+
+    private func fixtureRequest(_ session: URLSession, _ origin: String, _ path: String, method: String,
+                                fields: [String: Any] = [:], revision: String? = nil) async throws -> [String: Any] {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/" + path)))
+        request.httpMethod = method
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        if let revision { request.setValue("\"\(revision)\"", forHTTPHeaderField: "If-Match") }
+        if method != "DELETE" {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: fields)
+        }
+        let (data, response) = try await session.data(for: request)
+        let status = try XCTUnwrap(response as? HTTPURLResponse).statusCode
+        XCTAssertTrue((200..<300).contains(status), "\(method) /api/\(path) returned \(status)")
+        if status == 204 { return [:] }
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     @MainActor
