@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from ledger.auth import current_user, write_user
-from ledger.storage import Amount, EntryFields, Kind, Label, Note, Tags, connection, insert_entry
+from ledger.storage import Amount, EntryFields, Kind, Label, Note, Tags, connection, insert_entry, with_exact_won
 
 router = APIRouter(prefix='/api')
 User = Annotated[dict, Depends(current_user)]
@@ -283,9 +283,15 @@ def budget_results(db, family, month):
             if cid:
                 spent[cid] += net
     return [
-        {'id': r['id'], 'month': month, 'category': labels.get(r['category_id'], ''),
-         'amount_krw': r['amount_krw'], 'spent_krw': spent[r['category_id']],
-         'remaining_krw': r['amount_krw'] - spent[r['category_id']]} for r in rows
+        with_exact_won({
+            'id': row['id'],
+            'month': month,
+            'category': labels.get(row['category_id'], ''),
+            'amount_krw': row['amount_krw'],
+            'spent_krw': spent[row['category_id']],
+            'remaining_krw': row['amount_krw'] - spent[row['category_id']],
+        })
+        for row in rows
     ]
 
 
@@ -372,6 +378,40 @@ def template_json(row):
     }
 
 
+def template_response(db, row):
+    template = template_json(row)
+    if row['mode'] == 'preset':
+        return template
+
+    history = {'count': 0, 'latest': None}
+    if row['posted_count']:
+        prefix = f"plan:{row['id']}:"
+        # A schedule consumes each index once. Read the matching live entries for display
+        # without reopening any occurrence whose entry was edited or deleted.
+        latest = db.execute("""
+            WITH posted AS (
+                SELECT client_id, transaction_date, amount_krw,
+                       CAST(substr(client_id, length(:prefix) + 1) AS INTEGER) AS occurrence_index
+                FROM entries
+                WHERE household_id=:family AND author_id=:author AND deleted=0
+                  AND client_id >= :prefix || '0' AND client_id < :prefix || ':'
+            )
+            SELECT occurrence_index, transaction_date, amount_krw, count(*) OVER () AS live_count
+            FROM posted
+            WHERE occurrence_index < :posted_count AND client_id = :prefix || occurrence_index
+            ORDER BY occurrence_index DESC LIMIT 1
+        """, {'prefix': prefix, 'family': row['household_id'], 'author': row['author_id'],
+              'posted_count': row['posted_count']}).fetchone()
+        if latest:
+            start = date.fromisoformat(template['start_date'])
+            history = {'count': latest['live_count'], 'latest': {
+                'scheduled_date': occurrence(start, latest['occurrence_index']).isoformat(),
+                'transaction_date': latest['transaction_date'],
+                'amount_krw': latest['amount_krw'],
+            }}
+    return template | {'posted_history': history}
+
+
 def save_template(db, user, payload, mode):
     data = payload.model_dump(mode='json', exclude={'client_id'})
     if mode == 'preset':
@@ -393,7 +433,7 @@ def save_template(db, user, payload, mode):
             raise HTTPException(409, '이미 사용한 요청의 내용이 달라졌습니다.')
         if row['removed']:
             raise HTTPException(410, '이미 삭제한 항목입니다.')
-        return template_json(row)
+        return template_response(db, row)
 
 
 def templates(db, user, preset):
@@ -401,7 +441,7 @@ def templates(db, user, preset):
         SELECT * FROM planning_templates WHERE household_id=? AND (mode='preset')=?
           AND removed=0 ORDER BY rowid DESC
     """, (user['household_id'], int(preset)))
-    return [template_json(row) for row in rows]
+    return [template_response(db, row) for row in rows]
 
 
 def authored_template(db, user, key, preset):

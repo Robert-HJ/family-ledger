@@ -230,6 +230,19 @@ final class LedgerAPI {
     func budgets(month: String) async throws -> [MonthBudget] {
         try decode(await data("budgets", query: [URLQueryItem(name: "month", value: month)]))
     }
+    func monthClose(month: String, cutoff: Date) async throws -> LedgerMonthClose {
+        struct Response: Decodable {
+            let month: String
+            let entries: [LedgerEntry]
+            let assets: AssetSnapshot
+            let budgets: [MonthBudget]
+        }
+        let query = [URLQueryItem(name: "month", value: month),
+                     URLQueryItem(name: "as_of", value: LedgerCalendar.day(cutoff))]
+        let response: Response = try decode(await data("month-close", query: query))
+        let ledger = LedgerMonthSnapshot(month: response.month, entries: response.entries)
+        return LedgerMonthClose(month: ledger, assets: response.assets, budgets: response.budgets)
+    }
     func schedules() async throws -> [LedgerSchedule] { try decode(await data("schedules")) }
     func postSchedule(_ confirmation: SchedulePostConfirmation) async throws -> SchedulePostResult {
         let body = try LedgerJSON.encoder.encode(["through_count": confirmation.preview.throughCount])

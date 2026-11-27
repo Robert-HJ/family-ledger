@@ -12,5 +12,11 @@
     {"day": 5, "amount_krw": 21000, "memo": "생활용품", "category": "생활용품", "author": "owner"},
     {"day": 12, "amount_krw": 55000, "memo": "인터넷 요금", "category": "주거·공과금", "author": "owner"},
     {"day": 18, "amount_krw": 34000, "memo": "주말 외식", "category": "식비", "author": "member"}
-  ]
+  ],
+  "month_close_example": {
+    "card_name": "생활비 카드",
+    "monthly_budget_krw": 220000,
+    "uncategorized_purchase": {"amount_krw": 12000, "memo": "동네 가게"},
+    "recurring_expense": {"name": "가족 휴대폰 요금", "amount_krw": 18000, "category": "통신"}
+  }
 }

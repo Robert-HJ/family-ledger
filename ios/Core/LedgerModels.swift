@@ -65,6 +65,9 @@ enum LedgerCalendar {
         let start = calendar.date(from: calendar.dateComponents([.year,.month], from: date))!
         return calendar.date(byAdding: .month, value: months, to: start)!
     }
+    static func monthEnd(_ date: Date) -> Date {
+        calendar.date(byAdding: .day, value: -1, to: shift(date, months: 1))!
+    }
     static func parseDay(_ text: String) -> Date? {
         let parts = text.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
@@ -317,11 +320,25 @@ struct LedgerSchedule: Decodable, Identifiable {
     let nextDate: String?
     let active: Bool
     let posting: SchedulePostingPreview?
+    let postedHistory: SchedulePostedHistory?
+
+    var savedCount: Int { postedHistory?.count ?? postedCount }
+    var deletedCount: Int { max(0, postedCount - savedCount) }
 
     func confirmation(for userId: String) -> SchedulePostConfirmation? {
         guard authorId == userId, active, dueCount > 0, let posting else { return nil }
         return SchedulePostConfirmation(id: id, name: name, preview: posting)
     }
+}
+
+struct SchedulePostedHistory: Decodable {
+    struct Entry: Decodable {
+        let scheduledDate, transactionDate: String
+        let amountKrw: Int
+    }
+
+    let count: Int
+    let latest: Entry?
 }
 
 struct SchedulePostingPreview: Decodable {
@@ -356,13 +373,42 @@ enum AssetKind: String, Decodable {
     }
 }
 
+private extension KeyedDecodingContainer {
+    func won(_ key: Key, exact: Key) throws -> Decimal {
+        if let text = try decodeIfPresent(String.self, forKey: exact) {
+            guard let amount = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) else {
+                throw DecodingError.dataCorruptedError(forKey: exact, in: self, debugDescription: "Invalid won amount")
+            }
+            return amount
+        }
+        return try decode(Decimal.self, forKey: key)
+    }
+}
+
 struct AssetBalance: Decodable, Identifiable {
     let name: String
     let kind: AssetKind?
-    let balanceKrw: Int
-    let unpaidKrw: Int?
+    let balanceKrw: Decimal
+    let unpaidKrw: Decimal?
     let linkedBankAccount: String?
     var id: String { name }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, kind, balanceKrw, unpaidKrw, linkedBankAccount, balanceKrwExact, unpaidKrwExact
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        kind = try values.decodeIfPresent(AssetKind.self, forKey: .kind)
+        linkedBankAccount = try values.decodeIfPresent(String.self, forKey: .linkedBankAccount)
+        balanceKrw = try values.won(.balanceKrw, exact: .balanceKrwExact)
+        if values.contains(.unpaidKrw), try !values.decodeNil(forKey: .unpaidKrw) {
+            unpaidKrw = try values.won(.unpaidKrw, exact: .unpaidKrwExact)
+        } else {
+            unpaidKrw = nil
+        }
+    }
 }
 
 struct AssetSnapshot: Decodable {
@@ -388,9 +434,58 @@ struct LedgerAssetOptions: Decodable {
 
 struct MonthBudget: Decodable, Identifiable {
     let id, month, category: String
-    let amountKrw, spentKrw, remainingKrw: Int
+    let amountKrw: Int
+    let spentKrw, remainingKrw: Decimal
+
+    private enum CodingKeys: String, CodingKey {
+        case id, month, category, amountKrw, spentKrw, remainingKrw, spentKrwExact, remainingKrwExact
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        month = try values.decode(String.self, forKey: .month)
+        category = try values.decode(String.self, forKey: .category)
+        amountKrw = try values.decode(Int.self, forKey: .amountKrw)
+        spentKrw = try values.won(.spentKrw, exact: .spentKrwExact)
+        remainingKrw = try values.won(.remainingKrw, exact: .remainingKrwExact)
+    }
 
     var title: String { category.isEmpty ? "가구 전체" : category }
+}
+
+struct LedgerMonthClose {
+    let month: LedgerMonthSnapshot
+    let assets: AssetSnapshot
+    let budgets: [MonthBudget]
+
+    var summary: LedgerTotals { month.summary }
+    var cards: [AssetBalance] {
+        assets.assets.filter { $0.kind == .creditCard }.sorted { left, right in
+            (left.unpaidKrw ?? 0) > 0 && (right.unpaidKrw ?? 0) <= 0
+        }
+    }
+
+    var uncategorized: LedgerExpenseSelection {
+        LedgerExpenseSelection(entries: month.entries.filter { entry in
+            let path = (entry.reportCategory ?? entry.category).trimmingCharacters(in: .whitespacesAndNewlines)
+            return entry.affectsNetExpense && (path.isEmpty || path == "미분류")
+        })
+    }
+
+    func cardEntries(named name: String) -> [LedgerEntry] {
+        month.entries.filter { entry in
+            entry.transactionDate <= assets.asOf &&
+                (entry.account == name || (entry.kind.movesFunds && entry.counterAccount == name))
+        }
+    }
+
+    func budgetSpending(for budget: MonthBudget) -> LedgerExpenseSelection {
+        LedgerExpenseSelection(entries: month.entries.filter { entry in
+            entry.affectsNetExpense && (budget.category.isEmpty || entry.reportCategory == budget.category ||
+                entry.reportGroup == budget.category)
+        })
+    }
 }
 
 struct LedgerCategoryOption: Decodable, Identifiable {
@@ -503,6 +598,8 @@ struct LedgerEntry: Decodable, Identifiable {
     let reportGroup, reportCategory: String?
     let revision: String?
 
+    fileprivate var affectsNetExpense: Bool { kind == .expense || kind == .refund }
+
     fileprivate var expenseImpactKrw: Decimal {
         switch kind {
         case .expense: return Decimal(amountKrw)
@@ -568,7 +665,7 @@ struct LedgerExpenseCategory: Identifiable {
 
     static func grouped(_ entries: [LedgerEntry], query: String = "") -> [Self] {
         let expenses = entries.filter { entry in
-            (entry.kind == .expense || entry.kind == .refund) && entry.matches(query, includeReportPaths: true)
+            entry.affectsNetExpense && entry.matches(query, includeReportPaths: true)
         }
         return Dictionary(grouping: expenses) { $0.reportGroup ?? $0.category }
             .map { Self(id: $0.key, entries: $0.value) }

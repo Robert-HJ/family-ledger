@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ledger.auth import current_user, write_user
-from ledger.storage import Label, connection
+from ledger.storage import Label, connection, with_exact_won
 
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
@@ -57,7 +57,7 @@ class AssetBalance:
         response = {**asdict(self), "balance_krw": balance, "unpaid_krw": unpaid}
         if self.linked_bank_account is None:
             response.pop("linked_bank_account")
-        return response
+        return with_exact_won(response)
 
 
 def cutoff_date(as_of):
@@ -74,39 +74,42 @@ def cutoff_date(as_of):
 @router.get("")
 def balances(user: User, db: Database, as_of: str | None = None):
     cutoff = cutoff_date(as_of)
-    household = user["household_id"]
     with db:
         db.execute("BEGIN")
-        assets = {
-            row["name"]: AssetBalance(
-                row["name"], row["kind"], row["opening_balance_krw"], configured=True
-            )
-            for row in db.execute(
-                "SELECT name,kind,opening_balance_krw FROM asset_settings WHERE household_id=?",
-                (household,),
-            )
-        }
-        # Keep kind null for debit instruments so clients with a closed asset-kind enum can
-        # still read the whole list. The linked bank identifies debit cards for newer clients.
-        for name, bank in db.execute("""
-            SELECT name,bank_account FROM debit_card_links WHERE household_id=?
-        """, (household,)):
-            assets[name] = AssetBalance(name, configured=True, linked_bank_account=bank)
-        rows = db.execute("""
-            SELECT COALESCE(debit_bank_account,account),counter_account,kind,amount_krw FROM entries
-            WHERE household_id=? AND deleted=0 AND transaction_date<=?
-        """, (household, cutoff))
-        for name, counter, kind, amount in rows:
-            asset = assets.setdefault(name, AssetBalance(name))
-            if kind in ("income", "refund"):
-                asset.inflow_krw += amount
-            else:
-                asset.outflow_krw += amount
-            if kind in ("transfer", "card_payment"):
-                recipient = assets.setdefault(counter, AssetBalance(counter))
-                recipient.inflow_krw += amount
-                if kind == "card_payment" and not recipient.configured:
-                    recipient.kind = "credit_card"
+        return asset_snapshot(db, user["household_id"], cutoff)
+
+
+def asset_snapshot(db, household, cutoff):
+    assets = {
+        row["name"]: AssetBalance(
+            row["name"], row["kind"], row["opening_balance_krw"], configured=True
+        )
+        for row in db.execute(
+            "SELECT name,kind,opening_balance_krw FROM asset_settings WHERE household_id=?",
+            (household,),
+        )
+    }
+    # Keep kind null for debit instruments so clients with a closed asset-kind enum can
+    # still read the whole list. The linked bank identifies debit cards for newer clients.
+    for name, bank in db.execute("""
+        SELECT name,bank_account FROM debit_card_links WHERE household_id=?
+    """, (household,)):
+        assets[name] = AssetBalance(name, configured=True, linked_bank_account=bank)
+    rows = db.execute("""
+        SELECT COALESCE(debit_bank_account,account),counter_account,kind,amount_krw FROM entries
+        WHERE household_id=? AND deleted=0 AND transaction_date<=?
+    """, (household, cutoff))
+    for name, counter, kind, amount in rows:
+        asset = assets.setdefault(name, AssetBalance(name))
+        if kind in ("income", "refund"):
+            asset.inflow_krw += amount
+        else:
+            asset.outflow_krw += amount
+        if kind in ("transfer", "card_payment"):
+            recipient = assets.setdefault(counter, AssetBalance(counter))
+            recipient.inflow_krw += amount
+            if kind == "card_payment" and not recipient.configured:
+                recipient.kind = "credit_card"
     return {"as_of": cutoff, "assets": [assets[name].response() for name in sorted(assets)]}
 
 

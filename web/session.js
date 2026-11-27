@@ -29,7 +29,11 @@ export function ledgerUrl(scope, {month, preset} = {}) {
 }
 
 export async function readLedgerAmounts(response) {
-  return JSON.parse(await response.text(), (_key, value, context) => {
+  return JSON.parse(await response.text(), function (key, value, context) {
+    if (key.endsWith("_krw") && typeof value === "number") {
+      const exact = this[key + "_exact"];
+      if (typeof exact === "string") return BigInt(exact);
+    }
     if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source) {
       return BigInt(context.source);
     }

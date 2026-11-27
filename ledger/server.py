@@ -4,6 +4,7 @@ import importlib
 import os
 import re
 import sqlite3
+from calendar import monthrange
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date, datetime
@@ -86,6 +87,14 @@ def month_rows(db, household_id, month):
     ).fetchall()
 
 
+def month_entries(db, household_id, month, paths):
+    records = [entry_json(row) for row in month_rows(db, household_id, month)]
+    for record in records:
+        if record["kind"] in ("expense", "refund") and (resolved := paths.get(record["category"])):
+            record["report_group"], record["report_category"] = resolved
+    return records
+
+
 def entry_to_change(db, user, entry_id, if_match):
     record = public_entry(db, user["household_id"], entry_id, include_debit_bank=True)
     if record["author_id"] != user["id"]:
@@ -163,13 +172,36 @@ def create_app(db_path=None, *, extra_routers=()):
         category_paths: bool = False, month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)
     ):
         household_id = user["household_id"]
-        records = [entry_json(row) for row in month_rows(db, household_id, month)]
+        paths = {}
         if category_paths and report_category_paths is not None and app.state.extension_init is not None:
             paths = report_category_paths(db, household_id)
-            for record in records:
-                if record["kind"] in ("expense", "refund") and (resolved := paths.get(record["category"])):
-                    record["report_group"], record["report_category"] = resolved
-        return records
+        return month_entries(db, household_id, month, paths)
+
+    if extensions is not None:
+        @app.get("/api/month-close")
+        def month_close(
+            as_of: str | None = None, month=Depends(selected_month),
+            user=Depends(current_user), db=Depends(connection),
+        ):
+            family = user["household_id"]
+            year, number = map(int, month.split("-"))
+            end = date(year, number, monthrange(year, number)[1]).isoformat()
+            cutoff = extensions.assets.cutoff_date(as_of)
+            if as_of is not None and cutoff > end:
+                raise HTTPException(422, "카드 잔액 기준일은 조회할 달의 마지막 날까지 선택하세요.")
+            cutoff = min(end, cutoff)
+            # Category seeding can write on a new ledger; finish it before the read transaction.
+            extensions.planning.ensure_categories(db, family)
+            with db:
+                db.execute("BEGIN")
+                paths = report_category_paths(db, family)
+                snapshot = {
+                    "month": month,
+                    "entries": month_entries(db, family, month, paths),
+                    "assets": extensions.assets.asset_snapshot(db, family, cutoff),
+                    "budgets": extensions.planning.budget_results(db, family, month),
+                }
+            return JSONResponse(snapshot)
 
     @app.get("/api/summary")
     def summary(month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)):

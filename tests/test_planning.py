@@ -84,6 +84,52 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(sum(r[1] for r in rows), 10001)
         self.assertTrue(all(row['recorded_at'].endswith('Z') for row in rows))
 
+    def test_schedule_history_reflects_live_entries_after_edit_and_deletion(self):
+        rule = self.post('schedules', self.template(mode='installment', count=2, start_date='2024-01-31'))
+        self.assertEqual(rule.get('posted_history'), {'count': 0, 'latest': None})
+        key = rule['id']
+        url = 'schedules/' + key + '/post-through'
+        self.post(url, {'through_count': 2})
+        with self.db() as db:
+            db.execute('UPDATE entries SET transaction_date=?,amount_krw=? WHERE client_id=?',
+                       ('2024-03-05', 5500, f'plan:{key}:1'))
+        member = {'x-test-user': 'm'}
+        updated = self.client.get('/api/schedules', headers=member).json()[0]
+        self.assertEqual(updated.get('posted_history'), {'count': 2, 'latest': {
+            'scheduled_date': '2024-02-29', 'transaction_date': '2024-03-05', 'amount_krw': 5500,
+        }})
+        self.assertIsNone(updated['next_date'])
+
+        with self.db() as db:
+            db.execute('UPDATE entries SET deleted=1 WHERE client_id=?', (f'plan:{key}:1',))
+        after = self.client.get('/api/schedules', headers=member).json()[0]
+        self.assertEqual(after.get('posted_history'), {'count': 1, 'latest': {
+            'scheduled_date': '2024-01-31', 'transaction_date': '2024-01-31', 'amount_krw': 5001,
+        }})
+        self.assertEqual(after['posted_count'], 2)
+        self.assertFalse(after['active'])
+        self.assertEqual(self.post(url, {'through_count': 2})['posted_count'], 0)
+
+    def test_shared_schedule_post_race_keeps_author_only_and_one_transaction(self):
+        rule = self.post('schedules', self.template(mode='monthly', start_date='2024-02-29'))
+        url = '/api/schedules/' + rule['id'] + '/post-through'
+
+        def attempt(uid):
+            return self.client.post(url, json={'through_count': 1}, headers={'x-test-user': uid})
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            owner, member, owner_retry = list(pool.map(attempt, ['a', 'm', 'a']))
+        self.assertEqual((owner.status_code, member.status_code, owner_retry.status_code), (200, 403, 200))
+        self.assertEqual(sorted([owner.json()['posted_count'], owner_retry.json()['posted_count']]), [0, 1])
+        with self.db() as db:
+            rows = db.execute('SELECT author_id,transaction_date,amount_krw FROM entries WHERE deleted=0').fetchall()
+        self.assertEqual([tuple(row) for row in rows], [('a', '2024-02-29', 10001)])
+        visible = self.client.get('/api/schedules', headers={'x-test-user': 'm'}).json()[0]
+        self.assertEqual(visible['next_date'], '2024-03-29')
+        self.assertEqual(visible.get('posted_history'), {'count': 1, 'latest': {
+            'scheduled_date': '2024-02-29', 'transaction_date': '2024-02-29', 'amount_krw': 10001,
+        }})
+
     def test_bounded_installment_confirmation_excludes_newly_due_occurrences(self):
         rule = self.post('schedules', self.template(mode='installment', count=3, start_date='2024-01-31'))
         url = 'schedules/' + rule['id'] + '/post-through'
