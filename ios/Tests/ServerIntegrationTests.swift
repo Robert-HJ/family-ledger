@@ -435,8 +435,12 @@ final class ServerIntegrationTests: XCTestCase {
         purchase.tagsText = "장보기, 가족"
         purchase.selectPayer(memberProfile.id, editing: false)
         try await owner.save(purchase)
-        let purchases = try await member.entries(month: "2026-11")
-        let original = try XCTUnwrap(purchases.first)
+        let purchases = try await member.monthSnapshot(month: "2026-11")
+        let original = try XCTUnwrap(purchases.entries.first)
+        let timestamp = try XCTUnwrap(original.recordedAt)
+        XCTAssertNotNil(original.recordedAtTitle)
+        XCTAssertEqual(original.transactionDate, "2026-11-30")
+        XCTAssertEqual(original.authorName, "하나")
         XCTAssertEqual(original.authorId, ownerProfile.id)
         XCTAssertEqual(original.payerId, memberProfile.id)
         XCTAssertEqual(original.payerName, "두리")
@@ -445,6 +449,15 @@ final class ServerIntegrationTests: XCTestCase {
         var editedPurchase = EntryDraft(entry: original)
         editedPurchase.selectPayer(nil, editing: true)
         try await owner.save(editedPurchase, editing: original)
+        let detailAfterEdit = try await member.entry(id: original.id)
+        XCTAssertEqual(detailAfterEdit.recordedAt, timestamp)
+        XCTAssertEqual(detailAfterEdit.payerId, ownerProfile.id)
+        do {
+            _ = try await outsider.entry(id: original.id)
+            XCTFail("A different household read a family member’s transaction.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 404)
+        }
 
         let refundDate = try XCTUnwrap(LedgerCalendar.parseDay("2026-12-01"))
         var refund = EntryDraft(refunding: original, date: refundDate)
