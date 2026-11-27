@@ -410,6 +410,18 @@
     "evidence": "기존 가상 엑셀의 월별정답 시트를 기준으로 11월 원래 거래 700원을 포함한 8건·순지출 90,700원과 12월 환불 1건·순지출 −10,000원을 별도 가구원의 Chromium과 Swift 공통 코드로 대조했다. 18,500원 동액 두 건 유지, 되돌리기 후 11월 기존 거래 1건·12월 0건을 확인했다. fecbcad, docs/verification/fecbcad.json."
   },
   {
+    "id": "excel_split_categories",
+    "title": "엑셀의 대분류·소분류 보존과 기존 파일 다시 가져오기",
+    "state": "active",
+    "needs": [
+      "local_excel",
+      "excel_formats",
+      "category_rollup"
+    ],
+    "acceptance": "선택한 엑셀 소분류가 미리보기, 장부, 가족의 분류별 합계에서 유지된다. 이전 버전에서 일부를 가져온 뒤 거래가 정정됐어도 새 기기에서 자동으로 중복 반영하지 않는다. 사용자가 연결하지 않은 열·선택하지 않은 값은 새 이관 요청에서 제외한다.",
+    "checkpoint": "b0b7513의 실제 Chromium에서 대분류 식비·소분류 장보기·18,500원인 가상 행의 미리보기가 식비로 저장될 준비가 되며 소분류 매핑이 빠짐을 확인했다. web/tools/local-xlsx.js의 분류 열과 web/tools/tools.js의 이관 출처 대조, ledger/exchange.py의 이전 입력 확인을 점검한다."
+  },
+  {
     "id": "release",
     "title": "운영 웹·아이폰 결과와 근거 최종 인계",
     "state": "ready",
