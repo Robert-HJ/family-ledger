@@ -333,7 +333,8 @@
       "reference"
     ],
     "acceptance": "지정된 비공개 저장소에 승인된 범위에서 동기화한 후 커밋을 다시 조회한다.",
-    "reason": "사용자 소유 GitHub 계정 연결은 확인했다. 가계부 전용 비공개 저장소 생성을 요청했으나 연동의 생성 권한이 거부됐다. 사용자가 비공개 family-ledger 저장소를 만들면 소유자·공개 범위·쓰기 권한을 확인하고 기존 main 이력 전체를 전송한 뒤 원격 커밋을 대조한다."
+    "reason": "Robert-HJ 소유로 지정한 family-ledger의 생성 요청에 GitHub가 403을 반환했다. 현재 작업 폴더에는 origin 주소가 설정되어 있다. 예약 점검에서 이 저장소가 비공개이고 쓰기 가능한지 확인한다. 비공개 저장소가 준비되면 전체 main 이력을 동기화하고 원격 커밋을 대조한다.",
+    "destination": "https://github.com/Robert-HJ/family-ledger.git"
   },
   {
     "id": "recover_import_history",
@@ -469,12 +470,11 @@
   {
     "id": "realbyte_export_layout",
     "title": "편한가계부 내보내기 형식의 원화 환산액과 양쪽 이체를 검증",
-    "state": "active",
+    "state": "done",
     "needs": [
       "excel_split_categories"
     ],
     "acceptance": "같은 제목의 자산 열과 원화·원금 열을 구분한다. 지출, 수입, 상호 확인된 이체를 가상 파일에서 검증한다. 음수 지출과 짝이 모호한 이체는 검토로 남긴다. 선택하지 않은 열과 원본 명세는 가족 장부에 전송하지 않는다.",
-    "checkpoint": "기존 후보 bfe8ffc의 브라우저가 중복 자산 열 때문에 읽기를 거부했다. 작업 브랜치 work/realbyte-export의 web/tools/local-xlsx.js와 tests/browser/excel_formats_smoke.py를 확인한다. 재현 명령은 python3 tests/browser/excel_formats_smoke.py.",
     "assignments": [
       {
         "role": "가져오기 구현 및 브라우저 검사",
@@ -486,6 +486,7 @@
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
       }
-    ]
+    ],
+    "evidence": "합성 편한가계부 XLSX로 이전 후보의 중복 자산 열 읽기 실패를 재현했다. 수정본은 가상 장부에서 원화 환산액, 하나로 연결한 이체, 통화·원금 불일치 보류, 기존 거래 정정 후 재선택 시 중복 방지를 검증했다. 고정 형식의 공유 열을 확인했고 원본 첨부와 개인 내역은 보관 파일에서 제외했다. a2da925, docs/verification/a2da925.json."
   }
 ]

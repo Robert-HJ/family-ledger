@@ -1,0 +1,295 @@
+{
+  "revision": "a2da925d121cd4059265e5808175c184ed285a2d",
+  "dirty": false,
+  "status": "passed",
+  "started_at": "2026-11-27T02:36:51+00:00",
+  "checks": [
+    {
+      "name": "unit",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-v"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:36:51+00:00",
+      "finished_at": "2026-11-27T02:37:48+00:00",
+      "duration_seconds": 57.869
+    },
+    {
+      "name": "upgrade",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/upgrade_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:37:49+00:00",
+      "finished_at": "2026-11-27T02:37:59+00:00",
+      "duration_seconds": 10.05
+    },
+    {
+      "name": "queue",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tools/queue.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:37:59+00:00",
+      "finished_at": "2026-11-27T02:37:59+00:00",
+      "duration_seconds": 0.033
+    },
+    {
+      "name": "swift_package",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tools/verify_swift.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:37:59+00:00",
+      "finished_at": "2026-11-27T02:38:24+00:00",
+      "duration_seconds": 25.084
+    },
+    {
+      "name": "browser/category_hierarchy_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/category_hierarchy_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:38:24+00:00",
+      "finished_at": "2026-11-27T02:38:30+00:00",
+      "duration_seconds": 6.785
+    },
+    {
+      "name": "browser/debit_card_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/debit_card_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:38:30+00:00",
+      "finished_at": "2026-11-27T02:38:37+00:00",
+      "duration_seconds": 6.215
+    },
+    {
+      "name": "browser/entry_details_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/entry_details_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:38:37+00:00",
+      "finished_at": "2026-11-27T02:38:42+00:00",
+      "duration_seconds": 5.717
+    },
+    {
+      "name": "browser/excel_category_history_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/excel_category_history_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:38:42+00:00",
+      "finished_at": "2026-11-27T02:38:47+00:00",
+      "duration_seconds": 4.764
+    },
+    {
+      "name": "browser/excel_formats_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/excel_formats_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:38:47+00:00",
+      "finished_at": "2026-11-27T02:38:56+00:00",
+      "duration_seconds": 8.491
+    },
+    {
+      "name": "browser/import_history_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/import_history_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:38:56+00:00",
+      "finished_at": "2026-11-27T02:39:09+00:00",
+      "duration_seconds": 12.885
+    },
+    {
+      "name": "browser/import_retry_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/import_retry_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:39:09+00:00",
+      "finished_at": "2026-11-27T02:39:18+00:00",
+      "duration_seconds": 9.037
+    },
+    {
+      "name": "browser/membership_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/membership_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:39:18+00:00",
+      "finished_at": "2026-11-27T02:39:23+00:00",
+      "duration_seconds": 5.114
+    },
+    {
+      "name": "browser/monthly_snapshot_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/monthly_snapshot_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:39:23+00:00",
+      "finished_at": "2026-11-27T02:39:27+00:00",
+      "duration_seconds": 4.453
+    },
+    {
+      "name": "browser/preset_reuse_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/preset_reuse_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:39:27+00:00",
+      "finished_at": "2026-11-27T02:39:32+00:00",
+      "duration_seconds": 4.811
+    },
+    {
+      "name": "browser/scheduled_posting_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/scheduled_posting_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:39:32+00:00",
+      "finished_at": "2026-11-27T02:39:38+00:00",
+      "duration_seconds": 6.249
+    },
+    {
+      "name": "browser/session_switch_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/session_switch_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:39:38+00:00",
+      "finished_at": "2026-11-27T02:39:55+00:00",
+      "duration_seconds": 16.55
+    },
+    {
+      "name": "browser/signup_recovery_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/signup_recovery_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:39:55+00:00",
+      "finished_at": "2026-11-27T02:40:02+00:00",
+      "duration_seconds": 7.684
+    },
+    {
+      "name": "browser/three_member_ledger_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/three_member_ledger_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:40:02+00:00",
+      "finished_at": "2026-11-27T02:40:18+00:00",
+      "duration_seconds": 15.115
+    },
+    {
+      "name": "browser/tools_session_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/tools_session_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:40:18+00:00",
+      "finished_at": "2026-11-27T02:40:40+00:00",
+      "duration_seconds": 22.773
+    },
+    {
+      "name": "browser/transaction_revision_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/transaction_revision_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:40:40+00:00",
+      "finished_at": "2026-11-27T02:40:45+00:00",
+      "duration_seconds": 4.91
+    },
+    {
+      "name": "browser/web_smoke.py",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "tests/browser/web_smoke.py"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "timeout_seconds": 240,
+      "started_at": "2026-11-27T02:40:45+00:00",
+      "finished_at": "2026-11-27T02:40:59+00:00",
+      "duration_seconds": 13.382
+    }
+  ],
+  "not_tested": [
+    "Apple SDK / iPhone simulator",
+    "iPhone installation and update",
+    "production web deployment"
+  ],
+  "finished_at": "2026-11-27T02:40:59+00:00",
+  "final_revision": "a2da925d121cd4059265e5808175c184ed285a2d",
+  "final_dirty": false,
+  "checkout_changed": false
+}
