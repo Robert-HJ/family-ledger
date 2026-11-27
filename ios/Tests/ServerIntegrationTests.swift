@@ -435,8 +435,8 @@ final class ServerIntegrationTests: XCTestCase {
         purchase.tagsText = "장보기, 가족"
         purchase.selectPayer(memberProfile.id, editing: false)
         try await owner.save(purchase)
-        let purchases = try await member.monthSnapshot(month: "2026-11")
-        let original = try XCTUnwrap(purchases.entries.first)
+        let purchases = try await member.monthSnapshot(month: "2026-11").entries
+        let original = try XCTUnwrap(purchases.first)
         let timestamp = try XCTUnwrap(original.recordedAt)
         XCTAssertNotNil(original.recordedAtTitle)
         XCTAssertEqual(original.transactionDate, "2026-11-30")
