@@ -49,7 +49,7 @@ class Signup(Credentials):
     password: Annotated[str, Field(min_length=8, max_length=128)]
     name: Name
     household_name: Name | None = None
-    invite_code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=128)] | None = (
+    invite_code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = (
         None
     )
 

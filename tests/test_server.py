@@ -99,6 +99,23 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(anonymous.status_code, 401)
         self.assertNotIn("X-Ledger-Context-Changed", anonymous.headers)
 
+    def test_blank_invite_cannot_create_a_household(self):
+        guest = self.client()
+        code = self.owner.post("/api/invites", json={}).raise_for_status().json()["code"]
+        fields = {"email": "invited@example.test", "name": "초대 가족", "password": "safe test password"}
+        for blank in ("", "  ", "\t\u3000"):
+            with self.subTest(blank=repr(blank)):
+                result = guest.post("/api/auth/register", json=fields | {"invite_code": blank})
+                self.assertEqual(result.status_code, 422)
+                self.assertEqual(guest.get("/api/me").status_code, 401)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM households").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM users").fetchone()[0], 1)
+        joined = guest.post("/api/auth/register", json=fields | {"invite_code": " " + code + " "})
+        self.assertEqual(joined.status_code, 201)
+        self.assertEqual(joined.json()["household_id"], self.owner.get("/api/me").json()["household_id"])
+        self.assertEqual(joined.json()["role"], "member")
+
     def test_household_roles_and_one_time_invites(self):
         member, third, outsider = self.client(), self.client(), self.client()
         code = self.owner.post("/api/invites", json={}).json()["code"]
