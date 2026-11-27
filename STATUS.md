@@ -10,6 +10,10 @@
 
 세 가구원이 쓰는 브라우저 월말 시나리오에서 카드 구매 두 건 48,000원, 납부 30,000원, 익월 환불 6,000원 후 총미납 12,000원을 확인했다. 저장된 환불에서 원래 구매로 돌아가는 웹 동작, 원거래 조회 재시도, 초안 유지와 장부 전환 중 이전 응답 폐기를 독립 검토했다. iPhone 소스에는 환불에서 원거래를 여는 시트를 구현했고 Swift 패키지 46개(실제 서버 HTTP 연동 12개)와 SwiftUI 구문을 검증했다. 실제 iPhone 조작은 미검증이다. [가족 월말 흐름](tests/browser/household_month_journey_smoke.py) · [엑셀과 자산 대조](tests/browser/asset_reconciliation_smoke.py)
 
+[후보 71f3359 검사 결과](docs/verification/71f3359.json)에서 27개 검사 묶음이 통과했다. Python 156개, Chromium 시나리오 23개, 서버 업그레이드·작업 큐·Swift 패키지가 포함된다. 후속 iPhone 커밋 `f603f50`에서 같은 달 환불의 날짜 선택 범위를 보존했고 Swift 47개(HTTP 12개)와 SwiftUI 구문을 재검증했다. 서버와 웹은 두 커밋에서 동일하다.
+
+소유자 전용 GPT 체험판에 Sites 소스 `ffa6284`를 배포했다. 인증된 요청으로 실제 제공된 화면·웹 코드·Python 묶음과 검사본의 일치를 확인했다. 로그인하지 않은 독립 브라우저에서는 접근이 차단됐다. [가상 공동 장부](https://family-ledger-robert-hj.aceticechidna64.chatgpt.site/?example=family&scope=shared) · [체험판의 가족 사용 시나리오](https://family-ledger-robert-hj.aceticechidna64.chatgpt.site/acceptance/)
+
 ## 11월 27일 · 공동 분담금과 월말 대사 점검
 
 독립 기획 리뷰에서 공동 분담금, 엑셀 기초잔액, 카드 청구서의 빈틈을 가상 거래로 재현했다. [재현한 금액과 기대값](docs/household-product-review.md#가족-한-달-대사)과 정식판 작업 세 건을 등록했다. 개인 돈을 공동 통장에 보낼 때 수입·지출을 늘리지 않는 작업부터 재개할 수 있다. 외부 호스팅 계정과 무관하게 진행한다. 엑셀 선택·기간·가져오기 확인과 자산 설정에 기초잔액 기준을 표시했고, 실제 Chromium에서 안내·가져오기·취소를 확인했다. 계좌별 잔액 대사 기능은 남아 있다.
