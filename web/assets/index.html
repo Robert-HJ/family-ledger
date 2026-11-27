@@ -37,8 +37,8 @@
     <form id="settings-form" aria-labelledby="settings-title">
       <h2 id="settings-title">자산 설정</h2>
       <label for="asset-name">자산 이름</label>
-      <input id="asset-name" name="name" maxlength="100" required>
-      <p class="hint">기존 거래와 연결하려면 거래에 기록된 이름을 그대로 사용하세요.</p>
+      <input id="asset-name" name="name" maxlength="100" required aria-describedby="asset-name-hint">
+      <p class="hint" id="asset-name-hint">기존 거래와 연결하려면 거래에 기록된 이름을 그대로 사용하세요.</p>
       <label for="asset-kind">자산 종류</label>
       <select id="asset-kind" name="kind" required>
         <option value="">종류를 선택하세요</option>

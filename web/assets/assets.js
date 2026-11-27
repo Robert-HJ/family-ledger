@@ -133,7 +133,8 @@ function showSettings(asset) {
   updateKindFields();
   byId("settings-error").textContent = "";
   dialog.showModal();
-  byId(asset ? "asset-kind" : "asset-name").focus();
+  const firstField = kind === "debit_card" ? "linked-bank" : asset ? "asset-kind" : "asset-name";
+  byId(firstField).focus();
 }
 
 function updateKindFields() {
@@ -143,6 +144,9 @@ function updateKindFields() {
   byId("opening-field").hidden = debit;
   linked.disabled = !debit;
   byId("opening").disabled = debit;
+  byId("asset-name-hint").textContent = debit
+    ? "거래에 표시할 체크카드 이름을 입력하세요."
+    : "기존 거래와 연결하려면 거래에 기록된 이름을 그대로 사용하세요.";
   byId("linked-bank-hint").textContent = linked.options.length > 1
     ? "연결 계좌 변경은 새 거래부터 적용됩니다."
     : "먼저 은행 계좌를 추가하세요.";
