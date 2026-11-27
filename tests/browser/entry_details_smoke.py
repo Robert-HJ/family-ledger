@@ -1,4 +1,4 @@
-"""Exercise entry metadata and cross-month partial refunds in Chromium."""
+"""Exercise entry metadata, cross-month partial refunds and foreground sync in Chromium."""
 
 import os
 import shutil
@@ -11,12 +11,12 @@ from playwright.sync_api import expect, sync_playwright
 from web_smoke import main, register
 
 
-def monthly_requests(page):
+def ledger_requests(page):
     requests = []
 
     def track(request):
         path = urlsplit(request.url).path
-        if request.method == "GET" and path in ("/api/entries", "/api/summary"):
+        if request.method == "GET" and (path in ("/api/entries", "/api/summary") or path.startswith("/api/entries/")):
             requests.append(path)
 
     page.on("request", track)
@@ -41,7 +41,7 @@ def verify_foreground_sync(owner, member, purchase_date):
     owner.locator("#entry-memo").fill("작성 중인 메모")
     owner.locator("#entry-amount").fill("7890")
     owner.locator("#entry-amount").focus()
-    before = monthly_requests(owner)
+    before = ledger_requests(owner)
 
     member.get_by_role("button", name="거래 입력").press("Enter")
     member.locator("#entry-date").fill(date)
@@ -66,6 +66,124 @@ def verify_foreground_sync(owner, member, purchase_date):
     expect(owner.get_by_role("button", name="다른 기기에서 저장 보기")).to_be_visible()
     expect(owner.get_by_role("button", name="반찬 구입 수정")).to_be_focused()
     assert before == ["/api/entries"], before
+
+
+def verify_open_shared_entry_sync(owner, member, purchase_date, today):
+    date = purchase_date.isoformat()
+    member.locator("#new-entry").press("Enter")
+    draft_amount = member.locator("#entry-amount")
+    draft_amount.fill("1234")
+    draft_amount.focus()
+
+    owner.locator('[data-view="list"]').press("Enter")
+    owner.locator("#new-entry").press("Enter")
+    owner.locator("#entry-date").fill(date)
+    owner.locator("#entry-amount").fill("2000")
+    owner.locator("#entry-category").fill("식비")
+    owner.locator("#entry-account").fill("현금")
+    owner.locator("#entry-memo").fill("공동 간식")
+    owner.locator("#save-entry").press("Enter")
+    expect(owner.locator("#out-total")).to_have_text("10,000원")
+
+    return_to_tab(member)
+    expect(member.locator("#out-total")).to_have_text("10,000원")
+    expect(draft_amount).to_have_value("1234")
+    expect(draft_amount).to_be_focused()
+    member.keyboard.press("Escape")
+    expect(member.locator("#new-entry")).to_be_focused()
+    member.get_by_role("button", name="공동 간식 보기").press("Enter")
+    shared_entry = member.locator("#entry-dialog")
+    expect(shared_entry.locator("#entry-amount")).to_have_value("2000")
+    recorded = shared_entry.locator("#entry-recorded").inner_text()
+    expect(shared_entry.locator("#entry-recorded")).to_contain_text("한국시간")
+    shared_entry.get_by_text("자주 쓰는 거래로 저장", exact=True).press("Enter")
+    favorite_name = shared_entry.locator("#favorite-name")
+    favorite_name.fill("내 간식")
+    favorite_name.focus()
+    requests = ledger_requests(member)
+
+    owner.get_by_role("button", name="공동 간식 수정").press("Enter")
+    owner.locator("#entry-amount").fill("3500")
+    owner.locator("#entry-memo").fill("공동 간식 정정")
+    owner.locator("#save-entry").press("Enter")
+    expect(owner.locator("#out-total")).to_have_text("11,500원")
+
+    return_to_tab(member)
+    expect(member.locator("#out-total")).to_have_text("11,500원")
+    expect(shared_entry.locator("#entry-amount")).to_have_value("3500")
+    expect(shared_entry.locator("#entry-memo")).to_have_value("공동 간식 정정")
+    expect(shared_entry.locator("#entry-recorded")).to_have_text(recorded)
+    expect(shared_entry.locator("#save-entry")).to_be_hidden()
+    expect(shared_entry.locator("#delete-entry")).to_be_hidden()
+    expect(favorite_name).to_have_value("내 간식")
+    expect(favorite_name).to_be_focused()
+    assert requests == ["/api/entries"], requests
+
+    shared_entry.locator("#entry-refund").press("Enter")
+    expect(shared_entry.locator("#entry-link")).to_contain_text("공동 간식 정정 · 3,500원")
+    amount = shared_entry.locator("#entry-amount")
+    amount.fill("1700")
+    amount.focus()
+
+    owner.get_by_role("button", name="공동 간식 정정 수정").press("Enter")
+    owner.locator("#entry-amount").fill("4000")
+    owner.locator("#save-entry").press("Enter")
+    expect(owner.locator("#out-total")).to_have_text("12,000원")
+    return_to_tab(member)
+    expect(member.locator("#out-total")).to_have_text("12,000원")
+    expect(amount).to_have_value("1700")
+    expect(amount).to_be_focused()
+    member.keyboard.press("Escape")
+    shared_row = member.get_by_role("button", name="공동 간식 정정 보기")
+    expect(shared_row).to_be_focused()
+    shared_row.press("Enter")
+    expect(shared_entry.locator("#entry-amount")).to_have_value("4000")
+
+    refund = shared_entry.locator("#entry-refund")
+    refund.focus()
+    owner.get_by_role("button", name="공동 간식 정정 수정").press("Enter")
+    owner.locator("#entry-kind").select_option("income")
+    owner.locator("#entry-category").fill("기타")
+    owner.locator("#save-entry").press("Enter")
+    expect(owner.locator("#in-total")).to_have_text("4,000원")
+    return_to_tab(member)
+    expect(shared_entry.locator("#entry-kind")).to_have_value("income")
+    expect(refund).to_be_hidden()
+    expect(shared_entry.locator("#close-dialog")).to_be_focused()
+
+    owner.get_by_role("button", name="공동 간식 정정 수정").press("Enter")
+    owner.locator("#entry-kind").select_option("expense")
+    owner.locator("#entry-category").fill("식비")
+    owner.locator("#entry-date").fill(today.isoformat())
+    owner.locator("#save-entry").press("Enter")
+    expect(owner.locator("#month")).to_have_value(today.isoformat()[:7])
+
+    member.route("**/api/entries?*", lambda route: route.fulfill(status=503), times=1)
+    with member.expect_request_finished(lambda request: urlsplit(request.url).path == "/api/entries") as failed_refresh:
+        return_to_tab(member)
+    assert failed_refresh.value.response().status == 503
+    expect(shared_entry).to_be_visible()
+    expect(member.locator("#workspace-error")).to_be_hidden()
+
+    return_to_tab(member)
+    expect(member.locator("#out-total")).to_have_text("8,000원")
+    expect(shared_entry).to_be_hidden()
+    expect(member.locator("#notice")).to_contain_text("선택한 달에서 이 거래를 볼 수 없습니다")
+    expect(member.locator('[data-view="list"]')).to_be_focused()
+    expect(member.locator("#month")).to_have_value(date[:7])
+
+    member.locator("#next-month").press("Enter")
+    shared_row.press("Enter")
+    expect(shared_entry.locator("#entry-recorded")).to_have_text(recorded)
+    owner.get_by_role("button", name="공동 간식 정정 수정").press("Enter")
+    owner.once("dialog", lambda confirm: confirm.accept())
+    owner.locator("#delete-entry").press("Enter")
+    expect(owner.locator("#out-total")).to_have_text("-7,000원")
+    return_to_tab(member)
+    expect(member.locator("#out-total")).to_have_text("-7,000원")
+    expect(shared_row).to_have_count(0)
+    expect(shared_entry).to_be_hidden()
+    expect(member.locator("#notice")).to_contain_text("선택한 달에서 이 거래를 볼 수 없습니다")
 
 
 def verify_narrow_keyboard(page):
@@ -102,7 +220,7 @@ def verify(base):
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.set_default_timeout(7000)
             owner.goto(base)
-            guest_requests = monthly_requests(owner)
+            guest_requests = ledger_requests(owner)
             expect(owner.locator("#auth-submit")).to_be_visible()
             return_to_tab(owner)
             owner.wait_for_timeout(300)
@@ -210,6 +328,7 @@ def verify(base):
             expect(member.locator("#out-total")).to_have_text("-7,000원")
             assert member.evaluate("document.documentElement.scrollWidth === window.innerWidth")
             verify_foreground_sync(owner, member, purchase_date)
+            verify_open_shared_entry_sync(owner, member, purchase_date, today)
             verify_narrow_keyboard(member)
             assert not errors, errors
         finally:
