@@ -24,6 +24,7 @@ router = APIRouter(prefix='/api/exchange')
 MAX_REQUEST = 16 * 1024 * 1024
 MAX_ROWS = 3000
 SOURCE_PAGE_SIZE = 256
+BATCH_PAGE_SIZE = 20
 PREVIEW_TTL = 20 * 60
 XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 LABELS = {
@@ -51,6 +52,8 @@ def initialize(db):
         preview_id TEXT UNIQUE NOT NULL, selection TEXT NOT NULL,
         added INTEGER NOT NULL, skipped INTEGER NOT NULL, undone INTEGER NOT NULL DEFAULT 0
     );
+    CREATE INDEX IF NOT EXISTS exchange_batch_scope ON exchange_batches(household_id,user_id)
+        WHERE added>0;
     CREATE TABLE IF NOT EXISTS exchange_items (
         household_id TEXT NOT NULL, source TEXT NOT NULL, row_number INTEGER NOT NULL,
         batch_id TEXT NOT NULL REFERENCES exchange_batches(id),
@@ -229,6 +232,36 @@ def commit(payload: Selection, user=Depends(current_user), db=Depends(connection
         db.execute('UPDATE exchange_batches SET added=?,skipped=? WHERE id=?', (added,skipped,batch))
         db.execute('DELETE FROM exchange_previews WHERE id=?', (payload.preview_id,))
     return dict(batch_id=batch,added=added,skipped=skipped)
+
+
+@router.get('/batches')
+def batches(after: str | None = Query(None, pattern='^[a-f0-9]{32}$'),
+            user=Depends(current_user), db=Depends(connection)):
+    # Resolve the cursor and page in one snapshot. UUIDs identify receipts;
+    # the insertion order breaks ties and also covers imports with no timestamps.
+    rows = db.execute("""
+        WITH page AS (
+            SELECT rowid AS batch_order,id,household_id,user_id,added,skipped,undone
+            FROM exchange_batches
+            WHERE household_id=:household AND user_id=:user AND added>0
+              AND rowid <= CASE WHEN :after IS NULL THEN 9223372036854775807 ELSE (
+                  SELECT rowid - 1 FROM exchange_batches
+                  WHERE id=:after AND household_id=:household AND user_id=:user AND added>0
+              ) END
+            ORDER BY rowid DESC LIMIT :limit
+        )
+        SELECT p.id AS batch_id,p.added,p.skipped,p.undone,
+               MIN(e.transaction_date) AS first_date,MAX(e.transaction_date) AS last_date,
+               MIN(e.recorded_at) AS recorded_at
+        FROM page p
+        LEFT JOIN exchange_items i ON p.undone=0 AND i.batch_id=p.id AND i.household_id=p.household_id
+        LEFT JOIN entries e ON e.id=i.entry_id AND e.household_id=p.household_id
+                           AND e.author_id=p.user_id AND e.deleted=0
+        GROUP BY p.batch_order ORDER BY p.batch_order DESC
+    """, {'household': user['household_id'], 'user': user['id'], 'after': after,
+          'limit': BATCH_PAGE_SIZE + 1}).fetchall()
+    receipts = [dict(row, undone=bool(row['undone'])) for row in rows[:BATCH_PAGE_SIZE]]
+    return {'batches': receipts, 'next': receipts[-1]['batch_id'] if len(rows) > BATCH_PAGE_SIZE else None}
 
 
 @router.post('/undo/{batch_id}')

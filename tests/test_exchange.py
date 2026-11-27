@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from ledger.server import create_app
+from ledger.storage import open_db
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/household-example.xlsx'
@@ -121,6 +122,101 @@ class ExchangeTests(unittest.TestCase):
         self.assertEqual(self.owner.post('/api/exchange/undo/'+batch,json={}).json()['removed'],2)
         self.assertEqual(self.owner.post('/api/exchange/undo/'+batch,json={}).json()['removed'],0)
         self.assertEqual(self.commit(self.preview(data).json(),[2,3]).json()['added'],2)
+
+    def test_batch_history_is_private_to_importing_member(self):
+        member = self.client('member', self.owner.post('/api/invites', json={}).json()['code'])
+        outsider = self.client('outsider')
+        url = '/api/exchange/batches'
+        with TestClient(self.app, base_url='https://ledger.test') as anonymous:
+            self.assertEqual(anonymous.get(url).status_code, 401)
+
+        batches = []
+        for index, client in enumerate((self.owner, member, outsider)):
+            selected = packet(trade(amount_krw=1200 + index))
+            preview = self.preview(selected, client).raise_for_status().json()
+            batch = self.commit(preview, client=client).raise_for_status().json()
+            batches.append(batch['batch_id'])
+
+        for client, batch_id in zip((self.owner, member, outsider), batches):
+            page = client.get(url).raise_for_status().json()
+            self.assertEqual([batch['batch_id'] for batch in page['batches']], [batch_id])
+            self.assertIsNone(page['next'])
+        for cursor in batches[1:]:
+            self.assertEqual(self.owner.get(url, params={'after': cursor}).raise_for_status().json(),
+                             {'batches': [], 'next': None})
+
+    def test_batch_history_recovers_receipts_after_undo(self):
+        url = '/api/exchange/batches'
+        data = packet(trade(day='2026-11-15'), trade(day='2026-11-03'), trade(day='2026-11-09'))
+        first = self.commit(self.preview(data).raise_for_status().json(), [2]).raise_for_status().json()
+        second = self.commit(self.preview(data).raise_for_status().json()).raise_for_status().json()
+        self.assertEqual(self.commit(self.preview(data).json()).raise_for_status().json()['added'], 0)
+        imported = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        recorded_at = min(entry['recorded_at'] for entry in imported if entry['transaction_date'] != '2026-11-15')
+        db = open_db(self.app.state.db_path)
+        try:
+            with db:
+                db.execute("UPDATE entries SET recorded_at=NULL WHERE transaction_date='2026-11-15'")
+        finally:
+            db.close()
+
+        with TestClient(self.app, base_url='https://ledger.test') as fresh:
+            login = fresh.post('/api/auth/login', json={
+                'email': 'owner@example.test', 'password': 'a safe test password',
+            })
+            self.assertTrue(login.is_success, login.text)
+            first_receipt = dict(first, undone=False, first_date='2026-11-15', last_date='2026-11-15',
+                                 recorded_at=None)
+            second_receipt = dict(second, undone=False, first_date='2026-11-03', last_date='2026-11-09',
+                                  recorded_at=recorded_at)
+            self.assertEqual(fresh.get(url).raise_for_status().json(), {
+                'batches': [second_receipt, first_receipt], 'next': None,
+            })
+            undo_url = '/api/exchange/undo/' + second['batch_id']
+            self.assertEqual(fresh.post(undo_url, json={}).raise_for_status().json(), {'removed': 2})
+            self.assertEqual(fresh.post(undo_url, json={}).raise_for_status().json(), {'removed': 0})
+            undone = dict(second_receipt, undone=True, first_date=None, last_date=None, recorded_at=None)
+            self.assertEqual(fresh.get(url).raise_for_status().json(), {
+                'batches': [undone, first_receipt], 'next': None,
+            })
+
+    def test_batch_history_pages_keep_commit_order_when_a_new_batch_arrives(self):
+        url = '/api/exchange/batches'
+
+        def imported_batch(amount):
+            preview = self.preview(packet(trade(amount_krw=amount))).raise_for_status().json()
+            return self.commit(preview).raise_for_status().json()['batch_id']
+
+        batch_ids = [imported_batch(1200 + number) for number in range(22)]
+        first = self.owner.get(url).raise_for_status().json()
+        self.assertEqual([batch['batch_id'] for batch in first['batches']], batch_ids[:1:-1])
+        self.assertEqual(first['next'], batch_ids[2])
+        imported_batch(3000)
+        second = self.owner.get(url, params={'after': first['next']}).raise_for_status().json()
+        self.assertEqual([batch['batch_id'] for batch in second['batches']], [batch_ids[1], batch_ids[0]])
+        self.assertIsNone(second['next'])
+
+    def test_linked_refund_conflict_preserves_entire_import_batch(self):
+        url = '/api/exchange/batches'
+        data = packet(trade(day='2026-11-01'), trade(day='2026-11-03'))
+        batch = self.commit(self.preview(data).raise_for_status().json()).raise_for_status().json()
+        entries = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        purchase = next(entry for entry in entries if entry['transaction_date'] == '2026-11-03')
+        refund = self.owner.post('/api/entries', json={
+            'client_id': 'imported-purchase-refund', 'original_entry_id': purchase['id'],
+            'transaction_date': '2026-11-05', 'kind': 'refund', 'amount_krw': 300,
+        })
+        self.assertEqual(refund.status_code, 201, refund.text)
+        undo = self.owner.post('/api/exchange/undo/' + batch['batch_id'], json={})
+        self.assertEqual(undo.status_code, 409, undo.text)
+        self.assertIn('연결', undo.json()['detail'])
+        after = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        self.assertEqual({entry['id'] for entry in after}, {entry['id'] for entry in [*entries, refund.json()]})
+        self.assertEqual([row['status'] for row in self.preview(data).raise_for_status().json()['rows']],
+                         ['duplicate', 'duplicate'])
+        receipt = self.owner.get(url).raise_for_status().json()['batches'][0]
+        self.assertEqual(receipt['batch_id'], batch['batch_id'])
+        self.assertFalse(receipt['undone'])
 
     def test_edited_batch_cannot_be_partially_undone(self):
         p = self.preview(fixture_packet()).json()

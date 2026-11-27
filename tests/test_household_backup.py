@@ -236,6 +236,41 @@ class HouseholdBackupTests(unittest.TestCase):
         for suffix in ("-wal", "-shm", "-journal"):
             self.assertFalse(Path(str(self.archive) + suffix).exists())
 
+    def test_scoped_restore_keeps_import_batches_in_commit_order(self):
+        batches = []
+        with self.client(self.live) as owner:
+            household = self.register(owner, "owner")["household_id"]
+            for size in (1, 2, 3):
+                rows = [{
+                    "row": number, "transaction_date": "2026-11-28", "kind": "expense",
+                    "account": "통장", "category": "식비", "amount_krw": size * 1000 + number,
+                } for number in range(2, 2 + size)]
+                preview = self.checked(owner.post("/api/exchange/preview", json={
+                    "source": str(size) * 64, "rows": rows, "separate": True,
+                }))
+                result = self.checked(owner.post("/api/exchange/commit", json={
+                    "preview_id": preview["preview_id"], "rows": [row["row"] for row in rows],
+                }))
+                batches.append(result["batch_id"])
+
+        # A usable household index can return rows in a different order than commit time.
+        with closing(sqlite3.connect(self.live)) as db, db:
+            db.execute("CREATE INDEX by_batch_size ON exchange_batches(household_id, added DESC)")
+        self.check_command("create-household", self.live, self.archive, household)
+        self.check_command("restore-household", self.archive, self.restored, household)
+        for path in (self.archive, self.restored):
+            with closing(sqlite3.connect(path)) as db:
+                ids = [row[0] for row in db.execute("SELECT id FROM exchange_batches ORDER BY rowid")]
+                self.assertEqual(ids, batches)
+        with self.client(self.restored) as owner:
+            self.checked(owner.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD}))
+            history = self.checked(owner.get("/api/exchange/batches"))["batches"]
+            self.assertEqual([batch["batch_id"] for batch in history], list(reversed(batches)))
+            undo = owner.post("/api/exchange/undo/" + history[0]["batch_id"], json={})
+            self.assertEqual(self.checked(undo), {"removed": 3})
+            summary = self.checked(owner.get("/api/summary?month=2026-11"))
+            self.assertEqual((summary["transaction_count"], summary["net_expense_krw"]), (3, 5007))
+
     def test_restores_a_legacy_entry_with_unknown_recording_time(self):
         with self.client(self.live) as owner:
             household = self.register(owner, "owner")["household_id"]

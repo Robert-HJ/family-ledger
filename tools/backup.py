@@ -190,8 +190,8 @@ def copy_household(source, destination, household_id, *, restore=False):
                         f"SELECT 1 FROM {table} WHERE ({scope}) IS NOT TRUE LIMIT 1", (household_id,)
                     ).fetchone():
                         raise ValueError(f"백업 파일에 지정한 가구 밖의 기록이 있습니다 ({table}).")
-                    # The app uses insert order for same-day entries and lists of templates.
-                    order = " ORDER BY rowid" if table in ("entries", "planning_templates") else ""
+                    # These views use insertion order for same-day entries, templates and import history.
+                    order = " ORDER BY rowid" if table in ("entries", "planning_templates", "exchange_batches") else ""
                     source_columns = columns
                     if table == "entries":
                         columns += "," + ",".join(OPTIONAL_LEGACY_ENTRY_COLUMNS)
