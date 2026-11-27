@@ -187,6 +187,36 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(payload.merchant, "직접 입력")
     }
 
+    func testFavoriteDraftReusesSavedDetailsAndKeepsNextDayAndNewAmount() throws {
+        let source = Data(#"{"id":"source","transaction_date":"2026-11-29","kind":"expense","amount_krw":35000,"category":"식비","account":"생활비 카드","memo":"장보기","author_id":"author","author_name":"하나","payer_id":"another","merchant":"마트","tags":["식재료, 식비","가족"]}"#.utf8)
+        let entry = try LedgerJSON.decoder.decode(LedgerEntry.self, from: source)
+        let payload = EntryPresetPayload(entry: entry, name: "마트 장보기", clientId: "favorite-request")
+        var response = try XCTUnwrap(JSONSerialization.jsonObject(with: LedgerJSON.encoder.encode(payload)) as? [String: Any])
+        XCTAssertEqual(response["client_id"] as? String, "favorite-request")
+        XCTAssertNil(response["transaction_date"])
+        XCTAssertNil(response["payer_id"])
+        XCTAssertNil(response["original_entry_id"])
+        response["id"] = "favorite"
+        let favorite = try LedgerJSON.decoder.decode(EntryPreset.self, from: JSONSerialization.data(withJSONObject: response))
+        let nextDay = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
+        var draft = EntryDraft(date: nextDay)
+        draft.apply(favorite)
+        XCTAssertEqual(draft.amountText, "35000")
+        draft.amountText = "28000"
+        let recovered = try LedgerJSON.decoder.decode(EntryDraft.self, from: LedgerJSON.encoder.encode(draft))
+        let nextEntry = try recovered.payload()
+        XCTAssertEqual(nextEntry.transactionDate, "2026-11-30")
+        XCTAssertEqual(nextEntry.amountKrw, 28_000)
+        XCTAssertEqual(nextEntry.kind, .expense)
+        XCTAssertEqual(nextEntry.category, "식비")
+        XCTAssertEqual(nextEntry.account, "생활비 카드")
+        XCTAssertEqual(nextEntry.memo, "장보기")
+        XCTAssertEqual(nextEntry.merchant, "마트")
+        XCTAssertEqual(nextEntry.tags, ["식재료, 식비", "가족"])
+        XCTAssertNil(nextEntry.payerId)
+        XCTAssertNil(nextEntry.originalEntryId)
+    }
+
     func testLegacyPendingInputDecodesWithSameIDAndAbsentOptionalFields() throws {
         let raw = #"{"client_id":"older-request","date":0,"kind":"expense","amount_text":"1000","category":"식비","account":"카드","counter_account":"","memo":""}"#
         let draft = try LedgerJSON.decoder.decode(EntryDraft.self, from: Data(raw.utf8))

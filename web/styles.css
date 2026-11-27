@@ -207,6 +207,10 @@ fieldset.entry-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .entry-fields :is(input,select):disabled, .entry-fields input:read-only { opacity: 1; background: var(--soft); }
 .entry-extra { margin-bottom: 9px; border-top: 1px solid var(--line); }
 .entry-extra summary { min-height: 44px; padding-block: 10px; color: var(--muted); cursor: pointer; }
+.preset-picker { width: 100%; margin-bottom: 5px; }
+.preset-message { padding-block: 5px; color: var(--muted); font-size: 14px; }
+.favorite-controls { display: flex; align-items: flex-end; gap: 8px; padding-bottom: 5px; }
+.favorite-controls .field { flex: 1; min-width: 0; margin-bottom: 0; }
 .tag-editor { display: flex; gap: 6px; }
 .tag-editor input { flex: 1; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }

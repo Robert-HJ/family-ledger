@@ -138,6 +138,81 @@ struct LedgerBudgetsView: View {
     }
 }
 
+struct LedgerSavePresetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: LedgerStore
+    let client: LedgerAPI
+    let entry: LedgerEntry
+    @State private var name: String
+    @State private var attempt: (name: String, id: String)?
+    @State private var busy = false
+    @State private var issue: String?
+    @State private var saved = false
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    init(client: LedgerAPI, entry: LedgerEntry) {
+        self.client = client
+        self.entry = entry
+        _name = State(initialValue: String(entry.title.unicodeScalars.prefix(40)))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("이름", text: $name)
+                        .disabled(busy)
+                        .accessibilityIdentifier("favorite.name")
+                } footer: {
+                    Text("같은 가구의 가족이 불러와 사용할 수 있어요.")
+                }
+                if let issue { InlineIssue(message: issue) }
+            }
+            .navigationTitle("자주 쓰는 거래로 저장")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    if busy {
+                        ProgressView()
+                    } else {
+                        Button("저장") { Task { await save() } }
+                            .disabled(trimmedName.isEmpty)
+                            .accessibilityIdentifier("favorite.save")
+                    }
+                }
+            }
+            .alert("자주 쓰는 거래에 저장했어요.", isPresented: $saved) {
+                Button("확인") { dismiss() }
+            }
+            .interactiveDismissDisabled(busy)
+        }
+    }
+
+    @MainActor private func save() async {
+        let preparedName = trimmedName
+        guard !busy, !preparedName.isEmpty else { return }
+        guard preparedName.unicodeScalars.count <= 40 else {
+            issue = "이름은 40자 이내로 입력해 주세요."
+            return
+        }
+        let clientID = attempt.flatMap { $0.name == preparedName ? $0.id : nil } ?? UUID().uuidString
+        attempt = (preparedName, clientID)
+        issue = nil
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await client.savePreset(EntryPresetPayload(entry: entry, name: preparedName, clientId: clientID))
+            saved = true
+        } catch let failure as HTTPFailure where failure.status == 401 {
+            store.report(failure)
+        } catch {
+            issue = error.localizedDescription
+        }
+    }
+}
+
 struct LedgerPresetPicker: View {
     let client: LedgerAPI
     let select: (EntryPreset) -> Void
@@ -148,7 +223,7 @@ struct LedgerPresetPicker: View {
             EmptyView()
         } rows: { presets in
             let filtered = presets.filter { preset in
-                search.isEmpty || [preset.name, preset.category, preset.account, preset.counterAccount]
+                search.isEmpty || [preset.name, preset.category, preset.account, preset.counterAccount, preset.merchant ?? ""]
                     .contains { $0.localizedCaseInsensitiveContains(search) }
             }
             if filtered.isEmpty {
@@ -171,6 +246,7 @@ struct LedgerPresetPicker: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("이 거래의 내용을 입력 양식에 채웁니다.")
+                .accessibilityIdentifier("entry.preset." + preset.name)
             }
         }
         .navigationTitle("자주 쓰는 거래")

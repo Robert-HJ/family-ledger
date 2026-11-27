@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -73,9 +74,10 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(self.post(url, {})['posted_count'], 1)
         self.assertEqual(self.client.get('/api/schedules').json()[0]['next_date'], None)
         with self.db() as db:
-            rows = db.execute('SELECT transaction_date,amount_krw FROM entries ORDER BY transaction_date').fetchall()
+            rows = db.execute('SELECT transaction_date,amount_krw,recorded_at FROM entries ORDER BY transaction_date').fetchall()
         self.assertEqual([r[0] for r in rows], ['2024-01-31', '2024-02-29', '2024-03-31'])
         self.assertEqual(sum(r[1] for r in rows), 10001)
+        self.assertTrue(all(row['recorded_at'].endswith('Z') for row in rows))
 
     def test_recurring_concurrent_post_and_stop_preserve_entries(self):
         rule = self.post('schedules', self.template(mode='monthly', start_date='2024-02-01', client_id='once'))
@@ -121,6 +123,31 @@ class PlanningTests(unittest.TestCase):
                                                 headers={'x-test-user':uid}).status_code, code)
         self.assertTrue(self.client.delete('/api/presets/' + preset['id']).is_success)
         self.assertEqual(self.client.get('/api/presets').json(), [])
+
+    def test_favorite_details_remain_household_scoped(self):
+        saved = self.template(name='마트 장보기', amount_krw=35000, category='식비', account='생활비 카드',
+                              client_id='saved-transaction', merchant=' 마트 ', tags=[' 생활비 ', '장보기', '생활비'])
+        favorite = self.post('presets', saved)
+        self.assertEqual(favorite['merchant'], '마트')
+        self.assertEqual(favorite['tags'], ['생활비', '장보기'])
+        self.assertEqual(self.post('presets', {**saved, 'merchant':'마트', 'tags':['생활비','장보기']})['id'], favorite['id'])
+        self.assertEqual(self.client.post('/api/presets', json={**saved, 'tags':['기타']}).status_code, 409)
+        self.assertEqual(self.client.get('/api/presets', headers={'x-test-user':'m'}).json(), [favorite])
+        self.assertEqual(self.client.get('/api/presets', headers={'x-test-user':'b'}).json(), [])
+        for invalid in ({'original_entry_id':'source-id'}, {'payer_id':'m'}, {'transaction_date':'2024-01-17'},
+                        {'merchant':'x' * 101}, {'tags':['x' * 41]}, {'tags':['x'] * 11}, {'tags':[' ']}):
+            self.assertEqual(self.client.post('/api/presets', json={**saved, **invalid}).status_code, 422)
+        schedule = self.template(mode='monthly', start_date='2024-01-20', merchant='마트', tags=['생활비'])
+        self.assertEqual(self.client.post('/api/schedules', json=schedule).status_code, 422)
+
+    def test_preset_retry_accepts_legacy_template_without_details(self):
+        previous_template = self.template(counter_account='', memo='')
+        with self.db() as db:
+            db.execute('INSERT INTO planning_templates(id,household_id,author_id,client_id,data,mode) VALUES(?,?,?,?,?,?)',
+                       ('legacy', 'A', 'a', 'before-upgrade', json.dumps(previous_template, ensure_ascii=False, sort_keys=True), 'preset'))
+        for details in ({}, {'merchant':'', 'tags':[]}):
+            retry = self.post('presets', {**previous_template, **details, 'client_id':'before-upgrade'})
+            self.assertEqual((retry['id'], retry['merchant'], retry['tags']), ('legacy', '', []))
 
     def test_invalid_schedule_and_cross_household_writes(self):
         inputs = [

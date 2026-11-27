@@ -220,6 +220,30 @@ struct EntryPreset: Decodable, Identifiable {
     let kind: TransactionKind
     let amountKrw: Int
     let category, account, counterAccount, memo: String
+    let merchant: String?
+    let tags: [String]?
+}
+
+struct EntryPresetPayload: Encodable {
+    let name, clientId: String
+    let kind: TransactionKind
+    let amountKrw: Int
+    let category, account, counterAccount, memo: String
+    let merchant: String?
+    let tags: [String]?
+
+    init(entry: LedgerEntry, name: String, clientId: String) {
+        self.name = name
+        self.clientId = clientId
+        kind = entry.kind
+        amountKrw = entry.amountKrw
+        category = entry.category
+        account = entry.account
+        counterAccount = entry.counterAccount ?? ""
+        memo = entry.memo ?? ""
+        merchant = entry.merchant
+        tags = entry.tags
+    }
 }
 
 struct LedgerEntry: Decodable, Identifiable {
@@ -231,6 +255,12 @@ struct LedgerEntry: Decodable, Identifiable {
     let authorId, authorName: String
     let payerId, payerName, merchant, originalEntryId: String?
     let tags: [String]?
+
+    var title: String {
+        if let merchant, !merchant.isEmpty { return merchant }
+        if let memo, !memo.isEmpty { return memo }
+        return category.isEmpty ? kind.label : category
+    }
 
     func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -365,6 +395,11 @@ struct EntryDraft: Codable {
         account = preset.account
         counterAccount = preset.counterAccount
         memo = preset.memo
+        if let merchant = preset.merchant { self.merchant = merchant }
+        if let tags = preset.tags {
+            existingTags = tags
+            tagsText = nil
+        }
     }
 
     private func parsedTags() throws -> [String]? {
@@ -407,7 +442,8 @@ struct EntryDraft: Codable {
         return EntryPayload(clientId: forUpdate ? nil : clientId, transactionDate: LedgerCalendar.day(date),
                             kind: kind, amountKrw: amount, category: group, account: source,
                             counterAccount: target, memo: memo.trimmingCharacters(in: .whitespacesAndNewlines),
-                            payerId: requestedPayer, merchant: cleanedMerchant, tags: try parsedTags(),
+                            payerId: requestedPayer, merchant: cleanedMerchant,
+                            tags: try parsedTags() ?? (forUpdate ? nil : existingTags),
                             originalEntryId: originalEntryId)
     }
 }

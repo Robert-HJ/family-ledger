@@ -6,6 +6,56 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    func testNativeFavoriteSharesSavedDetailsAndCreatesOnlyTheNextDayDraft() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let partner = LedgerAPI(address: address, configuration: .ephemeral)
+        let outsider = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString.lowercased()
+        let password = "test-only-password"
+        _ = try await owner.register(email: "owner-\(suffix)@example.test", password: password,
+                                     name: "하나", household: "생활비", invite: "")
+        let invite = try await owner.invite()
+        let familyUser = try await partner.register(email: "partner-\(suffix)@example.test", password: password,
+                                                    name: "두리", household: "", invite: invite)
+        _ = try await outsider.register(email: "stranger-\(suffix)@example.test", password: password,
+                                        name: "세나", household: "다른 가구", invite: "")
+        let firstDay = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-29"))
+        let nextDay = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
+        var first = EntryDraft(date: firstDay)
+        first.account = "생활비 카드"
+        first.amountText = "35000"
+        first.merchant = "마트"
+        first.tagsText = "장보기, 가족"
+        try await owner.save(first)
+
+        let initial = try await owner.entries(month: "2026-11")
+        let purchase = try XCTUnwrap(initial.first)
+        let payload = EntryPresetPayload(entry: purchase, name: purchase.title, clientId: UUID().uuidString)
+        let saved = try await owner.savePreset(payload)
+        let replay = try await owner.savePreset(payload)
+        XCTAssertEqual(replay.id, saved.id)
+        let outsideFavorites = try await outsider.presets()
+        XCTAssertTrue(outsideFavorites.isEmpty)
+
+        let favorites = try await partner.presets()
+        XCTAssertEqual(favorites.map(\.id), [saved.id])
+        let favorite = try XCTUnwrap(favorites.first)
+        var next = EntryDraft(date: nextDay)
+        next.apply(favorite)
+        next.amountText = "28000"
+        try await partner.save(next)
+
+        let shared = try await owner.entries(month: "2026-11")
+        XCTAssertEqual(shared.map(\.transactionDate), ["2026-11-30", "2026-11-29"])
+        XCTAssertEqual(shared.map(\.amountKrw), [28_000, 35_000])
+        XCTAssertTrue(shared.allSatisfy { $0.merchant == "마트" && $0.tags == ["장보기", "가족"] })
+        XCTAssertEqual(shared.first?.payerId, familyUser.id)
+        let food = try XCTUnwrap(LedgerExpenseCategory.grouped(shared).first)
+        XCTAssertEqual(food.id, "식비")
+        XCTAssertEqual(food.selection(account: "생활비 카드").netExpenseKrw, 63_000)
+    }
+
     func testNativeClientSharesEntriesWithinHousehold() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)

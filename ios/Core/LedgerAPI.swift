@@ -126,6 +126,10 @@ final class LedgerAPI {
         try decode(await data("budgets", query: [URLQueryItem(name: "month", value: month)]))
     }
     func presets() async throws -> [EntryPreset] { try decode(await data("presets")) }
+    func savePreset(_ preset: EntryPresetPayload) async throws -> EntryPreset {
+        let encoded = try LedgerJSON.encoder.encode(preset)
+        return try decode(await data("presets", method: "POST", body: encoded))
+    }
     func members() async throws -> [Member] { try decode(await data("members")) }
     func invite() async throws -> String {
         struct Code: Decodable { let code: String }

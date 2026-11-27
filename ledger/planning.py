@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from ledger.auth import current_user
-from ledger.storage import Amount, EntryFields, Kind, Label, Note, connection, insert_entry
+from ledger.storage import Amount, EntryFields, Kind, Label, Note, Tags, connection, insert_entry
 
 router = APIRouter(prefix='/api')
 User = Annotated[sqlite3.Row, Depends(current_user)]
@@ -84,7 +84,7 @@ class BudgetInput(RequestModel):
     amount_krw: Amount
 
 
-class PresetInput(RequestModel):
+class TemplateInput(RequestModel):
     name: Name
     kind: Kind
     amount_krw: Amount
@@ -103,7 +103,17 @@ class PresetInput(RequestModel):
         return self
 
 
-class ScheduleInput(PresetInput):
+class PresetInput(TemplateInput):
+    merchant: Label = ''
+    tags: Tags = Field(default_factory=list)
+
+    @field_validator('tags')
+    @classmethod
+    def unique_tags(cls, tags):
+        return list(dict.fromkeys(tags))
+
+
+class ScheduleInput(TemplateInput):
     mode: Literal['monthly', 'installment']
     start_date: date
     count: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None
@@ -315,7 +325,7 @@ def template_json(row):
     data = json.loads(row['data'])
     data.update(id=row['id'], author_id=row['author_id'])
     if row['mode'] == 'preset':
-        return data
+        return {'merchant': '', 'tags': []} | data
     start = date.fromisoformat(data['start_date'])
     now = today()
     last = (now.year - start.year) * 12 + now.month - start.month
@@ -334,6 +344,11 @@ def template_json(row):
 
 def save_template(db, user, payload, mode):
     data = payload.model_dump(mode='json', exclude={'client_id'})
+    if mode == 'preset':
+        # Empty details keep the original serialized form for pre-upgrade retries.
+        for field in ('merchant', 'tags'):
+            if not data[field]:
+                del data[field]
     serialized = json.dumps(data, ensure_ascii=False, sort_keys=True)
     client_id = payload.client_id or uuid4().hex
     with db:

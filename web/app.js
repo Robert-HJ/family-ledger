@@ -30,6 +30,9 @@ let monthRequest = null;
 let foregroundTimer = 0;
 let foregroundHandled = false;
 let entryOpener = null;
+let entryPresets = [];
+let presetRequest = null;
+const favoriteRequests = new Map();
 function message(id, value) {
   text(id, value);
   shown(id, Boolean(value));
@@ -68,6 +71,8 @@ function resetSession() {
   state.session++; state.fetchId++; state.me = null; state.entries = []; state.categories = []; state.members = [];
   state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; clearFocus();
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
+  entryPresets = []; presetRequest = null; favoriteRequests.clear();
+  $("preset-picker").replaceChildren();
   monthRequest = null; entryOpener = null;
   resetForegroundRefresh();
   $("entry-list").replaceChildren(); $("category-list").replaceChildren(); $("calendar-grid").replaceChildren(); $("members").replaceChildren();
@@ -422,6 +427,68 @@ async function openLinkedPreset(session) {
   }
 }
 
+async function loadEntryPresets() {
+  const panel = $("entry-presets"), picker = $("preset-picker");
+  if (!panel.open || panel.hidden || !$("entry-dialog").open) return;
+  const session = state.session, draft = state.clientId;
+  picker.disabled = true;
+  picker.replaceChildren(new Option("선택하세요", ""));
+  message("preset-picker-status", "불러오는 중…");
+  const request = api("presets");
+  presetRequest = request;
+  const currentDraft = () => request === presetRequest && session === state.session && draft === state.clientId
+    && $("entry-dialog").open && panel.open;
+  try {
+    const items = await request;
+    if (!currentDraft()) return;
+    entryPresets = items;
+    for (const item of items) picker.add(new Option(`${item.name} · ${won(item.amount_krw)} · ${item.account}`, item.id));
+    picker.disabled = !items.length;
+    message("preset-picker-status", items.length ? "" : "등록된 자주 쓰는 거래가 없습니다.");
+  } catch (error) {
+    if (currentDraft()) message("preset-picker-status", error.message);
+  }
+}
+
+$("entry-presets").addEventListener("toggle", loadEntryPresets);
+$("preset-picker").addEventListener("change", () => {
+  const preset = entryPresets.find(item => item.id === $("preset-picker").value);
+  if (!preset || saving) return;
+  const date = $("entry-date").value, draft = state.clientId;
+  populateEntry(null, preset, null);
+  $("entry-date").value = date;
+  state.clientId = draft;
+  $("entry-amount").focus();
+});
+
+$("save-preset").addEventListener("click", async () => {
+  const item = state.openedEntry, session = state.session;
+  if (!item || item.kind === "refund" || saving) return;
+  const name = $("favorite-name").value.trim();
+  message("entry-error", ""); message("preset-save-status", "");
+  if (!name) { message("entry-error", "자주 쓰는 거래의 이름을 입력해 주세요."); $("favorite-name").focus(); return; }
+  const body = {
+    name, kind: item.kind, amount_krw: item.amount_krw, category: item.category, account: item.account,
+    counter_account: item.counter_account || "", memo: item.memo, merchant: item.merchant ?? "", tags: item.tags ?? []
+  };
+  const signature = JSON.stringify([item.id, body]);
+  body.client_id = favoriteRequests.get(signature) || clientId();
+  favoriteRequests.set(signature, body.client_id);
+  setSaving(true);
+  try {
+    await api("presets", {method: "POST", body});
+    if (session === state.session) message("preset-save-status", "자주 쓰는 거래에 저장했습니다.");
+  } catch (error) {
+    if (session !== state.session) return;
+    if (error.status === 410) favoriteRequests.delete(signature);
+    message("entry-error", error.message);
+  } finally { setSaving(false); }
+});
+$("favorite-name").addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault(); $("save-preset").click();
+});
+
 function updatePayerOptions(selected = $("entry-payer").value) {
   const payer = $("entry-payer");
   const origin = state.refundSource;
@@ -490,6 +557,13 @@ function populateEntry(item, preset, origin) {
   state.entryTags = [...(item?.tags ?? preset?.tags ?? [])];
   state.clientId = item ? null : clientId();
   $("entry-form").reset();
+  entryPresets = []; presetRequest = null;
+  $("entry-presets").open = false;
+  $("favorite-entry").open = false;
+  shown("entry-presets", !item && !origin);
+  shown("favorite-entry", Boolean(item && item.kind !== "refund"));
+  $("favorite-name").value = item ? [...(item.merchant || item.memo || entryTitle(item)).trim()].slice(0, 40).join("").trim() : "";
+  message("preset-picker-status", ""); message("preset-save-status", "");
   text("dialog-title", origin ? "부분 환불 기록" : readOnly ? "거래 보기" : item ? "거래 수정" : "거래 입력");
   text("save-entry", item ? "변경 저장" : "저장");
   shown("save-entry", !readOnly);
@@ -509,6 +583,11 @@ function populateEntry(item, preset, origin) {
   $("entry-date").min = origin?.transaction_date || "";
   $("entry-date").value = origin ? (refundDate < origin.transaction_date ? origin.transaction_date : refundDate)
     : item?.transaction_date || defaultDate;
+  const recordedAt = item?.recorded_at;
+  const recordedLabel = recordedAt ? new Date(recordedAt).toLocaleString("ko-KR", {
+    dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul"
+  }) + " (한국시간)" : "알 수 없음";
+  message("entry-recorded", item ? `기록 시각 · ${recordedLabel}` : "");
   $("entry-category").readOnly = linked;
   $("entry-account").readOnly = linked;
   $("entry-category").value = fields?.category || "";
@@ -522,7 +601,7 @@ function populateEntry(item, preset, origin) {
   $("entry-extra").open = hasDetails;
   shown("entry-tag", !readOnly);
   shown("add-tag", !readOnly);
-  updatePayerOptions(item?.payer_id || preset?.payer_id || "");
+  updatePayerOptions(item?.payer_id || "");
   renderTags(readOnly);
   entryFields();
 }
@@ -557,7 +636,7 @@ $("entry-dialog").addEventListener("close", () => {
 });
 function setSaving(value) {
   saving=value;
-  for (const id of ["save-entry","delete-entry","close-dialog","entry-refund"]) $(id).disabled=value;
+  for (const id of ["save-entry","delete-entry","close-dialog","entry-refund","save-preset"]) $(id).disabled=value;
 }
 $("entry-form").addEventListener("submit",async e=>{
   e.preventDefault(); if (saving || $("entry-fields").disabled) return; message("entry-error","");

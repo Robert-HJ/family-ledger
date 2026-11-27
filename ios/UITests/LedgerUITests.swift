@@ -63,6 +63,32 @@ final class LedgerUITests: XCTestCase {
         tap(app.buttons["전체 결제수단"], using: app)
         waitForValue("8,500원", on: subtotal)
         assertText("Fixture UI Cash", in: app)
+
+        if !calendarButton.isHittable { scrollUp(in: app) }
+        tap(calendarButton, using: app)
+        tap(firstDay, using: app)
+        tap(app.buttons["거래 옵션 Fixture Family Grocery"], using: app)
+        tap(app.buttons["ledger.favorite.from-entry"], using: app)
+        waitForValue("Fixture Family Grocery", on: app.textFields["favorite.name"])
+        tap(app.buttons["favorite.save"], using: app)
+        tap(app.alerts.buttons["확인"], using: app)
+
+        let secondDay = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                                                        "ledger.calendar.", "-02")).firstMatch
+        if !secondDay.isHittable { scrollUp(in: app) }
+        tap(secondDay, using: app)
+        tap(app.buttons["ledger.add-entry"], using: app)
+        tap(app.buttons["entry.presets"], using: app)
+        tap(app.buttons["entry.preset.Fixture Family Grocery"], using: app)
+        let favoriteAmount = app.textFields["entry.amount"]
+        waitForValue("3000", on: favoriteAmount)
+        waitForValue("Fixture Card", on: app.textFields["entry.account"])
+        enter(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "28000", in: favoriteAmount, using: app)
+        if done.exists && done.isHittable { done.tap() }
+        tap(app.buttons["entry.save"], using: app)
+        waitForValue("36,500원", on: netExpense)
+        waitForValue("1건", on: secondDay)
+        assertText("Fixture Family Grocery", in: app)
     }
 
     @MainActor
@@ -111,6 +137,12 @@ final class LedgerUITests: XCTestCase {
     private func scrollDown(in app: XCUIApplication) {
         let scrolling = app.collectionViews.firstMatch
         if scrolling.exists { scrolling.swipeUp() } else { app.swipeUp() }
+    }
+
+    @MainActor
+    private func scrollUp(in app: XCUIApplication) {
+        let scrolling = app.collectionViews.firstMatch
+        if scrolling.exists { scrolling.swipeDown() } else { app.swipeDown() }
     }
 
     @MainActor

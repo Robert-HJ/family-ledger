@@ -34,9 +34,18 @@ private enum LedgerDisplay: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-private enum LedgerDestination: String, Identifiable {
+private enum LedgerDestination: Identifiable {
     case assets, budgets, family
-    var id: Self { self }
+    case favorite(LedgerEntry)
+
+    var id: String {
+        switch self {
+        case .assets: return "assets"
+        case .budgets: return "budgets"
+        case .family: return "family"
+        case .favorite(let entry): return "favorite-" + entry.id
+        }
+    }
 }
 
 struct LedgerHomeView: View {
@@ -149,6 +158,8 @@ struct LedgerHomeView: View {
                 LedgerBudgetsView(client: client, month: period.month)
             case .family:
                 FamilyView(client: client, user: user)
+            case .favorite(let entry):
+                LedgerSavePresetView(client: client, entry: entry)
             }
         }
     }
@@ -389,7 +400,8 @@ struct LedgerHomeView: View {
     }
 
     private func transactionRow(_ entry: LedgerEntry) -> some View {
-        HStack(spacing: 4) {
+        let canSaveFavorite = entry.kind != .refund && !entry.account.isEmpty
+        return HStack(spacing: 4) {
             if entry.authorId == user.id {
                 Button {
                     let original = monthEntries.first { $0.id == entry.originalEntryId }
@@ -403,20 +415,27 @@ struct LedgerHomeView: View {
                 row(entry)
             }
 
-            if entry.kind == .expense {
+            if canSaveFavorite || entry.kind == .expense {
                 Menu {
-                    Button {
-                        editing = EntrySelection(refunding: entry)
-                    } label: {
-                        Label("부분 환불 입력", systemImage: "arrow.uturn.backward")
+                    if canSaveFavorite {
+                        Button { destination = .favorite(entry) } label: {
+                            Label("자주 쓰는 거래로 저장", systemImage: "star")
+                        }
+                        .accessibilityIdentifier("ledger.favorite.from-entry")
+                    }
+                    if entry.kind == .expense {
+                        Button {
+                            editing = EntrySelection(refunding: entry)
+                        } label: {
+                            Label("부분 환불 입력", systemImage: "arrow.uturn.backward")
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("지출 옵션")
-                .accessibilityHint("이 지출에 연결된 부분 환불을 입력합니다.")
+                .accessibilityLabel("거래 옵션 " + entry.title)
             } else {
                 Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
             }
@@ -425,8 +444,7 @@ struct LedgerHomeView: View {
 
     private func row(_ entry: LedgerEntry) -> some View {
         let memo = entry.memo ?? ""
-        let merchant = entry.merchant ?? ""
-        let title = !merchant.isEmpty ? merchant : !memo.isEmpty ? memo : entry.category
+        let title = entry.title
         var labels = [entry.kind.label]
         if !entry.category.isEmpty && entry.category != title && entry.category != entry.kind.label {
             labels.append(entry.category)

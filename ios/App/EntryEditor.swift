@@ -67,6 +67,7 @@ struct EntryEditor: View {
                             Label("자주 쓰는 거래", systemImage: "star")
                                 .frame(minHeight: 44)
                         }
+                        .accessibilityIdentifier("entry.presets")
                         .disabled(busy)
                     }
                 }
