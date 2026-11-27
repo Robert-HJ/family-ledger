@@ -124,6 +124,7 @@ final class LedgerAPI {
     func assets(asOf: Date) async throws -> AssetSnapshot {
         try decode(await data("assets", query: [URLQueryItem(name: "as_of", value: LedgerCalendar.day(asOf))]))
     }
+    func assetOptions() async throws -> LedgerAssetOptions { try decode(await data("assets/options")) }
     func budgets(month: String) async throws -> [MonthBudget] {
         try decode(await data("budgets", query: [URLQueryItem(name: "month", value: month)]))
     }

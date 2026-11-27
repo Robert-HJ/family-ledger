@@ -19,6 +19,7 @@ struct EntryEditor: View {
     @State private var members: [Member] = []
     @State private var categories: [LedgerCategoryOption]?
     @State private var categoryIsAutomatic = true
+    @State private var assetOptions: LedgerAssetOptions?
     @State private var memberIssue: String?
     @State private var pendingEntry = PendingEntry.none
     @State private var choosingPreset = false
@@ -113,7 +114,15 @@ struct EntryEditor: View {
                         categoryPicker
                         TextField(draft.kind.movesFunds ? "출금 자산" : "결제수단·자산", text: $draft.account)
                             .accessibilityIdentifier("entry.account")
-                        if draft.kind.movesFunds { TextField("입금 자산", text: $draft.counterAccount) }
+                        accountPicker(draft.kind.movesFunds ? "등록된 출금 자산에서 선택" : "등록된 결제수단에서 선택",
+                                      id: "entry.accounts.source", selection: $draft.account,
+                                      excluding: draft.kind.movesFunds ? draft.counterAccount : "")
+                        if draft.kind.movesFunds {
+                            TextField("입금 자산", text: $draft.counterAccount)
+                                .accessibilityIdentifier("entry.counter-account")
+                            accountPicker("등록된 입금 자산에서 선택", id: "entry.accounts.destination",
+                                          selection: $draft.counterAccount, excluding: draft.account)
+                        }
                     }
                     payerPicker
                     if let memberIssue {
@@ -170,8 +179,10 @@ struct EntryEditor: View {
                 recoverDraft()
                 if entry == nil && !pending && draft.amountText.isEmpty { amountFocused = true }
                 async let memberRequest: Void = loadMembers()
+                async let assetRequest: Void = loadAssetOptions()
                 await loadCategories()
                 await memberRequest
+                await assetRequest
             }
             .confirmationDialog("이 거래를 삭제할까요?", isPresented: $deleteConfirmed, titleVisibility: .visible) {
                 Button("삭제", role: .destructive) { remove() }
@@ -230,6 +241,27 @@ struct EntryEditor: View {
         guard !linkedRefund, let registered = try? await client.categories(), !Task.isCancelled else { return }
         categories = registered
         validateAutomaticCategory()
+    }
+
+    @ViewBuilder private func accountPicker(_ label: String, id: String, selection: Binding<String>,
+                                           excluding otherAccount: String) -> some View {
+        let names = assetOptions?.names(for: draft.kind, excluding: otherAccount) ?? []
+        if !names.isEmpty {
+            Menu {
+                ForEach(names, id: \.self) { name in
+                    Button(name) { selection.wrappedValue = name }
+                }
+            } label: {
+                Label(label, systemImage: "creditcard")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier(id)
+        }
+    }
+
+    @MainActor private func loadAssetOptions() async {
+        guard !linkedRefund, let options = try? await client.assetOptions(), !Task.isCancelled else { return }
+        assetOptions = options
     }
 
     private var payerPicker: some View {

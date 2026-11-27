@@ -33,7 +33,9 @@ final class LedgerUITests: XCTestCase {
         tap(app.buttons["entry.categories"], using: app)
         tap(app.buttons["식비 > 외식"], using: app)
         waitForValue("식비 > 외식", on: app.textFields["entry.category"])
-        enter("Fixture UI Cash", in: app.textFields["entry.account"], using: app)
+        tap(app.buttons["entry.accounts.source"], using: app)
+        tap(app.buttons["Fixture UI Cash"], using: app)
+        waitForValue("Fixture UI Cash", on: app.textFields["entry.account"])
         tap(app.buttons["entry.save"], using: app)
 
         XCTAssertTrue(app.buttons["ledger.add-entry"].waitForExistence(timeout: 10))

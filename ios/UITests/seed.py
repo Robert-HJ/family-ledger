@@ -9,12 +9,12 @@ from zoneinfo import ZoneInfo
 ORIGIN = "http://127.0.0.1:8194"
 
 
-def post(client, path, payload):
+def write(client, path, payload, method="POST"):
     request = Request(
         f"{ORIGIN}/api/{path}",
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", "Origin": ORIGIN},
-        method="POST",
+        method=method,
     )
     with client.open(request, timeout=10) as response:
         return json.load(response)
@@ -23,20 +23,21 @@ def post(client, path, payload):
 def main():
     owner = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
     peer = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
-    post(owner, "auth/register", {
+    write(owner, "auth/register", {
         "email": "owner@ledger-ui.example", "password": "fixture-ui-password",
         "name": "Fixture Owner", "household_name": "Fixture Household",
     })
-    invite = post(owner, "invites", {})
-    post(peer, "auth/register", {
+    invite = write(owner, "invites", {})
+    write(peer, "auth/register", {
         "email": "peer@ledger-ui.example", "password": "fixture-ui-password",
         "name": "Fixture Family Member", "invite_code": invite["code"],
     })
     with owner.open(f"{ORIGIN}/api/categories", timeout=10) as response:
         paths = {category["path"] for category in json.load(response)}
     assert {"식비 > 장보기", "식비 > 외식"} <= paths
+    write(owner, "assets", {"name": "Fixture UI Cash", "kind": "cash", "opening_balance_krw": 0}, method="PUT")
     first = datetime.now(ZoneInfo("Asia/Seoul")).date().replace(day=1).isoformat()
-    post(peer, "entries", {
+    write(peer, "entries", {
         "client_id": "ui-fixture-family-expense", "transaction_date": first,
         "kind": "expense", "amount_krw": 3000, "category": "식비",
         "account": "Fixture Card", "memo": "Fixture Family Grocery",

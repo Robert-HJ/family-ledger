@@ -6,6 +6,54 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    func testNativeAssetChoicesAreHouseholdScopedAndCustomDebitAffectsLinkedBank() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let member = LedgerAPI(address: address, configuration: .ephemeral)
+        let outsider = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString
+        let password = "test-only-password"
+        _ = try await owner.register(email: "asset-owner-\(suffix)@example.test", password: password,
+                                     name: "관리자", household: "공유 장부", invite: "")
+        let invite = try await owner.invite()
+        _ = try await member.register(email: "asset-member-\(suffix)@example.test", password: password,
+                                      name: "구성원", household: "", invite: invite)
+        _ = try await outsider.register(email: "asset-outsider-\(suffix)@example.test", password: password,
+                                        name: "다른 사람", household: "별도 장부", invite: "")
+        let bank = "공용 생활비 통장"
+        let debit = "파란_우리집 Debit 카드"
+        try await writeFixture(owner, "assets", method: "PUT", body: ["name": bank, "kind": "bank", "opening_balance_krw": 100_000])
+        try await writeFixture(owner, "assets", method: "PUT", body: ["name": debit, "kind": "debit_card",
+                                                                       "linked_bank_account": bank, "opening_balance_krw": 0])
+        try await writeFixture(outsider, "assets", method: "PUT", body: ["name": "별도 통장", "kind": "bank", "opening_balance_krw": 200_000])
+        let choices = try await member.assetOptions()
+        let separateChoices = try await outsider.assetOptions()
+        XCTAssertEqual(Set(choices.names(for: .expense)), Set([bank, debit]))
+        XCTAssertEqual(choices.names(for: .transfer), [bank])
+        XCTAssertEqual(separateChoices.names(for: .expense), ["별도 통장"])
+        let before = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-28"))
+        let purchaseDay = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-29"))
+        let refundDay = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30"))
+        let opening = try await member.assets(asOf: before)
+        XCTAssertEqual(opening.assets.first { $0.name == bank }?.balanceKrw, 100_000)
+        var purchase = EntryDraft(date: purchaseDay)
+        purchase.account = try XCTUnwrap(choices.names(for: .expense).first { $0 == debit })
+        purchase.amountText = "35000"
+        try await member.save(purchase)
+        let afterPurchase = try await owner.assets(asOf: purchaseDay)
+        XCTAssertEqual(afterPurchase.assets.first { $0.name == bank }?.balanceKrw, 65_000)
+        let purchases = try await owner.entries(month: "2026-11")
+        let source = try XCTUnwrap(purchases.first)
+        XCTAssertEqual(source.account, debit)
+        var refund = EntryDraft(refunding: source, date: refundDay)
+        refund.amountText = "5000"
+        try await owner.save(refund)
+        let afterRefund = try await member.assets(asOf: refundDay)
+        XCTAssertEqual(afterRefund.assets.first { $0.name == bank }?.balanceKrw, 70_000)
+        let summary = try await member.summary(month: "2026-11")
+        XCTAssertEqual(summary.netExpenseKrw, 30_000)
+    }
+
     func testNativeReportMatchesParentAndChildBudgetsAcrossRenameAndArchive() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)

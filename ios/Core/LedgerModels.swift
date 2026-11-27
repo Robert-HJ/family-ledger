@@ -231,6 +231,22 @@ struct AssetSnapshot: Decodable {
     let assets: [AssetBalance]
 }
 
+struct LedgerAssetOptions: Decodable {
+    private let kindsByName: [String: String?]
+
+    init(from decoder: Decoder) throws {
+        kindsByName = try decoder.singleValueContainer().decode([String: String?].self)
+    }
+
+    func names(for transaction: TransactionKind, excluding otherAccount: String = "") -> [String] {
+        let other = otherAccount.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowsDebit = transaction == .expense || transaction == .refund
+        return kindsByName.filter { name, kind in
+            !name.isEmpty && name != other && (allowsDebit || kind != "debit_card")
+        }.keys.sorted()
+    }
+}
+
 struct MonthBudget: Decodable, Identifiable {
     let id, month, category: String
     let amountKrw, spentKrw, remainingKrw: Int

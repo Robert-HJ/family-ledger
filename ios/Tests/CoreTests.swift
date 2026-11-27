@@ -235,6 +235,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(current.linkedBankAccount, "생활비 통장")
     }
 
+    func testAssetOptionsOfferCustomDebitForExpensesAndExcludeOppositeTransferAsset() throws {
+        let json = #"{"우리 가족 체크카드":"debit_card","생활비 통장":"bank","공용 신용카드":"credit_card","USD_여행 자금":"new_kind","종류 미정":null}"#
+        let options = try LedgerJSON.decoder.decode(LedgerAssetOptions.self, from: Data(json.utf8))
+        let debit = "우리 가족 체크카드"
+        XCTAssertTrue(options.names(for: .expense).contains(debit))
+        XCTAssertTrue(options.names(for: .refund).contains(debit))
+        XCTAssertFalse(options.names(for: .income).contains(debit))
+        XCTAssertFalse(options.names(for: .transfer).contains(debit))
+        XCTAssertFalse(options.names(for: .cardPayment).contains(debit))
+        XCTAssertFalse(options.names(for: .transfer, excluding: " 생활비 통장 ").contains("생활비 통장"))
+        XCTAssertFalse(options.names(for: .cardPayment, excluding: "공용 신용카드").contains("공용 신용카드"))
+        XCTAssertTrue(options.names(for: .expense).contains("USD_여행 자금"))
+        XCTAssertTrue(options.names(for: .expense).contains("종류 미정"))
+        let empty = try LedgerJSON.decoder.decode(LedgerAssetOptions.self, from: Data("{}".utf8))
+        XCTAssertTrue(empty.names(for: .expense).isEmpty)
+    }
+
     func testBudgetPreservesOverallScopeAndNegativeRefundSpend() throws {
         let data = Data(#"{"id":"budget","month":"2026-12","category":"","amount_krw":50000,"spent_krw":-2500,"remaining_krw":52500}"#.utf8)
         let budget = try LedgerJSON.decoder.decode(MonthBudget.self, from: data)
