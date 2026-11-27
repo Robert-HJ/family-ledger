@@ -41,6 +41,13 @@
 
 [일별 장부](docs/previews/mobile.png) · [달력](docs/previews/calendar.png) · [연결 환불](docs/previews/refund.png) · [엑셀 행 선택](docs/previews/local-excel.png)
 
+클라우드 브라우저의 3000번 미리보기에는 검증된 후보를 실행했다. 미리보기 DB는 작업 폴더의 `.local/cloud-preview/sample.sqlite3`에 있으며 Git과 소스 ZIP에서 제외된다. 작업 환경이 재시작돼 미리보기가 내려가면 같은 소유자 전용 환경에서 포트가 비었는지 확인한 뒤 저장소 루트에서 다음 명령으로 복구한다.
+
+```sh
+LEDGER_DB="$PWD/.local/cloud-preview/sample.sqlite3" LEDGER_INSECURE_DEV=1 \
+  python3 -m uvicorn ledger.server:app --host 0.0.0.0 --port 3000
+```
+
 ## 이어갈 위치
 
 - 원장·선별 엑셀·복원은 `f2e0f37`, 네이티브 자산·예산과 XCUITest·HTTPS 리허설은 `9aeaaf4`, 웹 환불과 탭 복귀는 `81ef423`, 재초대 권한 검증은 `8297669`, iPhone 탈퇴와 복구 연결은 `d6fea27`에 있다.
