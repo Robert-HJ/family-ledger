@@ -165,18 +165,18 @@ def reconcile_close(base, owner, member, observer):
     expect(detail).to_be_hidden()
 
 
-def verify_snapshot(base, page):
+def verify_snapshot(base, writer, page):
     month = "2025-01"
-    summary = page.get_by_text("월말 점검", exact=True)
-    summary.click()
-    write(page, base, "budgets", {"month": month, "category": "식비", "amount_krw": 10000}, method="PUT")
-    original = entry(page, base, month + "-14", "expense", 7000, PRIVATE_CARD, "정정 전 거래", category="식비")
+    writer.locator("#shared-scope").click()
+    expect(writer.locator("#shared-scope")).to_have_attribute("aria-pressed", "true")
+    write(writer, base, "budgets", {"month": month, "category": "식비", "amount_krw": 10000}, method="PUT")
+    original = entry(writer, base, month + "-14", "expense", 7000, CARD, "정정 전 거래", category="식비")
     corrected = []
 
     def return_prior_snapshot(route):
         snapshot = route.fetch()
         assert snapshot.ok, snapshot.text()
-        response = page.request.patch(
+        response = writer.request.patch(
             base + "/api/entries/" + original["id"], data={"amount_krw": 6000},
             headers={"Origin": base, "If-Match": f'"{original["revision"]}"'},
         )
@@ -185,12 +185,19 @@ def verify_snapshot(base, page):
         route.fulfill(response=snapshot)
 
     page.route(f"**/api/month-close?month={month}&as_of={month}-31", return_prior_snapshot, times=1)
+    page.evaluate("""baseline => {
+        const fetch = window.fetch;
+        const ready = new Promise(resolve => { window.releaseBaseline = resolve; });
+        window.fetch = async (path, options) => {
+            if (path === baseline) await ready;
+            return fetch(path, options);
+        };
+    }""", f"/api/entries?month={month}&category_paths=true")
     page.locator("#month").fill(month)
-    expect(page.locator("#out-total")).to_have_text("7,000원")
     assert not corrected, "The month-close request should wait until the panel opens."
     close = open_close(page)
     detail = close.locator("#month-close-detail")
-    card = close.get_by_role("button", name=PRIVATE_CARD, exact=True)
+    card = close.get_by_role("button", name=CARD, exact=True)
     budget = close.get_by_role("button", name="식비", exact=True)
     expect(card).to_contain_text("7,000원")
     assert corrected and corrected[0]["amount_krw"] == 6000
@@ -199,6 +206,13 @@ def verify_snapshot(base, page):
     for review in (card, budget):
         review.click()
         expect(detail.locator(".entry-value")).to_have_text("7,000원")
+
+    detail.get_by_role("button", name="정정 전 거래 보기").click()
+    expect(page.locator("#entry-amount")).to_have_value("7000")
+    page.evaluate("window.releaseBaseline()")
+    expect(page.locator("#out-total")).to_have_text("6,000원")
+    expect(page.locator("#entry-amount")).to_have_value("7000")
+    page.get_by_role("button", name="닫기", exact=True).click()
 
     page.locator("#refresh").click()
     expect(card).to_contain_text("6,000원")
@@ -236,7 +250,7 @@ def verify(base):
             register(member, "둘째", "close-member@example.test", invite=invite(owner, base))
             register(observer, "셋째", "close-observer@example.test", invite=invite(owner, base))
             reconcile_close(base, owner, member, observer)
-            verify_snapshot(base, owner)
+            verify_snapshot(base, owner, member)
             verify_deep_link(base, observer)
             assert not errors, errors
         finally:

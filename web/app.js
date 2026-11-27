@@ -510,7 +510,7 @@ async function loadMonth({quiet = false} = {}) {
     if (clearedCategory && ["clear-date", "account-filter"].includes(focused?.id)) {
       document.querySelector('[data-view="category"]').focus({preventScroll: true});
     } else if (quiet) restoreLedgerFocus(focused);
-    refreshSharedEntry(request.month);
+    refreshSharedEntry(request.month, entries);
   } catch(err) {
     if (!quiet && request.id === state.fetchId && state.me) {
       renderViews(true); text("entry-list","거래를 불러오지 못했습니다."); message("workspace-error", err.message);
@@ -614,11 +614,12 @@ function entryRow(item, inMonthClose = false) {
   if (canOpen) {
     const prefix = inMonthClose ? "month-close-" : "";
     row.id = `${prefix}ledger-entry-${item.id}`;
+    if (inMonthClose) row.dataset.monthCloseEntry = "true";
     row.type = "button";
     row.setAttribute("aria-label", `${title} ${editable ? "수정" : "보기"}`);
     for (const [suffix, part] of [["kind", kind], ["meta", meta], ["amount", amount]]) part.id = `${prefix}entry-${item.id}-${suffix}`;
     row.setAttribute("aria-describedby", `${kind.id} ${meta.id} ${amount.id}`);
-    row.addEventListener("click", () => openEntry(item));
+    row.addEventListener("click", () => openEntry(item, null, row));
   }
   return row;
 }
@@ -770,6 +771,7 @@ function renderMonthClose({month, entries, assets, budgets}) {
   if (!selected) monthCloseSelection = null;
   renderMonthCloseDetail(selected);
   if ($("month-close").open) restoreLedgerFocus(focused);
+  refreshSharedEntry(month, entries, true);
 }
 
 function reportPath(item) {
@@ -1206,11 +1208,12 @@ function renderEntryFields(preset, preserveExtra = false) {
   entryFields();
 }
 
-function refreshSharedEntry(month) {
+function refreshSharedEntry(month, entries, fromMonthClose = false) {
   const dialog = $("entry-dialog"), item = state.openedEntry;
   if (state.section !== "ledger" || !dialog.open || !item || state.edit || state.refundSource ||
       item.transaction_date.slice(0, 7) !== month) return;
-  const latest = state.entries.find(entry => entry.id === item.id);
+  if (fromMonthClose !== (entryOpener?.dataset.monthCloseEntry === "true")) return;
+  const latest = entries.find(entry => entry.id === item.id);
   if (!latest) {
     state.openedEntry = null;
     dialog.close();
@@ -1231,9 +1234,9 @@ function refreshSharedEntry(month) {
   if (dialog.contains(focused) && focused.closest("[hidden]")) $("close-dialog").focus({preventScroll: true});
 }
 
-function openEntry(item = null, preset = null) {
+function openEntry(item = null, preset = null, opener = document.activeElement) {
   if (!state.me || saving || $("entry-dialog").open) return;
-  entryOpener = document.activeElement;
+  entryOpener = opener;
   populateEntry(item, preset, null);
   $("entry-dialog").showModal();
   if (!item) $("entry-amount").focus();
