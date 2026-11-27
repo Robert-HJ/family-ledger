@@ -399,6 +399,17 @@
     "checkpoint": "712875b의 실제 Chromium에서 35,000원 행과 30,000원 합계가 한 화면에 섞였다. web/app.js loadMonth와 ios/App/LedgerHomeView.swift refresh가 각각 거래와 합계를 따로 조회한다. 기존 월별 거래 목록 한 번을 사용하도록 맞추고 독립 대사한다."
   },
   {
+    "id": "excel_month_cross_client",
+    "title": "같은 엑셀의 월별 정답과 가족의 웹·iPhone 공통 코드 대조",
+    "state": "active",
+    "needs": [
+      "excel_formats",
+      "recover_import_history"
+    ],
+    "acceptance": "원래 직접 기록한 거래가 있는 가구에 가상 엑셀 8건을 이관해 두 달의 거래 수·수입·순지출·이체를 정답 시트와 대조한다. 같은 장부를 다른 가족이 웹과 iPhone 공통 코드로 읽는다. 되돌린 뒤에는 원래 거래만 남는다.",
+    "checkpoint": "712875b에는 가상 엑셀과 월별정답 시트가 있으나 동일한 실제 이관·되돌리기 후 셋째 가구원의 Chromium과 Swift 표시 합계를 함께 대조하는 검증은 없다. tests/browser/three_member_ledger_smoke.py에서 확인한다."
+  },
+  {
     "id": "release",
     "title": "운영 웹·아이폰 결과와 근거 최종 인계",
     "state": "ready",
