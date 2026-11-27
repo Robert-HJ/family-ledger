@@ -726,13 +726,12 @@
   {
     "id": "shared_contribution",
     "title": "개인 통장에서 공동 생활비를 한 번에 보내고 두 잔액 대사",
-    "state": "active",
+    "state": "done",
     "needs": [
       "family_month_product_audit"
     ],
     "acceptance": "본인이 금액과 공동에 보일 정보를 확인해 분담금을 기록한다. 개인 50만원·공동 0원에서 30만원 납입 후 각각 20만원·30만원, 수입·지출 변화 0원을 확인한다. 재시도·정정·취소, 월 경계, 탈퇴와 복원, 합계·내보내기·두 화면에서 개인 정보 비공개를 검증한다.",
     "branch": "design/carbon-family-ledger",
-    "checkpoint": "ledger/contributions.py, web/assets/contributions.js, ios/와 tests/test_contributions.py에서 개인 50만원·공동 0원 시나리오를 검증한다.",
     "assignments": [
       {
         "role": "개인·공동 분담금 서버 및 복구",
@@ -749,12 +748,13 @@
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
       }
-    ]
+    ],
+    "evidence": "웹·Swift API로 500,000원과 공동 0원에서 300,000원 기록 후 개인 200,000원, 공동 300,000원 및 양쪽 수입·지출 변화 0원을 대조했다. 웹 응답 유실 뒤 재시도, 월 경계 정정·취소, 공개 영수증·CSV 및 복원 격리를 검증했다. 웹·서버 d15131b, iPhone 7b2d586. 전체 후보 검증 docs/verification/736bc96.json."
   },
   {
     "id": "opening_balance_reconciliation",
     "title": "엑셀 이관 범위와 계좌의 시작·마감 잔액 대사",
-    "state": "active",
+    "state": "done",
     "needs": [
       "family_month_product_audit"
     ],
@@ -781,19 +781,18 @@
         "reasoning": "high"
       }
     ],
-    "checkpoint": "web/tools/import-balances.js, ledger/assets.py 및 iPhone 기준일 대조의 정확성·장부 전환을 검사한다.",
-    "branch": "design/carbon-family-ledger"
+    "branch": "design/carbon-family-ledger",
+    "evidence": "선택 행 전송 전 계좌별 시작·예상 잔액, 실제 잔액과 차이, 중복 확인 뒤 재선택, 연결 체크카드 통장, 원 단위 큰 수와 늦은 응답을 Chromium에서 검증했다. Swift 서버 연동으로 기준일 잔액 대조. 500,000→450,000원의 차이 50,000원, 기초잔액 확인 저장 뒤 550,000→500,000원. 웹 d15131b, iPhone 7b2d586. 전체 후보 검증 docs/verification/736bc96.json."
   },
   {
     "id": "manual_card_statement",
     "title": "카드 청구서와 이번 납부액·다음 회차를 월말에 수동 대조",
-    "state": "active",
+    "state": "done",
     "needs": [
       "family_month_product_audit"
     ],
     "acceptance": "직접 입력한 청구서로 이번 청구 7만원과 다음 회차 4만원을 구분한다. 7만원 납부 뒤 총미납 4만원, 추가 지출 0원이다. 할부 3회·부분 환불을 포함해 이미 집계한 구매와 회차를 이중 계상하지 않으며 웹과 iPhone에서 원거래를 대조한다.",
     "branch": "design/carbon-family-ledger",
-    "checkpoint": "ledger/statements.py와 자산 화면에서 청구 기준일, 7만원 납부와 다음 회차 4만원, 환불을 대조한다.",
     "assignments": [
       {
         "role": "수동 청구 대사 서버·웹",
@@ -805,7 +804,8 @@
         "model": "gpt-6.2-sol",
         "reasoning": "high"
       }
-    ]
+    ],
+    "evidence": "실제 웹 입력과 Swift 서버 통합으로 청구 70,000·후속 40,000·합계 110,000원, 70,000원 납부 후 총미납 40,000원 확인. 세 회차 100,001원과 연결 환불 10,001원, 잘못 기입한 마감액 차이가 후속 사용으로 표시되지 않음을 대조했다. 웹·서버 d15131b, iPhone 7b2d586. 전체 후보 검증 docs/verification/736bc96.json."
   },
   {
     "id": "household_user_scenarios",
@@ -859,7 +859,7 @@
   {
     "id": "carbon_web_design",
     "title": "외부 디자인 시스템으로 웹 장부·자산·도구 정리",
-    "state": "active",
+    "state": "blocked",
     "branch": "design/carbon-family-ledger",
     "needs": [
       "daily_ledger_visual_review"
@@ -869,9 +869,16 @@
         "role": "웹 화면 구현",
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
+      },
+      {
+        "role": "독립 가족 사용 조작 및 2,100건 성능 측정",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
       }
     ],
-    "checkpoint": "IBM Carbon 색상·간격·아이콘을 로컬 정적 파일로 반영하고 작은 화면과 데스크톱의 장부, 자산 및 도구 페이지를 검증한다.",
-    "acceptance": "출처와 권리를 기록하고 비공개 웹 체험판에서 같은 소스를 제공한다. 390px와 데스크톱에서 거래 일자·금액, 입력과 탭 접근성을 확인한다."
+    "checkpoint": "코드는 736bc96, 작업 폴더 /workspace/ledger-carbon-design. 기존 Sites 체크아웃 /workspace/sites/family-ledger-web, 패키지 커밋 adaca9e. 같은 프로젝트·소유자 범위로 배포할 때 source HEAD를 대조하고 실제 HTTPS 자산을 확인한다.",
+    "acceptance": "출처와 권리를 기록하고 비공개 웹 체험판에서 같은 소스를 제공한다. 390px와 데스크톱에서 거래 일자·금액, 입력과 탭 접근성을 확인한다.",
+    "reason": "디자인·브라우저 인수·원장과의 패키지 일치는 검증됐다. 현 예약은 외부 배포를 제외하므로 소유자 전용 기존 Sites 실주소의 변경만 직접 작업으로 반영한다.",
+    "evidence": "IBM Carbon 정식 배포 파일·라이선스, 320/360/390/1280/1440px 검토, 달력 부호·원 단위 접근성, 독립 가족 조작, 2,100거래 성능 측정. 736bc96 의 web·Python·가상 사례를 Sites 패키지와 바이트 대조했다. 라이브 게시 대기."
   }
 ]

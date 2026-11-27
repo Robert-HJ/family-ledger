@@ -15,6 +15,8 @@
 
 ## 직접 해보기
 
+아래 링크는 이 버전이 소유자 전용 체험판에 반영된 뒤 사용할 수 있다. 현재 게시 범위는 [개발 상태](../STATUS.md)에서 확인한다.
+
 - 혁준의 개인 통장에 500,000원, 공동 통장에 0원이 들어 있다. 분담금으로 300,000원을 기록하고 장부를 바꿔 양쪽 잔액을 확인한다. 공동 화면에는 개인 통장 이름이 표시되지 않는다. [분담금 체험 열기](https://family-ledger-robert-hj.aceticechidna64.chatgpt.site/assets/?example=shared-funding#contributions)
 - 미분류 거래를 열고 이번 달 지출과 예산을 확인한다. [월말 점검 열기](https://family-ledger-robert-hj.aceticechidna64.chatgpt.site/?example=month-close&scope=shared#month-close)
 
