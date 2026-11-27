@@ -233,9 +233,20 @@
     "evidence": "c37feae. 두 커밋의 HTML과 실제 API를 독립적으로 대조하고 재기동 후 가상 거래 2,700원의 ID·금액이 유지됨을 확인했다. 이전 스냅숏을 변경하고 같은 커밋을 다시 실행해도 Git의 원본으로 복구됐다. 3000번 미리보기의 웹 파일 세 개, API와 실행 커밋도 재조회했다. docs/verification/c37feae.json"
   },
   {
+    "id": "entry_asset_selection",
+    "title": "가족이 등록한 자산을 거래 입력과 이체에서 선택",
+    "state": "active",
+    "needs": [
+      "debit_link",
+      "category_rollup"
+    ],
+    "acceptance": "가구가 등록한 통장·카드를 웹·iPhone 입력에서 고른다. 체크카드 지출 35,000원과 환불 5,000원이 100,000원 통장에 한 번씩 반영되고 이체는 서로 다른 자산을 선택한다. 다른 가구의 자산은 보이지 않으며 기존에 직접 입력한 결제수단은 보존된다.",
+    "checkpoint": "iPhone의 거래 입력에는 두 자산 모두 텍스트 필드만 있었고 웹의 이체는 출금 자산도 입금 후보로 제시했다. ios/App/EntryEditor.swift, ios/Core, web/app.js와 tests/browser/debit_card_smoke.py에서 서버의 GET /api/assets/options와 연결해 선택·수정·환불·잔액을 검증한다."
+  },
+  {
     "id": "parity_review",
     "title": "제품 인수 시나리오와 실제 검증 결과 최종 대조",
-    "state": "done",
+    "state": "ready",
     "needs": [
       "resume_work",
       "month_end_web",
@@ -246,10 +257,10 @@
       "preset_from_entry",
       "recorded_time",
       "debit_link",
-      "category_rollup"
+      "category_rollup",
+      "entry_asset_selection"
     ],
-    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다.",
-    "evidence": "611c732 독립 리뷰. 웹 분류와 예산, Swift 서버 연동, 이름 변경·보관 후 직접 입력 및 소분류·부분 환불을 재검증했다. Python 105개, Chromium 8개, Swift 28개, DB 버전 1→4 및 로컬 HTTPS 리허설 통과. Apple SDK, 기기 설치와 운영 배포는 개별 대기로 유지한다."
+    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다."
   },
   {
     "id": "web_deploy",
