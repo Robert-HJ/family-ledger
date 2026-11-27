@@ -251,13 +251,14 @@ function normalize(cells, positions, transaction_date, kindMode) {
   const counter_account = trim(values.counter_account);
   const originalCategory = trim(values.category);
   const memo = trim(values.memo);
-  const reference = transfer_reference === 0 ? "0" : trim(transfer_reference);
+  const reference = typeof transfer_reference === "string" || Number.isSafeInteger(transfer_reference)
+    ? String(transfer_reference).trim() : "";
   const markedKind = originalCategory.split(/[/›>]/)
     .map(part => transferMarkers.get(keyOf(part.trim()))).find(Boolean);
   const completeTransfer = isTransfer(kind) && Boolean(counter_account);
-  const hintedLeg = counter_account || (signed && (reference || markedKind));
-  const possibleLeg = !completeTransfer && (legKind || isTransfer(kind)
-    || (["income", "expense"].includes(kind) && hintedLeg));
+  const hintedLeg = counter_account || reference || (signed && markedKind);
+  const ordinaryKind = kind === "income" || kind === "expense";
+  const possibleLeg = !completeTransfer && (legKind || isTransfer(kind) || (ordinaryKind && hintedLeg));
   if (possibleLeg && transfer_reference === INVALID_CELL) throw new Error(INVALID_FIELD);
   const transferKind = isTransfer(kind) ? kind : markedKind ?? "transfer";
   const category = originalCategory || (completeTransfer || possibleLeg ? "이체"
@@ -270,7 +271,8 @@ function normalize(cells, positions, transaction_date, kindMode) {
   }
   const entry = {transaction_date, kind: possibleLeg ? transferKind : kind, account, counter_account,
     category, amount_krw: Math.abs(amount), memo};
-  return {entry, leg: possibleLeg ? {direction: legKind ?? kind, reference} : null};
+  return {entry, leg: possibleLeg ? {direction: legKind ?? kind, reference} : null,
+    typedMarker: !signed && ordinaryKind && Boolean(markedKind)};
 }
 
 function compatibleLegs(left, right) {
@@ -288,6 +290,7 @@ function reconcileTransfers(groups, rows) {
   for (const {income, expense} of groups.values()) {
     const debits = expense.filter(({leg}) => leg);
     const credits = income.filter(({leg}) => leg);
+    const paired = new Set();
     for (const outgoing of debits) {
       const counterparts = credits.filter(incoming => compatibleLegs(outgoing, incoming));
       if (counterparts.length !== 1) continue;
@@ -298,13 +301,20 @@ function reconcileTransfers(groups, rows) {
       const kind = from.kind === "card_payment" || to.kind === "card_payment" ? "card_payment" : "transfer";
       rows.set(from.row, {...from, kind, counter_account: to.account, status: "ready", message: `입금 ${to.row}행과 연결`});
       rows.set(to.row, {...to, kind, counter_account: from.account, status: "transfer-linked", message: `출금 ${from.row}행에 포함`});
+      paired.add(from.row);
+      paired.add(to.row);
     }
-    for (const [sameDirection, oppositeLegs] of [[income, debits], [expense, credits]]) {
+    for (const [sameDirection, oppositeRows, oppositeLegs] of [[income, expense, debits], [expense, income, credits]]) {
       const pendingAccounts = new Set(oppositeLegs
         .filter(({entry}) => rows.get(entry.row).status === "transfer-review")
         .map(({entry}) => entry.counter_account));
-      for (const {entry, leg} of sameDirection) {
-        if (!leg && pendingAccounts.has(entry.account)) {
+      const markedAccounts = new Set(oppositeRows
+        .filter(({entry, typedMarker}) => typedMarker && !paired.has(entry.row))
+        .map(({entry}) => entry.account));
+      for (const {entry, leg, typedMarker} of sameDirection) {
+        const otherMarkedAccounts = markedAccounts.size - (markedAccounts.has(entry.account) ? 1 : 0);
+        const markedCounterpart = typedMarker && otherMarkedAccounts > 0;
+        if (!leg && (pendingAccounts.has(entry.account) || markedCounterpart)) {
           rows.set(entry.row, {...entry, status: "transfer-review", message: TRANSFER_REVIEW});
         }
       }
@@ -349,14 +359,14 @@ export async function previewWorkbook(workbook, custom = {}, kindMode = "type") 
     if (number === 1) continue;
     const transaction_date = dateValue(cells[positions.transaction_date], workbook.date1904);
     try {
-      const {entry: fields, leg} = normalize(cells, positions, transaction_date, kindMode);
+      const {entry: fields, leg, typedMarker} = normalize(cells, positions, transaction_date, kindMode);
       const entry = {row: number, ...fields};
       rows.set(number, {...entry, status: leg ? "transfer-review" : "ready", message: leg ? TRANSFER_REVIEW : ""});
-      const direction = leg?.direction ?? (kindMode === "type" ? null : entry.kind);
+      const direction = leg?.direction ?? (kindMode !== "type" || typedMarker ? entry.kind : null);
       if (["income", "expense"].includes(direction)) {
         const key = `${entry.transaction_date}:${entry.amount_krw}`;
         if (!groups.has(key)) groups.set(key, {income: [], expense: []});
-        groups.get(key)[direction].push({entry, leg});
+        groups.get(key)[direction].push({entry, leg, typedMarker});
       }
     } catch (error) {
       rows.set(number, {row: number, transaction_date, status: "error", message: error.message});

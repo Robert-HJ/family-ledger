@@ -37,14 +37,18 @@ def statement():
     return workbook_bytes(book)
 
 
+def fingerprint(rows):
+    fields = {str(row["row"]): {key: value for key, value in row.items() if key != "row"} for row in rows}
+    return sha256(json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
 def verify_typed_fingerprint(page):
     book = Workbook()
     book.active.append(["거래일", "종류", "자산", "분류", "금액", "이체 식별자"])
     book.active.append(["2025-01-05", "지출", "생활비", "이체", 500, "=1+1"])
-    legacy = {"2": {"transaction_date": "2025-01-05", "kind": "expense", "account": "생활비",
-                    "counter_account": "", "category": "이체", "amount_krw": 500, "memo": ""}}
-    expected = sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
-    assert local_workbook_probe(page, workbook_bytes(book))["source"] == expected
+    legacy = [{"row": 2, "transaction_date": "2025-01-05", "kind": "expense", "account": "생활비",
+               "counter_account": "", "category": "이체", "amount_krw": 500, "memo": ""}]
+    assert local_workbook_probe(page, workbook_bytes(book))["source"] == fingerprint(legacy)
 
 
 def open_statement(page):
@@ -54,6 +58,76 @@ def open_statement(page):
     page.get_by_role("button", name="미리보기", exact=True).click()
     page.get_by_label("시트", exact=True).select_option("LOCAL_ONLY_STATEMENT")
     expect(page.locator("#preview-totals")).to_contain_text("종류")
+
+
+def verify_typed_transfer(page, base, requests):
+    legacy = [
+        {"row": 2, "transaction_date": "2025-03-01", "kind": "expense", "account": "생활비",
+         "counter_account": "", "category": "이체", "amount_krw": 4000, "memo": ""},
+        {"row": 3, "transaction_date": "2025-03-01", "kind": "income", "account": "비상금",
+         "counter_account": "", "category": "이체", "amount_krw": 4000, "memo": "LOCAL_ONLY_DEPOSIT"},
+        {"row": 4, "transaction_date": "2025-03-04", "kind": "transfer", "account": "생활비",
+         "counter_account": "저축", "category": "이체", "amount_krw": 8000, "memo": ""},
+    ]
+    preview = page.request.post(base + "/api/exchange/preview", data={"source": fingerprint(legacy), "rows": legacy})
+    assert preview.ok, preview.text()
+    recorded = page.request.post(base + "/api/exchange/commit", data={
+        "preview_id": preview.json()["preview_id"], "rows": [2, 3, 4],
+    })
+    assert recorded.ok and recorded.json()["added"] == 3, recorded.text()
+    requests.clear()
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["날짜", "구분", "자산", "분류", "금액", "이체 식별자", "메모"])
+    sheet.append(["2025-03-01", "지출", "생활비", "이체", 4000, "LOCAL_ONLY_PAIR"])
+    sheet.append(["2025-03-01", "수입", "비상금", "이체", 4000, "LOCAL_ONLY_PAIR", "LOCAL_ONLY_DEPOSIT"])
+    sheet.append(["2025-03-02", "지출", "생활비", "이체", 6000, "LOCAL_ONLY_AMBIGUOUS"])
+    sheet.append(["2025-03-02", "수입", "비상금", "이체", 6000, "LOCAL_ONLY_AMBIGUOUS"])
+    sheet.append(["2025-03-02", "수입", "저축", "이체", 6000, "LOCAL_ONLY_AMBIGUOUS"])
+    sheet.append(["2025-03-03", "지출", "생활비", "이체", 7000])
+    sheet.append(["2025-03-03", "수입", "저축", "이체", 7000])
+    sheet.append(["2025-03-04", "지출", "생활비", "기타", 8000])
+    sheet.append(["2025-03-04", "수입", "저축", "기타", 8000])
+    sheet.append(["2025-03-04", "수입", "생활비", "기타", 8000])
+    page.locator("#preview-form input").set_input_files({
+        "name": "typed.xlsx", "mimeType": XLSX_MIME, "buffer": workbook_bytes(book),
+    })
+    page.get_by_role("button", name="미리보기", exact=True).click()
+    rows = page.locator("#preview-rows tr")
+    expect(rows.first).to_contain_text("입금 3행과 연결")
+    for number in range(3, 9):
+        expect(page.get_by_label(f"{number}행 가져오기", exact=True)).to_be_disabled()
+    check = page.get_by_label("2행 가져오기", exact=True)
+    check.check()
+    expect(page.locator("#selection-summary")).to_contain_text("수입 0원 · 순지출 0원 · 이체 4,000원")
+    assert not requests, [(request.method, request.url) for request in requests]
+    submit_exchange(page)
+    expect(rows.first).to_contain_text("중복 가능성")
+    expect(check).not_to_be_checked()
+    expect(page.locator("#commit-import")).to_be_disabled()
+    posted = [request for request in requests if request.method == "POST"]
+    assert [request.url.split("/api/")[-1] for request in posted] == ["exchange/preview"]
+    data = posted[0].post_data_json
+    assert data["rows"] == [{"row": 2, "transaction_date": "2025-03-01", "kind": "transfer", "account": "생활비",
+                             "counter_account": "비상금", "category": "이체", "amount_krw": 4000, "memo": ""}]
+    assert "LOCAL_ONLY" not in posted[0].post_data
+    totals = page.request.get(base + "/api/summary?month=2025-03").json()
+    assert (totals["transaction_count"], totals["transfers_krw"]) == (3, 8000), totals
+    check.check()
+    expect(page.locator("#commit-import")).to_be_enabled()
+    submit_exchange(page, confirm=False)
+    assert [request for request in requests if request.method == "POST"] == posted
+    check.uncheck()
+
+    requests.clear()
+    for number in (9, 10, 11):
+        page.get_by_label(f"{number}행 가져오기", exact=True).check()
+    submit_exchange(page)
+    for number in (9, 10):
+        expect(rows.nth(number - 2)).to_contain_text("중복 가능성")
+        expect(page.get_by_label(f"{number}행 가져오기", exact=True)).not_to_be_checked()
+    expect(page.get_by_label("11행 가져오기", exact=True)).to_be_checked()
+    assert [request.url.split("/api/")[-1] for request in requests if request.method == "POST"] == ["exchange/preview"]
 
 
 def verify(base):
@@ -132,6 +206,7 @@ def verify(base):
             expect(rows.first).to_contain_text("가져온 거래")
             replay = [request for request in requests if request.method == "POST"]
             assert len(replay) == 1 and replay[0].post_data_json["source"] == posted[0].post_data_json["source"]
+            verify_typed_transfer(page, base, requests)
             assert not errors, errors
         finally:
             browser.close()

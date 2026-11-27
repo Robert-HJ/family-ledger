@@ -103,10 +103,17 @@ def sources(after: str = Query('', pattern='^(?:[a-f0-9]{64})?$'),
 
 
 def has_overlap(db, household, row):
+    # Older workbooks can represent one transfer as an expense and an income.
     return db.execute("""
-        SELECT 1 FROM entries WHERE household_id=? AND deleted=0
-          AND transaction_date=? AND kind=? AND amount_krw=? AND account=? LIMIT 1
-    """, (household, row['transaction_date'], row['kind'], row['amount_krw'], row['account'])).fetchone() is not None
+        SELECT 1 FROM entries WHERE household_id=:household AND deleted=0
+          AND transaction_date=:transaction_date AND amount_krw=:amount_krw
+          AND ((kind=:kind AND account=:account)
+               OR (:kind IN ('transfer', 'card_payment') AND
+                   ((kind='expense' AND account=:account) OR (kind='income' AND account=:counter_account)))
+               OR (kind IN ('transfer', 'card_payment') AND
+                   ((:kind='expense' AND account=:account) OR (:kind='income' AND counter_account=:account))))
+        LIMIT 1
+    """, {**row, 'household': household}).fetchone() is not None
 
 
 class ImportRow(EntryFields):
