@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>자산 잔액 · 가족 가계부</title>
+  <link rel="stylesheet" href="/design/system.css">
   <link rel="stylesheet" href="/assets/assets.css">
   <script type="module" src="/assets/assets.js"></script>
 </head>
@@ -28,40 +29,168 @@
         <button type="submit" class="secondary">조회</button>
         <button id="today" type="button" class="text-button">오늘</button>
       </form>
-      <p class="hint">기준일까지 기록된 거래가 잔액에 반영됩니다.</p>
-      <section id="reconciliation" aria-labelledby="reconciliation-title">
-        <h2 id="reconciliation-title">계좌 잔액 대조</h2>
-        <p class="hint">선택한 기준일의 장부 잔액과 실제 마감 잔액을 비교합니다. 체크카드는 연결 계좌를 선택하세요.</p>
-        <p id="reconciliation-empty" class="hint" hidden>이 장부에 대조할 은행 계좌, 현금 또는 저축 자산이 없습니다.</p>
-        <form id="reconciliation-form" hidden>
-          <p class="hint"><time id="reconciliation-date"></time> <a href="#as-of">기준일 바꾸기</a></p>
-          <div class="reconciliation-fields">
-            <div>
-              <label for="reconciliation-asset">대조할 자산</label>
-              <select id="reconciliation-asset" required></select>
+      <p class="hint">기준일까지 기록된 거래가 잔액에 반영됩니다. <a id="contribution-link" href="#contributions" hidden>분담금 보기</a></p>
+      <div class="asset-layout">
+        <div class="asset-records">
+          <p id="empty" hidden>기록된 자산이 없습니다.</p>
+          <ul id="asset-list" class="asset-list" aria-label="자산별 잔액"></ul>
+        </div>
+        <section id="reconciliation" aria-labelledby="reconciliation-title">
+          <h2 id="reconciliation-title">계좌 잔액 대조</h2>
+          <p class="hint">선택한 기준일의 장부 잔액과 실제 마감 잔액을 비교합니다. 체크카드는 연결 계좌를 선택하세요.</p>
+          <p id="reconciliation-empty" class="hint" hidden>이 장부에 대조할 은행 계좌, 현금 또는 저축 자산이 없습니다.</p>
+          <form id="reconciliation-form" hidden>
+            <p class="hint"><time id="reconciliation-date"></time> <a href="#as-of">기준일 바꾸기</a></p>
+            <div class="reconciliation-fields">
+              <div>
+                <label for="reconciliation-asset">대조할 자산</label>
+                <select id="reconciliation-asset" required></select>
+              </div>
+              <div>
+                <label for="reconciliation-amount">실제 잔액 (원)</label>
+                <input id="reconciliation-amount" type="text" autocomplete="off" maxlength="64" required
+                       aria-describedby="reconciliation-amount-hint reconciliation-error">
+              </div>
+              <button type="submit" class="secondary" id="reconciliation-submit">잔액 대조</button>
             </div>
-            <div>
-              <label for="reconciliation-amount">실제 잔액 (원)</label>
-              <input id="reconciliation-amount" type="text" autocomplete="off" maxlength="64" required
-                     aria-describedby="reconciliation-amount-hint reconciliation-error">
-            </div>
-            <button type="submit" class="secondary" id="reconciliation-submit">잔액 대조</button>
+            <p id="reconciliation-amount-hint" class="hint">마이너스 잔액은 앞에 -를 붙이세요.</p>
+            <p id="reconciliation-pending" class="hint" hidden>기준일을 조회한 뒤 잔액을 대조하세요.</p>
+            <p id="reconciliation-error" class="error" role="alert"></p>
+          </form>
+          <p id="reconciliation-status" role="status"></p>
+          <dl id="reconciliation-result" hidden>
+            <div><dt>장부 잔액</dt><dd id="reconciliation-ledger"></dd></div>
+            <div><dt>실제 잔액</dt><dd id="reconciliation-actual"></dd></div>
+            <div><dt>차이 (실제 − 장부)</dt><dd id="reconciliation-difference"></dd></div>
+          </dl>
+        </section>
+      </div>
+      <section id="contributions" aria-labelledby="contribution-title" hidden>
+        <h2 id="contribution-title">공동 생활비 분담금</h2>
+        <p id="contribution-shared" class="hint" hidden>분담금은 내 장부의 자산 화면에서 기록합니다. <a id="contribution-open-personal" href="/?scope=personal">내 장부 열기</a></p>
+        <div id="contribution-personal" hidden>
+          <p class="hint">개인 통장에서 공동 통장에 보낸 돈을 두 장부에 함께 기록합니다. 실제 송금은 은행에서 하세요.</p>
+          <p id="contribution-options-message" class="hint" role="status"></p>
+          <button id="contribution-reload-options" type="button" class="secondary" hidden>통장 목록 다시 불러오기</button>
+          <form id="contribution-form" hidden>
+            <fieldset id="contribution-fields" class="contribution-fields">
+              <legend id="contribution-form-title">새 분담금</legend>
+              <div>
+                <label for="contribution-source">내 출금 통장</label>
+                <select id="contribution-source" required></select>
+              </div>
+              <div>
+                <label for="contribution-target">공동 입금 통장</label>
+                <select id="contribution-target" required></select>
+              </div>
+              <div>
+                <label for="contribution-date">기록 날짜</label>
+                <input type="date" id="contribution-date" min="0001-01-01" max="9999-12-31" required>
+              </div>
+              <div>
+                <label for="contribution-amount">금액 (원)</label>
+                <input type="text" id="contribution-amount" inputmode="numeric" autocomplete="off" maxlength="24" required
+                       aria-describedby="contribution-form-error">
+              </div>
+              <div class="contribution-actions">
+                <button type="submit">공개 내용 확인</button>
+                <button type="button" id="contribution-back" class="secondary" hidden>정정 닫기</button>
+              </div>
+            </fieldset>
+            <p id="contribution-form-error" class="error" role="alert"></p>
+          </form>
+          <div id="contribution-pending" hidden>
+            <p id="contribution-pending-message" role="status"></p>
+            <button id="contribution-retry" type="button" class="secondary">같은 요청 다시 확인</button>
           </div>
-          <p id="reconciliation-amount-hint" class="hint">마이너스 잔액은 앞에 -를 붙이세요.</p>
-          <p id="reconciliation-pending" class="hint" hidden>기준일을 조회한 뒤 잔액을 대조하세요.</p>
-          <p id="reconciliation-error" class="error" role="alert"></p>
-        </form>
-        <p id="reconciliation-status" role="status"></p>
-        <dl id="reconciliation-result" hidden>
-          <div><dt>장부 잔액</dt><dd id="reconciliation-ledger"></dd></div>
-          <div><dt>실제 잔액</dt><dd id="reconciliation-actual"></dd></div>
-          <div><dt>차이 (실제 − 장부)</dt><dd id="reconciliation-difference"></dd></div>
-        </dl>
+          <p id="contribution-status" role="status"></p>
+          <p id="contribution-error" class="error" role="alert"></p>
+        </div>
+        <div class="contribution-history-heading">
+          <h3>분담금 내역</h3>
+          <div>
+            <label for="contribution-month">분담금 내역 월</label>
+            <input id="contribution-month" type="month" min="0001-01" max="9999-12" required>
+          </div>
+        </div>
+        <p id="contribution-history-message" class="hint" role="status"></p>
+        <button id="contribution-reload-history" type="button" class="secondary" hidden>내역 다시 불러오기</button>
+        <ul id="contribution-history" class="contribution-history" aria-label="분담금 기록"></ul>
       </section>
-      <p id="empty" hidden>기록된 자산이 없습니다.</p>
-      <ul id="asset-list" class="asset-list" aria-label="자산별 잔액"></ul>
+      <section id="card-statements" aria-labelledby="card-statements-title">
+        <h2 id="card-statements-title">카드 청구서 대조</h2>
+        <p class="hint">청구서의 마감일과 금액을 입력하세요. 기준일까지 장부에 기록된 납부와 환불을 반영합니다.</p>
+        <p id="statement-empty" class="hint" hidden>먼저 이 장부에 신용카드를 추가하세요.</p>
+        <section id="saved-statements" aria-labelledby="saved-statements-title" hidden>
+          <h3 id="saved-statements-title">저장한 청구서</h3>
+          <ul id="statement-list" class="statement-list"></ul>
+        </section>
+        <form id="statement-form" hidden>
+          <fieldset id="statement-fields" class="statement-fields" aria-label="청구서 입력" disabled>
+            <label>대조할 신용카드 <select id="statement-card" required></select></label>
+            <label>청구 마감일 <input id="statement-date" type="date" min="0001-01-01" required></label>
+            <label>청구서 금액 (원) <input id="statement-amount" type="text" inputmode="numeric"
+                   maxlength="32" required></label>
+            <button type="submit" class="secondary">청구서 저장</button>
+          </fieldset>
+        </form>
+        <p id="statement-status" role="status"></p>
+        <p id="statement-error" class="error" role="alert"></p>
+        <section id="statement-result" aria-labelledby="statement-result-title" hidden>
+          <h3 id="statement-result-title"></h3>
+          <p id="statement-result-date" class="hint"></p>
+          <dl id="statement-due" class="statement-totals">
+            <div><dt>이번 청구 남은 금액</dt><dd data-statement-total="current_due_krw"></dd></div>
+            <div><dt>다음 회차 이후 미납액</dt><dd data-statement-total="next_due_krw"></dd></div>
+            <div><dt>장부 총미납</dt><dd data-statement-total="total_unpaid_krw"></dd></div>
+          </dl>
+          <dl class="statement-totals">
+            <div><dt>청구서 금액</dt><dd data-statement-total="statement_amount_krw"></dd></div>
+            <div><dt>마감일 장부 미납액</dt><dd data-statement-total="ledger_at_statement_krw"></dd></div>
+            <div><dt>차이 (청구서 − 장부)</dt><dd data-statement-total="difference_krw"></dd></div>
+            <div><dt>마감일 이후 납부</dt><dd data-statement-total="payments_krw"></dd></div>
+            <div id="statement-credit" hidden><dt>카드에 남은 선납금</dt><dd data-statement-total="credit_krw"></dd></div>
+            <div id="statement-opening" hidden><dt>기초 미납액</dt><dd data-statement-total="opening_debt_krw"></dd></div>
+          </dl>
+          <p id="statement-difference-note" class="hint" hidden>청구서 금액과 마감일 장부 미납액이 다릅니다. 이번 청구 남은 금액은 입력한 청구서를 기준으로 표시합니다.</p>
+          <details open>
+            <summary>마감일까지의 거래와 이번 청구에 반영된 납부·환불</summary>
+            <ul id="statement-cohort-current" class="statement-list"></ul>
+          </details>
+          <details open>
+            <summary>마감일 이후 다음 회차 거래</summary>
+            <ul id="statement-cohort-later" class="statement-list"></ul>
+          </details>
+          <div class="actions statement-actions">
+            <button id="refresh-statement" type="button" class="secondary">대조 새로고침</button>
+            <button id="delete-statement" type="button" class="text-button">청구 대사 취소</button>
+          </div>
+        </section>
+      </section>
     </section>
   </main>
+  <dialog id="contribution-review" aria-labelledby="contribution-review-title">
+    <form id="contribution-review-form">
+      <h2 id="contribution-review-title">공동에 표시할 내용</h2>
+      <p id="contribution-review-message" class="hint"></p>
+      <dl id="contribution-public" class="contribution-public"></dl>
+      <p id="contribution-review-privacy" class="hint">개인 통장 이름과 잔액은 공동 장부에 표시되지 않습니다.</p>
+      <div class="actions">
+        <button id="contribution-review-back" type="button" class="secondary" autofocus>돌아가기</button>
+        <button id="contribution-confirm" type="submit">분담금 기록</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="statement-entry" aria-labelledby="statement-entry-title">
+    <h2 id="statement-entry-title"></h2>
+    <p id="statement-entry-meta" class="hint"></p>
+    <p id="statement-entry-amount"></p>
+    <p id="statement-entry-error" class="error" role="alert"></p>
+    <div class="actions statement-actions">
+      <button id="statement-origin" type="button" class="secondary" hidden>원구매 열기</button>
+      <form method="dialog"><button type="submit">거래 닫기</button></form>
+    </div>
+  </dialog>
   <dialog id="settings">
     <form id="settings-form" aria-labelledby="settings-title">
       <h2 id="settings-title">자산 설정</h2>

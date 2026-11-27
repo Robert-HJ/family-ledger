@@ -39,6 +39,8 @@ HOUSEHOLD_TABLES = (
     ("entry_details", "entry_id,payer_id,merchant,tags_json,original_entry_id",
      "entry_id IN (SELECT id FROM entries WHERE household_id=?)"),
     ("asset_settings", "household_id,name,kind,opening_balance_krw", "household_id=?"),
+    ("card_statements", "household_id,card,statement_date,statement_amount_krw", "household_id=?"),
+    ("contribution_receipts", "id,household_id,shared_account,transaction_date,amount_krw,cancelled", "household_id=?"),
     ("debit_card_links", "household_id,name,bank_account", "household_id=?"),
     ("planning_categories", "id,household_id,kind,name,parent_id,path,archived", "household_id=?"),
     ("planning_category_paths", "household_id,kind,path,category_id", "household_id=?"),
@@ -68,6 +70,38 @@ def check_snapshot(db):
         raise ValueError("데이터베이스 무결성 검사 실패")
     if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise ValueError("데이터베이스 관계 무결성 검사 실패")
+    if version >= 7:
+        check_contribution_targets(db)
+
+
+def check_contribution_targets(db):
+    # A household-only restore contains the shared receipt without its private source.
+    # A cancelled receipt is historical and either bank may have changed kind since.
+    if db.execute("""
+        SELECT 1 FROM contribution_receipts r
+        WHERE r.cancelled=0 AND NOT EXISTS (
+            SELECT 1 FROM asset_settings a WHERE a.household_id=r.household_id
+              AND a.name=r.shared_account AND a.kind='bank'
+        )
+        UNION ALL
+        SELECT 1 FROM personal_contributions p JOIN contribution_receipts r ON r.id=p.receipt_id
+        WHERE r.cancelled=0 AND NOT EXISTS (
+            SELECT 1 FROM asset_settings a WHERE a.household_id=p.household_id
+              AND a.name=p.personal_account AND a.kind='bank'
+        ) LIMIT 1
+    """).fetchone():
+        raise ValueError("분담금에 연결된 자산이 은행 계좌가 아닙니다.")
+    if db.execute("""
+        SELECT 1 FROM contribution_receipts r JOIN personal_ledgers l ON l.household_id=r.household_id
+        UNION ALL
+        SELECT 1 FROM personal_contributions p JOIN contribution_receipts r ON r.id=p.receipt_id
+        JOIN personal_ledgers l ON l.household_id=p.household_id JOIN users u ON u.id=l.user_id
+        WHERE u.household_id!=r.household_id
+        UNION ALL
+        SELECT 1 FROM contribution_requests q JOIN personal_contributions p ON p.id=q.contribution_id
+        WHERE q.household_id!=p.household_id LIMIT 1
+    """).fetchone():
+        raise ValueError("분담금의 개인 장부와 공동 장부 연결이 올바르지 않습니다.")
 
 
 def check_destination(destination):
@@ -130,6 +164,10 @@ def check_household_archive(db, household_id):
             "SELECT 1 FROM personal_sessions LIMIT 1"
         ).fetchone():
             raise ValueError("가구 백업 파일에 개인 장부 정보가 있습니다.")
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 7:
+        for table in ("personal_contributions", "contribution_requests"):
+            if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                raise ValueError(f"가구 백업 파일에 개인 분담금 정보가 있습니다 ({table}).")
     for table in EPHEMERAL_TABLES:
         if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
             raise ValueError(f"가구 백업 파일에 임시 기록이 있습니다 ({table}).")

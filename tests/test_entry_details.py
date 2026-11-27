@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from ledger.schema import SCHEMA_VERSION
 from ledger.server import create_app
 
 
@@ -187,7 +188,7 @@ class EntryDetailsTests(unittest.TestCase):
                 self.assertEqual(retried["payer_id"], self.owner_id)
                 self.assertEqual(retried["tags"], [])
                 with sqlite3.connect(self.path) as db:
-                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
 
     def test_import_undo_respects_links_and_detail_edits(self):
         fields = self.expense(counter_account="", memo="")

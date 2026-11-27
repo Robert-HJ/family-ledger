@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from ledger.schema import SCHEMA_VERSION
 from ledger.server import create_app
 
 
@@ -218,7 +219,7 @@ class ServerTests(unittest.TestCase):
         new = reopened.post("/api/entries", json=original | {"client_id": "new-after-upgrade"})
         self.assertIsNotNone(new.raise_for_status().json()["recorded_at"])
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
 
     def test_current_version_does_not_recreate_missing_recording_times(self):
         with sqlite3.connect(self.path) as db:
@@ -425,9 +426,9 @@ class ServerTests(unittest.TestCase):
 
     def test_later_database_version_is_not_changed(self):
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
-            db.execute("PRAGMA user_version=7")
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
         with self.assertRaisesRegex(RuntimeError, "버전"):
             self.client(create_app(self.path)).get("/api/me")
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION + 1)

@@ -18,6 +18,10 @@ const presets = {
   income: ["급여", "사업", "이자", "기타"]
 };
 const formatter = new Intl.NumberFormat("ko-KR");
+const signedCalendarAmount = new Intl.NumberFormat("ko-KR", { signDisplay: "exceptZero" });
+const compactCalendarAmount = new Intl.NumberFormat("ko-KR", {
+  notation: "compact", maximumSignificantDigits: 3, signDisplay: "exceptZero"
+});
 const won = (n) => formatter.format(n) + "원";
 function today() {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -874,6 +878,14 @@ function chooseCalendarDate(date) {
   renderViews(false);
   $("calendar-grid").querySelector(`time[datetime="${date}"]`)?.parentElement.focus({preventScroll: true});
 }
+function calendarAmount(amount, kind) {
+  const exact = signedCalendarAmount.format(amount);
+  const label = el("small", undefined, kind);
+  label.title = exact;
+  label.append(el("span", exact, "calendar-amount-full"),
+    el("span", compactCalendarAmount.format(amount), "calendar-amount-compact"));
+  return label;
+}
 function renderCalendar() {
   const root = $("calendar-grid"); root.replaceChildren();
   const start = monthDate(state.month, 0, 1).getUTCDay(), days = monthDate(state.month, 1, 0).getUTCDate();
@@ -897,8 +909,8 @@ function renderCalendar() {
     button.setAttribute("aria-pressed", String(date === state.filterDate));
     if (date === currentDate) button.setAttribute("aria-current", "date");
     const dt = el("time",String(n)); dt.dateTime=date; button.append(dt);
-    if (data?.income) button.append(el("small", formatter.format(data.income), "income"));
-    if (data?.expense) button.append(el("small", formatter.format(data.expense), "expense"));
+    if (data?.income) button.append(calendarAmount(data.income, "income"));
+    if (data?.expense) button.append(calendarAmount(-data.expense, data.expense > 0n ? "expense" : "refund"));
     if (data && !data.income && !data.expense) button.append(el("small", `${data.count}건`));
     button.addEventListener("click",()=>chooseCalendarDate(date)); root.append(button);
   }

@@ -106,7 +106,7 @@ def verify(path):
         replay = c.post("/api/entries", json=expense).raise_for_status().json()
         assert replay["id"] == purchase["id"] and replay["payer_id"] == member["id"]
         assert replay["recorded_at"] is None
-        assert summary(c, "2026-11") == 50000 and version(live) == 6
+        assert summary(c, "2026-11") == 50000 and version(live) == 7
         login(c, OWNER)
         refund = c.post("/api/entries", json={"kind": "refund", "transaction_date": "2026-12-02",
                          "client_id": "new-refund", "amount_krw": 10000, "original_entry_id": purchase["id"]})
@@ -132,8 +132,8 @@ def verify(path):
         [sys.executable, "-c", "from ledger.server import app; from ledger.storage import initialize; initialize(app)"],
         cwd=old, env={**os.environ, "LEDGER_DB": str(live)}, capture_output=True, text=True,
     )
-    assert attempt.returncode != 0 and "지원하지 않는 데이터베이스 버전: 6" in attempt.stderr
-    assert version(live) == 6
+    assert attempt.returncode != 0 and "지원하지 않는 데이터베이스 버전: 7" in attempt.stderr
+    assert version(live) == 7
     rollback_copy = path / "rollback.db"
     snapshot("restore", rollback_file, rollback_copy)
     with server(old, rollback_copy) as c:
@@ -165,7 +165,7 @@ def verify_v4_import(path):
     for database in (live, restored):
         with server(ROOT, database) as client:
             login(client, OWNER)
-            assert version(database) == 6
+            assert version(database) == 7
             # Editing after upgrade must not rewrite the period shown on the original receipt.
             entry_url = "/api/entries/" + entry["id"]
             upgraded = client.get(entry_url).raise_for_status().json()

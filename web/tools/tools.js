@@ -1,4 +1,5 @@
 import {importFingerprint, previewWorkbook, readWorkbook} from "./local-xlsx.js";
+import {createImportBalances} from "./import-balances.js";
 import {
   applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope,
   ledgerScopeLabel, ledgerScopeVisibility, ledgerUrl, readLedgerAmounts, requestedLedgerScope, signalLedgerSessionChange, validLedgerMonth
@@ -27,6 +28,9 @@ let switchingScope = false;
 const rowChecks = () => [...$("preview-rows").querySelectorAll("input:not([disabled])")];
 const selectedRows = () => rowChecks().filter(input => input.checked).map(input => Number(input.value));
 const refreshTokens = new Map();
+const importBalances = createImportBalances({
+  lookup: query => api(`assets/import-range?${query}`), won, onChange: updateSelection,
+});
 
 function node(tag, content, className) {
   const element = document.createElement(tag);
@@ -221,18 +225,21 @@ function updateSelection() {
   const selected = new Set(pendingMapping ? [] : selectedRows());
   $("select-ready").disabled = state.exchangeBusy || !hasPreview || pendingMapping || !rowChecks().some(check => check.dataset.status === "ready");
   $("clear-rows").disabled = state.exchangeBusy || !selected.size;
-  $("commit-import").disabled = state.exchangeBusy || !hasPreview || !selected.size;
   $("separate-import").hidden = state.preview?.separateSource ||
     !$("preview-rows").querySelector('input[data-status="duplicate"], input[data-status="overlap"]');
   $("separate-import").disabled = state.exchangeBusy || pendingMapping;
   const totals = new Map();
+  const rows = [];
   for (const row of state.preview?.rows ?? []) {
     if (!selected.has(row.row)) continue;
+    rows.push(row);
     const month = row.transaction_date.slice(0, 7);
     const total = totals.get(month) ?? emptyImportTotals();
     addImportAmount(total, row);
     totals.set(month, total);
   }
+  importBalances.update(state.preview, rows, state.exchangeBusy);
+  $("commit-import").disabled = state.exchangeBusy || !hasPreview || !selected.size || importBalances.blocked;
   const result = [...totals.entries()].sort().map(([month, total]) => node("p",
     `${month} · ${importTotalsText(total)}`));
   const destination = ledgerScopeLabel(ledgerScope(state.me));
@@ -590,7 +597,7 @@ $("commit-import").addEventListener("click", () => {
   const profile = state.me;
   const selected = new Set(selectedRows());
   const legacySource = state.preview?.legacySource;
-  if (!profile || !legacySource || !selected.size || state.exchangeBusy) return;
+  if (!profile || !legacySource || !selected.size || state.exchangeBusy || importBalances.blocked) return;
   const separateSource = state.preview.separateSource;
   const priorProjection = state.preview.priorProjection;
   const reviewed = new Set();
@@ -614,6 +621,8 @@ $("commit-import").addEventListener("click", () => {
     importTotalsText(totals), $("import-history-balance-hint").textContent,
     "이 거래를 서버에 보내 장부에 가져올까요?"].join("\n"))) return;
   run([$("commit-import")], () => exchangeOperation(async () => {
+    if (importBalances.reviewed && !await importBalances.verify()) return;
+    requireCurrentSession(profile);
     importMessage("import-feedback");
     showImportedMonth();
     const selection = await importFingerprint(rows);

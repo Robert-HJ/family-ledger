@@ -1,6 +1,6 @@
 """Check previously upgraded databases before any table can be recreated."""
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 HOUSEHOLD_ARCHIVE_ID = int.from_bytes(b"FLHB", "big")
 
 
@@ -45,3 +45,13 @@ def check_versioned_tables(db, version):
         for table, fields in (("personal_ledgers", {"user_id", "household_id"}), ("personal_sessions", {"digest"})):
             if not fields <= {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                 raise ValueError(f"DB 버전 {version}의 개인 장부 정보가 불완전합니다 ({table}). 정상 백업을 확인하세요.")
+
+    if version >= 7:
+        for table, fields in (
+            ("contribution_receipts", {"id", "household_id", "shared_account", "transaction_date", "amount_krw", "cancelled"}),
+            ("personal_contributions", {"id", "household_id", "personal_account", "receipt_id", "revision"}),
+            ("contribution_requests", {"household_id", "client_id", "request_hash", "contribution_id"}),
+            ("card_statements", {"household_id", "card", "statement_date", "statement_amount_krw"}),
+        ):
+            if not fields <= {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                raise ValueError(f"DB 버전 {version}의 필수 테이블 또는 열이 없습니다 ({table}). 정상 백업을 확인하세요.")

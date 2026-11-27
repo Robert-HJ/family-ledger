@@ -1,0 +1,27 @@
+#import-balances { margin-block: 16px; padding: 12px; border: 1px solid var(--line); }
+#import-balances p { margin: 8px 0; font-size: 14px; }
+#import-balances a { color: var(--accent); }
+#import-balance-status:empty { display: none; }
+.import-balance-table tbody th { min-width: 130px; max-width: 230px; white-space: normal; overflow-wrap: anywhere; background: transparent; }
+.import-balance-table td { font-variant-numeric: tabular-nums; }
+.import-balance-table td:last-child { min-width: 185px; }
+.import-balance-table input { width: 100%; }
+.import-balance-table input[aria-invalid="true"] { border-color: var(--accent); }
+.import-balance-table small { display: block; margin-top: 4px; }
+.import-balance-label { display: none; }
+.import-balance-value { overflow-wrap: anywhere; }
+.import-balance-table [data-after] { font-weight: 700; }
+
+@media (max-width: 650px) {
+  #import-balance-result .scroll { max-height: 550px; }
+  .import-balance-table, .import-balance-table tbody { display: block; }
+  .import-balance-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .import-balance-table tbody tr { display: block; border-block-start: 1px solid var(--line); padding: 10px 0; }
+  .import-balance-table tbody th { display: block; max-width: none; padding: 4px 0; }
+  .import-balance-table tbody td { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 5px 0; }
+  .import-balance-table tbody :is(th, td) { min-width: 0; border: 0; white-space: normal; }
+  .import-balance-label { display: block; color: var(--muted); font-weight: 400; }
+  .import-balance-value { text-align: right; min-width: 0; }
+  .import-balance-table tbody td:last-child { display: block; }
+  .import-balance-table td:last-child .import-balance-label { margin-bottom: 4px; }
+}

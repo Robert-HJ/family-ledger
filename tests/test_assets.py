@@ -51,6 +51,20 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
+    def test_saved_statement_preserves_card_kind_until_removed(self):
+        self.setup_asset("은행", "bank").raise_for_status()
+        self.record("2020-11-15", "card_payment", "은행", 1000, counter="카드")
+        bill = {"card": "카드", "statement_date": "2020-11-15", "statement_amount_krw": 0}
+        self.owner.put("/api/card-statements", json=bill).raise_for_status()
+        # A card inferred from a payment needs the same protection as a configured card.
+        self.assertEqual(self.setup_asset("카드", "bank").status_code, 409)
+        self.setup_asset("카드", "credit_card").raise_for_status()
+        self.assertEqual(self.setup_asset("카드", "cash").status_code, 409)
+        self.owner.delete("/api/card-statements", params={
+            "card": "카드", "statement_date": "2020-11-15",
+        }).raise_for_status()
+        self.setup_asset("카드", "bank").raise_for_status()
+
     def test_month_close_preserves_large_card_and_budget_amounts_for_web_clients(self):
         self.setup_asset("월말 카드", "credit_card").raise_for_status()
         self.owner.put("/api/budgets", json={

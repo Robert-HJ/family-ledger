@@ -14,6 +14,7 @@ from ledger.schema import HOUSEHOLD_ARCHIVE_ID, SCHEMA_VERSION, check_versioned_
 from fastapi import HTTPException, Request
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -346,9 +347,23 @@ Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 Tags = Annotated[list[Tag], Field(max_length=10)]
 
 
+def accounting_date(value):
+    if type(value) is date:
+        return value
+    if not isinstance(value, str):
+        raise ValueError("거래 날짜는 YYYY-MM-DD 형식이어야 합니다.")
+    parsed = date.fromisoformat(value)
+    if parsed.isoformat() != value:
+        raise ValueError("거래 날짜는 YYYY-MM-DD 형식이어야 합니다.")
+    return parsed
+
+
+AccountingDate = Annotated[date, BeforeValidator(accounting_date)]
+
+
 class EntryFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    transaction_date: date
+    transaction_date: AccountingDate
     kind: Kind
     amount_krw: Amount
     category: Label = ""
@@ -360,18 +375,6 @@ class EntryFields(BaseModel):
     @classmethod
     def optional_text(cls, value):
         return "" if value is None else value
-
-    @field_validator("transaction_date", mode="before")
-    @classmethod
-    def accounting_date(cls, value):
-        if type(value) is date:
-            return value
-        if not isinstance(value, str):
-            raise ValueError("거래 날짜는 YYYY-MM-DD 형식이어야 합니다.")
-        parsed = date.fromisoformat(value)
-        if parsed.isoformat() != value:
-            raise ValueError("거래 날짜는 YYYY-MM-DD 형식이어야 합니다.")
-        return parsed
 
     @model_validator(mode="after")
     def check_accounts(self):

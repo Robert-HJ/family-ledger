@@ -1,6 +1,8 @@
 import {
   applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope, ledgerScopeLabel, readLedgerAmounts
 } from "/session.js";
+import {mountContributions} from "./contributions.js";
+import {createCardStatements} from "./statements.js";
 
 const byId = id => document.getElementById(id);
 const kinds = { cash: "현금", bank: "은행 계좌", savings: "저축", credit_card: "신용카드", debit_card: "체크카드" };
@@ -20,6 +22,8 @@ let selectedDate = null;
 let balanceDate = null;
 let requestNumber = 0;
 let displayedAssets = [];
+const contributions = mountContributions({api, refreshBalances: () => loadBalances(selectedDate), won});
+const cardStatements = createCardStatements(api);
 
 function restartSession() {
   if (restarting) return;
@@ -29,6 +33,8 @@ function restartSession() {
   requestNumber++;
   displayedAssets = [];
   balanceDate = null;
+  contributions.reset({discardPending: true});
+  cardStatements.reset();
   renderReconciliation();
   if (dialog.open) dialog.close();
   settings.reset();
@@ -58,6 +64,7 @@ async function api(path, options = {}) {
     restartSession();
     requireCurrentSession(subject);
   }
+  if (response.status === 204) return null;
   const result = await readLedgerAmounts(response);
   requireCurrentSession(subject);
   if (!response.ok) {
@@ -214,6 +221,7 @@ async function loadBalances(cutoff, message = "") {
   const request = ++requestNumber;
   const query = cutoff ? "?" + new URLSearchParams({ as_of: cutoff }) : "";
   balanceDate = null;
+  cardStatements.reset();
   resetReconciliationAmount();
   syncReconciliationDate();
   try {
@@ -228,6 +236,7 @@ async function loadBalances(cutoff, message = "") {
     byId("empty").hidden = result.assets.length > 0;
     byId("ledger").hidden = false;
     notice(message);
+    await cardStatements.load(balanceDate);
   } catch (error) {
     if (request === requestNumber) showError(error);
   }
@@ -312,6 +321,7 @@ settings.addEventListener("submit", async event => {
     });
     dialog.close();
     await loadBalances(selectedDate, "자산 설정을 저장했습니다.");
+    contributions.refreshOptions();
   } catch (error) {
     if (!restarting) errorText.textContent = error.message || "자산 설정을 저장하지 못했습니다.";
   } finally {
@@ -327,7 +337,12 @@ async function initialize() {
     byId("add-asset").hidden = !isOwner;
     const date = new URLSearchParams(location.search).get("as_of");
     await loadBalances(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date ?? "") ? date : null);
-    if (!restarting && location.hash === "#reconciliation") byId("reconciliation").scrollIntoView();
+    if (!restarting && balanceDate) {
+      contributions.load(profile, balanceDate);
+      if (location.hash === "#reconciliation") byId("reconciliation").scrollIntoView();
+      if (location.hash === "#contributions") byId("contributions").scrollIntoView();
+      if (location.hash === "#card-statements") byId("card-statements").scrollIntoView();
+    }
   } catch (error) {
     showError(error);
   }

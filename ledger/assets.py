@@ -1,7 +1,7 @@
 """Project household asset balances from the posted ledger."""
 
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -79,6 +79,22 @@ def balances(user: User, db: Database, as_of: str | None = None):
         return asset_snapshot(db, user["household_id"], cutoff)
 
 
+@router.get("/import-range")
+def import_range(user: User, db: Database, from_date: str, through_date: str):
+    first, last = cutoff_date(from_date), cutoff_date(through_date)
+    if last < first:
+        raise HTTPException(422, "종료일은 시작일 이후로 선택하세요.")
+    first_day = date.fromisoformat(first)
+    # The empty cutoff includes configured balances and precedes every valid entry date.
+    previous = "" if first_day == date.min else (first_day - timedelta(days=1)).isoformat()
+    household = user["household_id"]
+    with db:
+        db.execute("BEGIN")
+        return {"from_date": first, "through_date": last,
+                "before": asset_snapshot(db, household, previous)["assets"],
+                "through": asset_snapshot(db, household, last)["assets"]}
+
+
 def asset_snapshot(db, household, cutoff):
     assets = {
         row["name"]: AssetBalance(
@@ -110,6 +126,17 @@ def asset_snapshot(db, household, cutoff):
             recipient.inflow_krw += amount
             if kind == "card_payment" and not recipient.configured:
                 recipient.kind = "credit_card"
+    for name, amount in db.execute("""
+        SELECT shared_account,amount_krw FROM contribution_receipts
+        WHERE household_id=? AND cancelled=0 AND transaction_date<=?
+    """, (household, cutoff)):
+        assets[name].inflow_krw += amount
+    for name, amount in db.execute("""
+        SELECT p.personal_account,r.amount_krw FROM personal_contributions p
+        JOIN contribution_receipts r ON r.id=p.receipt_id
+        WHERE p.household_id=? AND r.cancelled=0 AND r.transaction_date<=?
+    """, (household, cutoff)):
+        assets[name].outflow_krw += amount
     return {"as_of": cutoff, "assets": [assets[name].response() for name in sorted(assets)]}
 
 
@@ -149,6 +176,10 @@ def save_setting(setting: AssetSetting, db: Database, user=Depends(write_user)):
         raise HTTPException(403, "가구 관리자만 자산을 설정할 수 있습니다.")
     household = user["household_id"]
     with db:
+        if setting.kind != "credit_card" and db.execute("""
+            SELECT 1 FROM card_statements WHERE household_id=? AND card=? LIMIT 1
+        """, (household, setting.name)).fetchone():
+            raise HTTPException(409, "청구서가 저장된 자산은 신용카드 종류를 유지해야 합니다.")
         if setting.kind == "debit_card":
             save_debit_link(db, household, setting)
             return setting
@@ -164,6 +195,14 @@ def save_setting(setting: AssetSetting, db: Database, user=Depends(write_user)):
             LIMIT 1
         """, (household, setting.name, household, setting.name)).fetchone():
             raise HTTPException(409, "체크카드와 연결된 자산은 은행 계좌 종류를 유지해야 합니다.")
+        if setting.kind != "bank" and db.execute("""
+            SELECT 1 FROM contribution_receipts
+            WHERE household_id=:household AND shared_account=:account AND cancelled=0
+            UNION ALL
+            SELECT 1 FROM personal_contributions p JOIN contribution_receipts r ON r.id=p.receipt_id
+            WHERE p.household_id=:household AND p.personal_account=:account AND r.cancelled=0 LIMIT 1
+        """, {"household": household, "account": setting.name}).fetchone():
+            raise HTTPException(409, "분담금이 기록된 계좌는 은행 종류를 유지해야 합니다.")
         db.execute("""
             INSERT INTO asset_settings(household_id,name,kind,opening_balance_krw)
             VALUES(?,?,?,?)

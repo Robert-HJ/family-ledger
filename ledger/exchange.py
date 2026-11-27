@@ -3,6 +3,7 @@ import csv
 from dataclasses import asdict
 from datetime import date
 from hashlib import sha256
+from heapq import merge
 from io import BytesIO, StringIO
 import json
 import re
@@ -17,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 from starlette.concurrency import run_in_threadpool
 
 from .auth import current_user, write_user
+from .contributions import PRIVATE_RECORD, SHARED_RECORD
 from .monthly import Entry, monthly_totals
 from .storage import PUBLIC_ENTRY, EntryFields, connection, entry_request_hash, insert_entry
 
@@ -376,15 +378,28 @@ def export_rows(db, user):
         """,
         (user['household_id'],),
     )
-    for row in rows:
-        base = [KIND_LABELS[row[field]] if field == 'kind' else row[field] for field in LABELS]
-        values = base + [row[field] for field in detail_labels]
+    personal = user["ledger_scope"] == "personal"
+    contributions = db.execute(
+        (PRIVATE_RECORD if personal else SHARED_RECORD) + " AND r.cancelled=0 ORDER BY r.transaction_date,1",
+        (user["household_id"],),
+    )
+    for row in merge(rows, contributions, key=lambda item: (item["transaction_date"], item["id"])):
+        if "kind" in row.keys():
+            base = [KIND_LABELS[row[field]] if field == 'kind' else row[field] for field in LABELS]
+            values = base + [row[field] for field in detail_labels]
+        else:
+            account = row["personal_account"] if personal else row["shared_account"]
+            counter = row["shared_account"] if personal else ""
+            values = [row["transaction_date"], "공동 분담금", account, counter, "", row["amount_krw"], "",
+                      "", "", "", "", row["id"], ""]
         yield [UNSUPPORTED_EXCEL_TEXT.sub("�", value) if isinstance(value, str) else value for value in values]
 
 
 @router.get('/export.{fmt}')
-def export(fmt: str, user=Depends(current_user), db=Depends(connection)):
-    rows = export_rows(db,user)
+def export(fmt: str, request: Request, db=Depends(connection)):
+    # Entries and the contribution receipts must describe the same committed ledger.
+    db.execute("BEGIN")
+    rows = export_rows(db, current_user(request, db))
     if fmt == 'csv':
         target = StringIO(newline='')
         writer = csv.writer(target, quoting=csv.QUOTE_NONNUMERIC)
