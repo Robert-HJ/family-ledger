@@ -87,7 +87,12 @@ final class LedgerAPI {
     private func decode<T: Decodable>(_ payload: Data) throws -> T { try LedgerJSON.decoder.decode(T.self, from: payload) }
     func me() async throws -> LedgerUser { try decode(await data("me")) }
     func login(email: String, password: String) async throws -> LedgerUser {
-        try decode(await data("auth/login", method: "POST", body: LedgerJSON.encoder.encode(["email": email, "password": password])))
+        let body = try LedgerJSON.encoder.encode(["email": email, "password": password])
+        let payload = try await data("auth/login", method: "POST", body: body)
+        guard let profile: LedgerUser = try? decode(payload), isUsableAuthProfile(profile, email: email) else {
+            throw LedgerMessage("로그인 응답을 확인하지 못했습니다. 다시 시도해 주세요.")
+        }
+        return profile
     }
     func register(email: String, password: String, name: String, household: String, invite: String) async throws -> LedgerUser {
         let selection: SignupHousehold = invite.isEmpty ? .create(name: household) : .join(invite: invite)
@@ -117,15 +122,28 @@ final class LedgerAPI {
         } catch {
             throw SignupFailure.outcomeUnknown
         }
-        let expectedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
-        let requiredFields = [profile.id, profile.householdId, profile.name, profile.householdName]
-        guard profile.role == expectedRole, profile.email.utf8.elementsEqual(expectedEmail.utf8),
-              requiredFields.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+        guard profile.role == expectedRole, isUsableAuthProfile(profile, email: email) else {
             throw SignupFailure.outcomeUnknown
         }
         return profile
     }
+
+    private func isUsableAuthProfile(_ profile: LedgerUser, email: String) -> Bool {
+        let requiredFields = [profile.id, profile.householdId, profile.name, profile.householdName]
+        guard ["owner", "member"].contains(profile.role),
+              requiredFields.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            return false
+        }
+        // The server uses Unicode case folding, including multi-character folds such as ß → ss.
+        let submitted = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !submitted.isEmpty else { return false }
+        let literal = NSRegularExpression.escapedPattern(for: submitted)
+        guard let identity = try? NSRegularExpression(pattern: "\\A\(literal)\\z", options: .caseInsensitive) else {
+            return false
+        }
+        return identity.firstMatch(in: profile.email, range: NSRange(profile.email.startIndex..., in: profile.email)) != nil
+    }
+
     func logout() async throws { _ = try await data("auth/logout", method: "POST") }
 
     func leaveHousehold(password: String) async throws -> HouseholdDeparture {

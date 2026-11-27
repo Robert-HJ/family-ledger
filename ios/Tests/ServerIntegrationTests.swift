@@ -10,7 +10,7 @@ final class ServerIntegrationTests: XCTestCase {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)
         let member = LedgerAPI(address: address, configuration: .ephemeral)
-        let email = "Straße-\(UUID().uuidString)@example.test"
+        let email = "Straße-ꭰ-\(UUID().uuidString)@example.test"
         let password = "test-only-password"
         let ownerProfile = try await owner.register(email: "owner-\(email)", password: password, name: "작성자",
                                                     household: .create(name: "공유 장부"))

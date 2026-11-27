@@ -110,9 +110,33 @@ final class CoreTests: XCTestCase {
             } catch SignupFailure.outcomeUnknown {}
         }
 
-        let profile = try await client.register(email: "Straße@EXAMPLE.TEST", password: "test-password",
-                                                name: "구성원", household: .join(invite: "test-invite"))
-        XCTAssertEqual(profile.email, "strasse@example.test")
+        // The expected forms are produced by Python str.casefold(), as on the API.
+        for (input, normalized) in [("Straße@EXAMPLE.TEST", "strasse@example.test"),
+                                    ("ꭰ@EXAMPLE.TEST", "Ꭰ@example.test"),
+                                    ("ᲀ@EXAMPLE.TEST", "в@example.test"),
+                                    ("ΟΣ@EXAMPLE.TEST", "οσ@example.test"),
+                                    ("İ@EXAMPLE.TEST", "i\u{0307}@example.test")] {
+            let profile = try await client.register(email: input, password: "test-password",
+                                                    name: "구성원", household: .join(invite: "test-invite"))
+            XCTAssertEqual(profile.email, normalized)
+        }
+    }
+
+    func testLoginRequiresAUsableProfileForTheSubmittedAccount() async throws {
+        let address = try ServerAddress("https://ledger.example.test")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SignupResponse.self]
+        let client = LedgerAPI(address: address, configuration: configuration)
+
+        for email in ["wrong-email@example.test", "missing-household@example.test", "invalid-role@example.test",
+                      "ı@example.test", "café@example.test", "a+b@example.test"] {
+            do {
+                _ = try await client.login(email: email, password: "test-password")
+                XCTFail("An unusable login profile was accepted (\(email)).")
+            } catch is LedgerMessage {}
+        }
+        let profile = try await client.login(email: "ꭰ@EXAMPLE.TEST", password: "test-password")
+        XCTAssertEqual(profile.email, "Ꭰ@example.test")
     }
 
     func testKoreanDateAndYearBoundary() throws {
@@ -474,7 +498,8 @@ private final class SignupResponse: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let url = request.url, url.path == "/api/auth/register", request.httpMethod == "POST",
+        guard let url = request.url, ["/api/auth/register", "/api/auth/login"].contains(url.path),
+              request.httpMethod == "POST",
               let body = request.httpBody,
               let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: String],
               let email = fields["email"] else {
@@ -497,15 +522,26 @@ private final class SignupResponse: URLProtocol {
             status = 201
             payload = Data("{}".utf8)
         default:
-            status = 201
+            status = url.path == "/api/auth/login" ? 200 : 201
+            let fixtureEmails = [
+                "wrong-email@example.test": "different@example.test",
+                "Straße@EXAMPLE.TEST": "strasse@example.test",
+                "ꭰ@EXAMPLE.TEST": "Ꭰ@example.test",
+                "ᲀ@EXAMPLE.TEST": "в@example.test",
+                "ΟΣ@EXAMPLE.TEST": "οσ@example.test",
+                "İ@EXAMPLE.TEST": "i\u{0307}@example.test",
+                "ı@example.test": "i@example.test",
+                "café@example.test": "cafe\u{0301}@example.test",
+                "a+b@example.test": "aaab@example.test",
+            ]
+            let fixtureRoles = ["wrong-role@example.test": "owner", "invalid-role@example.test": "invalid"]
             let profile = [
                 "id": email == "missing-user@example.test" ? "" : "account",
                 "name": email == "blank-name@example.test" ? " " : "구성원",
-                "email": email == "wrong-email@example.test" ? "different@example.test" :
-                    (email == "Straße@EXAMPLE.TEST" ? "strasse@example.test" : email),
+                "email": fixtureEmails[email] ?? email,
                 "household_id": email == "missing-household@example.test" ? "" : "home",
                 "household_name": email == "blank-household@example.test" ? " " : "가상 장부",
-                "role": email == "wrong-role@example.test" ? "owner" : "member",
+                "role": fixtureRoles[email] ?? "member",
             ]
             guard let encoded = try? JSONSerialization.data(withJSONObject: profile) else { return }
             payload = encoded
