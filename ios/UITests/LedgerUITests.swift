@@ -57,6 +57,28 @@ final class LedgerUITests: XCTestCase {
         waitForValue("3,000원", on: dayExpense)
         waitForValue("0원", on: dayTransfers)
 
+        let selectedDate = String(firstDay.identifier.dropFirst("ledger.calendar.".count))
+        let peerRow = app.buttons["ledger.entry.detail"]
+        tap(peerRow, using: app)
+        XCTAssertTrue(app.navigationBars["거래 보기"].waitForExistence(timeout: 5))
+        waitForValue("−3,000원", on: detailField("금액", in: app))
+        waitForValue(selectedDate, on: detailField("날짜", in: app))
+        let recordedAt = detailField("기록 시각", in: app)
+        XCTAssertTrue(recordedAt.waitForExistence(timeout: 5))
+        XCTAssertNotNil((recordedAt.value as? String)?.range(
+            of: #"^\d{4}\. \d{1,2}\. \d{1,2}\. \d{2}:\d{2}:\d{2}$"#, options: .regularExpression))
+        waitForValue("Fixture Family Member", on: detailField("작성자", in: app))
+        waitForValue("Fixture Owner", on: detailField("결제자", in: app))
+        waitForValue("Fixture Card", on: detailField("결제수단·자산", in: app))
+        waitForValue("식비", on: detailField("분류", in: app))
+        waitForValue("Fixture Family Grocery", on: detailField("거래처", in: app))
+        waitForValue("Fixture Grocery Memo", on: detailField("메모", in: app))
+        waitForValue("#weekly", on: detailField("태그", in: app))
+        XCTAssertFalse(app.buttons["entry.save"].exists)
+        XCTAssertFalse(app.buttons["이 거래 삭제"].exists)
+        XCTAssertFalse(app.textFields["entry.amount"].exists)
+        tap(app.buttons["닫기"], using: app)
+
         tap(app.buttons["ledger.add-entry"], using: app)
         enter("5500", in: app.textFields["entry.amount"], using: app)
         let done = app.buttons["entry.amount.done"]
@@ -74,6 +96,15 @@ final class LedgerUITests: XCTestCase {
         waitForValue("2건, 수입 0원, 순지출 8,500원, 이체 0원", on: firstDay)
         waitForValue("8,500원", on: dayExpense)
         assertText("Fixture UI Cash", in: app)
+
+        let ownRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture UI Cash")).firstMatch
+        tap(ownRow, using: app)
+        XCTAssertTrue(app.navigationBars["거래 수정"].waitForExistence(timeout: 5))
+        let ownAmount = app.textFields["entry.amount"]
+        waitForValue("5500", on: ownAmount)
+        XCTAssertTrue(ownAmount.isEnabled)
+        XCTAssertTrue(app.buttons["entry.save"].isEnabled)
+        tap(app.buttons["닫기"], using: app)
 
         app.terminate()
         app.launch()
@@ -116,6 +147,7 @@ final class LedgerUITests: XCTestCase {
         tap(calendarButton, using: app)
         tap(firstDay, using: app)
         tap(app.buttons["거래 옵션 Fixture Family Grocery"], using: app)
+        XCTAssertTrue(app.buttons["부분 환불 입력"].waitForExistence(timeout: 5))
         tap(app.buttons["ledger.favorite.from-entry"], using: app)
         waitForValue("Fixture Family Grocery", on: app.textFields["favorite.name"])
         tap(app.buttons["favorite.save"], using: app)
@@ -160,6 +192,16 @@ final class LedgerUITests: XCTestCase {
         assertText("장부에 1건 저장했어요", in: app)
         tap(app.buttons["닫기"], using: app)
         waitForValue("39,001원", on: netExpense)
+    }
+
+    @MainActor
+    private func detailField(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        for _ in 0..<3 {
+            if field.waitForExistence(timeout: 2) { return field }
+            scrollDown(in: app)
+        }
+        return field
     }
 
     @MainActor
