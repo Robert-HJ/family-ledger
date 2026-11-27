@@ -89,8 +89,8 @@ def verify_full_month_totals(base, page):
     date.press("Enter")
     expect(date).to_be_focused()
     expect(date).to_have_attribute("aria-pressed", "true")
-    expect(date.locator(".income")).to_have_text(income.removesuffix("원"))
-    expect(date.locator(".expense")).to_have_text(expense.removesuffix("원"))
+    expect(date.locator(".income")).to_have_text("+" + income.removesuffix("원"), use_inner_text=True)
+    expect(date.locator(".expense")).to_have_text("-" + expense.removesuffix("원"), use_inner_text=True)
     expect(rows).to_have_count(6)
     expect(page.locator("#transfer-total")).to_have_text(transfers)
 
@@ -142,7 +142,9 @@ def verify_superseded_month(observer):
     observer.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     expect(month).to_have_value("2025-02")
     expect(observer.locator("#out-total")).to_have_text("15,000원")
-    expect(observer.locator("#ledger-day-2025-02-17")).to_contain_text("15,000")
+    date = observer.locator("#ledger-day-2025-02-17")
+    expect(date).to_have_accessible_name("2월 17일 (월), 거래 2건, 순지출 15,000원")
+    expect(date.locator(".expense")).to_have_text("-1.5만", use_inner_text=True)
 
     month.fill("2025-04")
     for figure in ("#out-total", "#in-total", "#transfer-total"):

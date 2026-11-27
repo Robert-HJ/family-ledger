@@ -98,6 +98,7 @@ def verify_imported_months(base, owner, observer, native):
             purchases = [row for row in displayed["transactions"] if row["memo"] == "예시마트"]
             assert [row["amount"] for row in purchases] == [18500, 18500]
             day = "2026-11-05"
+            day_label = "11월 5일 (목)"
             expected_amount, expected_count = 37000, 2
             assert displayed["days"]["2026-11-28"] == dict(count=1, income=0, expense=0, transfers=50000)
             observer.locator("#ledger-day-2026-11-28").click()
@@ -105,10 +106,15 @@ def verify_imported_months(base, owner, observer, native):
             expect(observer.locator("#entry-list .card_payment .entry-value")).to_have_text("50,000원")
         else:
             day = "2026-12-02"
+            day_label = "12월 2일 (수)"
             expected_amount, expected_count = -10000, 1
         assert displayed["days"][day] == dict(count=expected_count, income=0, expense=expected_amount, transfers=0)
         day_button = observer.locator("#ledger-day-" + day)
-        expect(day_button.locator(".expense")).to_have_text(f"{expected_amount:,}")
+        expect(day_button).to_have_accessible_name(
+            f"{day_label}, 거래 {expected_count}건, 순지출 {expected_amount:,}원"
+        )
+        kind = "expense" if expected_amount > 0 else "refund"
+        expect(day_button.locator(f".{kind}")).to_have_text(f"{-expected_amount:+,}", use_inner_text=True)
         day_button.click()
         expect(observer.locator("#entry-list .entry-row")).to_have_count(expected_count)
         observer.get_by_role("button", name="일별", exact=True).click()
