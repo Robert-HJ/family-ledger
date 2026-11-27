@@ -388,6 +388,17 @@
     "evidence": "b04600c API, 77da72d iPhone, b6df709 웹, 16b19ee 교차 기기 시나리오. 가상 장보기 35,000원을 Swift에서 30,000원으로 정정한 뒤 예전 웹 메모 요청 412, 초안 유지, 세 번째 가족이 본 교통비 포함 35,000원을 확인했다. 기기 간 날짜 이동·삭제·조회 실패, 업데이트 전 브라우저의 428과 새로고침, 권한 해제 직후 대기 중인 쓰기 거절 및 이전 엑셀 이력 되돌리기를 독립 검토했다. docs/verification/16b19ee.json"
   },
   {
+    "id": "monthly_display_snapshot",
+    "title": "가족이 동시에 기록해도 월 합계와 화면의 거래 일치",
+    "state": "active",
+    "needs": [
+      "daily",
+      "month_end_ios"
+    ],
+    "acceptance": "조회 도중 35,000원 장보기를 30,000원으로 정정해도 월 목록과 합계가 같은 시점의 금액으로 표시된다. 웹·iPhone에서 환불은 순지출 차감, 이체·카드 납부는 이체로 집계하며 부분 검색으로 월 전체 합계가 달라지지 않는다. 원 단위 합계는 허용 거래 범위 내 여러 건을 더해도 정확하다.",
+    "checkpoint": "712875b의 실제 Chromium에서 35,000원 행과 30,000원 합계가 한 화면에 섞였다. web/app.js loadMonth와 ios/App/LedgerHomeView.swift refresh가 각각 거래와 합계를 따로 조회한다. 기존 월별 거래 목록 한 번을 사용하도록 맞추고 독립 대사한다."
+  },
+  {
     "id": "release",
     "title": "운영 웹·아이폰 결과와 근거 최종 인계",
     "state": "ready",
