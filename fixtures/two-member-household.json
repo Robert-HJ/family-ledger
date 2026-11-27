@@ -13,6 +13,10 @@
     {"day": 12, "amount_krw": 55000, "memo": "인터넷 요금", "category": "주거·공과금", "author": "owner"},
     {"day": 18, "amount_krw": 34000, "memo": "주말 외식", "category": "식비", "author": "member"}
   ],
+  "shared_funding_example": {
+    "personal_account": {"name": "혁준 생활 통장", "kind": "bank", "opening_balance_krw": 500000},
+    "shared_account": {"name": "공동 생활비 통장", "kind": "bank", "opening_balance_krw": 0}
+  },
   "month_close_example": {
     "card_name": "생활비 카드",
     "monthly_budget_krw": 220000,

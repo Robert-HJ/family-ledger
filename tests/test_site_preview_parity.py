@@ -13,6 +13,7 @@ PREVIEW_FOOTER = (
     '<footer style="max-width:72rem;margin:1.5rem auto;padding:0 1rem 1rem;'
     'color:var(--muted,#605b57);font-size:.875rem">체험 장부는 이 브라우저에 저장됩니다. · '
     '<a href="/?example=month-close&amp;scope=shared#month-close">월말 점검 예시</a> · '
+    '<a href="/features/">기능 목록</a> · '
     '<a href="/product-review/">제품 기획 리뷰</a> · '
     '<a href="/?example=previous" id="example-history">이전 체험 장부</a></footer>'
 )
