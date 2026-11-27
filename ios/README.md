@@ -34,7 +34,15 @@ xcodebuild -project ios/HouseholdLedger.xcodeproj -scheme HouseholdLedger \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-Core 통합 테스트는 가상의 계정과 거래를 저장합니다. 먼저 새 터미널에서 임시 데이터베이스로 서버를 시작합니다.
+Core 통합 테스트는 가상의 계정과 거래를 저장합니다. Python 서버 의존성과 Swift가 설치되어 있으면 저장소 루트에서 아래 명령으로 전체 Swift 패키지와 실제 로컬 API를 함께 검사할 수 있습니다. 명령이 빈 포트를 고르고 임시 장부와 빌드 경로를 사용합니다.
+
+```sh
+python3 tools/verify_swift.py
+```
+
+같은 검사를 후보 JSON에 남기려면 `python3 tools/verify_candidate.py --swift --report .local/candidate-verification.json`을 실행합니다. 별도 도구 경로는 `SWIFT` 또는 `SWIFTC`로 지정할 수 있습니다.
+
+시뮬레이터에서 임시 테스트 서버에 직접 연결하려면 새 터미널에서 실행합니다.
 
 ```sh
 test_db_dir="$(mktemp -d)"
@@ -42,7 +50,7 @@ LEDGER_DB="$test_db_dir/ledger.sqlite3" LEDGER_INSECURE_DEV=1 \
   python3 -m uvicorn ledger.server:app --host 127.0.0.1 --port 8000
 ```
 
-다른 터미널의 저장소 루트에서 실행합니다.
+이 서버에 Core 통합 테스트를 연결할 때는 다른 터미널의 저장소 루트에서 실행합니다.
 
 ```sh
 LEDGER_IOS_TEST_ORIGIN=http://127.0.0.1:8000 swift test --package-path ios

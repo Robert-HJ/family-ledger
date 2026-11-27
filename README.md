@@ -32,6 +32,14 @@ python tools/queue.py
 python tools/verify_candidate.py --report .local/candidate-verification.json
 ```
 
-이 명령은 Python 단위 검사, 이전 버전 업그레이드와 복원, 작업 큐, 모든 브라우저 검사를 실행한다. 브라우저 검사에는 웹과 Swift 공통 클라이언트가 각각 입력하는 세 구성원 시나리오가 포함된다. JSON은 Git 커밋, 작업 트리 변경 여부, 검사별 명령과 종료 상태를 실행 중에도 기록한다. 중단된 뒤에는 같은 명령으로 처음부터 검사할 수 있다. 전체 Swift 패키지 검사, Apple SDK·시뮬레이터, 실제 iPhone 설치·업데이트, 운영 배포 근거는 각각 따로 확인한다.
+이 명령은 Python 단위 검사, 이전 버전 업그레이드와 복원, 작업 큐, 모든 브라우저 검사를 실행한다. 브라우저 검사에는 웹과 Swift 공통 클라이언트가 각각 입력하는 세 구성원 시나리오가 포함된다. JSON은 Git 커밋, 작업 트리 변경 여부, 검사별 명령과 종료 상태를 실행 중에도 기록한다. 중단된 뒤에는 같은 명령으로 처음부터 검사할 수 있다.
+
+후보 검증에 전체 Swift 패키지 검사와 임시 로컬 API 통합 검사를 추가하려면 `--swift`를 지정한다.
+
+```sh
+python tools/verify_candidate.py --swift --report .local/candidate-verification.json
+```
+
+`swift`는 `SWIFT`로 지정할 수 있다. `SWIFTC`로 지정한 컴파일러 옆이나 `PATH`에서도 찾는다. Swift 패키지 검사는 JSON의 `swift_package` 항목에 기록된다. Apple SDK·시뮬레이터, 실제 iPhone 설치·업데이트, 운영 배포는 별도로 확인한다.
 
 제품 범위와 판단 근거는 [결정 기록](DECISIONS.md), 검증된 기능과 남은 일은 [진행 기록](STATUS.md), 컨테이너 운영과 가구 데이터 복원 방법은 [운영 문서](docs/operations.md)에 있다.

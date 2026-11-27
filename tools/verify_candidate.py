@@ -64,13 +64,18 @@ def run_command(command):
             raise
 
 
-def run_checks(path, pathspec):
+def run_checks(path, pathspec, include_swift=False):
     revision, initial_status = checkout(pathspec)
     commands = [
         ("unit", ["-m", "unittest", "discover", "-s", "tests", "-v"]),
         ("upgrade", ["tests/upgrade_smoke.py"]),
         ("queue", ["tools/queue.py"]),
     ]
+    not_tested = ["Apple SDK / iPhone simulator", "iPhone installation and update", "production web deployment"]
+    if include_swift:
+        commands.append(("swift_package", ["tools/verify_swift.py"]))
+    else:
+        not_tested.insert(0, "standalone Swift package suite")
     browsers = sorted((ROOT / "tests/browser").glob("*_smoke.py"))
     if not browsers:
         raise ValueError("No tests/browser/*_smoke.py checks were found")
@@ -86,8 +91,7 @@ def run_checks(path, pathspec):
         "status": "running",
         "started_at": now(),
         "checks": checks,
-        "not_tested": ["standalone Swift package suite", "Apple SDK / iPhone simulator", "iPhone installation and update",
-                       "production web deployment"],
+        "not_tested": not_tested,
     }
     publish(path, report)
     status = "passed"
@@ -128,7 +132,9 @@ def run_checks(path, pathspec):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", required=True, type=Path, help="JSON report destination")
-    path = parser.parse_args().report.resolve()
+    parser.add_argument("--swift", action="store_true", help="run the full Swift package with a disposable local API")
+    args = parser.parse_args()
+    path = args.report.resolve()
     pathspec = []
     if path.is_relative_to(ROOT):
         relative = path.relative_to(ROOT).as_posix()
@@ -138,7 +144,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, stop)
-    return run_checks(path, pathspec)
+    return run_checks(path, pathspec, include_swift=args.swift)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import signal
 import subprocess
@@ -49,6 +50,7 @@ class CandidateVerificationTests(unittest.TestCase):
         self.assertEqual(report["revision"], revision)
         self.assertFalse(report["dirty"])
         self.assertEqual(report["status"], "failed")
+        self.assertIn("standalone Swift package suite", report["not_tested"])
         self.assertEqual([(item["name"], item["status"], item["exit_code"]) for item in report["checks"]], [
             ("unit", "passed", 0), ("upgrade", "failed", 7), ("queue", "passed", 0),
             ("browser/sample_smoke.py", "passed", 0),
@@ -90,3 +92,20 @@ class CandidateVerificationTests(unittest.TestCase):
         self.assertEqual(report["status"], "checkout_changed")
         self.assertFalse(report["dirty"])
         self.assertTrue(report["final_dirty"])
+
+    def test_swift_option_records_missing_toolchain_as_a_failed_check(self):
+        source = Path(__file__).resolve().parents[1] / "tools" / "verify_swift.py"
+        shutil.copyfile(source, self.root / "tools" / source.name)
+        self.commit()
+        result = subprocess.run(
+            self.command() + ["--swift"], cwd=self.root, capture_output=True, text=True,
+            env={**os.environ, "SWIFT": str(self.root / "missing-swift")},
+        )
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Swift executable", result.stderr)
+        self.assertEqual(report["status"], "failed")
+        swift = next(check for check in report["checks"] if check["name"] == "swift_package")
+        self.assertEqual((swift["status"], swift["exit_code"]), ("failed", 127))
+        self.assertNotIn("standalone Swift package suite", report["not_tested"])
+        self.assertIn("Apple SDK / iPhone simulator", report["not_tested"])
