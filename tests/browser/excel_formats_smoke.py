@@ -57,7 +57,7 @@ def open_statement(page):
         "name": "LOCAL_ONLY_FILENAME.xlsx", "mimeType": XLSX_MIME, "buffer": statement(),
     })
     page.get_by_role("button", name="미리보기", exact=True).click()
-    page.get_by_label("시트", exact=True).select_option("LOCAL_ONLY_STATEMENT")
+    page.get_by_role("combobox", name="시트", exact=True).select_option("LOCAL_ONLY_STATEMENT")
     expect(page.locator("#preview-totals")).to_contain_text("종류")
 
 
