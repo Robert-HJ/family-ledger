@@ -58,6 +58,63 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(storage.cookies(for: address.url)?.map(\.name), ["other_cookie"])
     }
 
+    func testBlankInviteCannotFallBackToCreatingAHousehold() async throws {
+        let address = try ServerAddress("https://ledger.example.test")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SignupResponse.self]
+        let client = LedgerAPI(address: address, configuration: configuration)
+        do {
+            _ = try await client.register(email: "committed@example.test", password: "test-password", name: "구성원",
+                                          household: "가상 장부", invite: " \t\n ")
+            XCTFail("A blank invitation reached the registration endpoint.")
+        } catch let failure as LedgerMessage {
+            XCTAssertEqual(failure.message, "초대 코드를 입력하세요.")
+        }
+    }
+
+    func testSignupKeepsDefinitiveRejectionSeparateFromUnknownOutcome() async throws {
+        let address = try ServerAddress("https://ledger.example.test")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SignupResponse.self]
+        let client = LedgerAPI(address: address, configuration: configuration)
+        do {
+            _ = try await client.register(email: "rejected@example.test", password: "test-password", name: "구성원",
+                                          household: "", invite: "test-invite")
+            XCTFail("A rejected invitation was accepted.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 422)
+            XCTAssertEqual(failure.message, "초대 코드를 확인하세요.")
+        }
+
+        for scenario in ["dropped", "unavailable", "invalid"] {
+            do {
+                _ = try await client.register(email: "\(scenario)@example.test", password: "test-password",
+                                              name: "구성원", household: "", invite: "test-invite")
+                XCTFail("An unconfirmed registration returned a user (\(scenario)).")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, "가입 결과를 확인하지 못했습니다.", scenario)
+            }
+        }
+    }
+
+    func testSignupAcceptsOnlyAUsableProfileForTheSubmittedAccountAndHouseholdChoice() async throws {
+        let address = try ServerAddress("https://ledger.example.test")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SignupResponse.self]
+        let client = LedgerAPI(address: address, configuration: configuration)
+        for scenario in ["missing-user", "missing-household", "blank-household", "blank-name", "wrong-role", "wrong-email"] {
+            do {
+                _ = try await client.register(email: "\(scenario)@example.test", password: "test-password",
+                                              name: "구성원", household: .join(invite: "test-invite"))
+                XCTFail("An unusable registration profile was accepted (\(scenario)).")
+            } catch SignupFailure.outcomeUnknown {}
+        }
+
+        let profile = try await client.register(email: "Straße@EXAMPLE.TEST", password: "test-password",
+                                                name: "구성원", household: .join(invite: "test-invite"))
+        XCTAssertEqual(profile.email, "strasse@example.test")
+    }
+
     func testKoreanDateAndYearBoundary() throws {
         let utc = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-30T16:00:00Z"))
         XCTAssertEqual(LedgerCalendar.day(utc), "2026-12-01")
@@ -409,5 +466,55 @@ private final class DroppedDepartureResponse: URLProtocol {
     override func startLoading() {
         client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
     }
+    override func stopLoading() {}
+}
+
+private final class SignupResponse: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, url.path == "/api/auth/register", request.httpMethod == "POST",
+              let body = request.httpBody,
+              let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: String],
+              let email = fields["email"] else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let status: Int
+        let payload: Data
+        switch email {
+        case "rejected@example.test":
+            status = 422
+            payload = Data(#"{"detail":"초대 코드를 확인하세요."}"#.utf8)
+        case "dropped@example.test":
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        case "unavailable@example.test":
+            status = 503
+            payload = Data(#"{"detail":"Service unavailable"}"#.utf8)
+        case "invalid@example.test":
+            status = 201
+            payload = Data("{}".utf8)
+        default:
+            status = 201
+            let profile = [
+                "id": email == "missing-user@example.test" ? "" : "account",
+                "name": email == "blank-name@example.test" ? " " : "구성원",
+                "email": email == "wrong-email@example.test" ? "different@example.test" :
+                    (email == "Straße@EXAMPLE.TEST" ? "strasse@example.test" : email),
+                "household_id": email == "missing-household@example.test" ? "" : "home",
+                "household_name": email == "blank-household@example.test" ? " " : "가상 장부",
+                "role": email == "wrong-role@example.test" ? "owner" : "member",
+            ]
+            guard let encoded = try? JSONSerialization.data(withJSONObject: profile) else { return }
+            payload = encoded
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: payload)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
     override func stopLoading() {}
 }

@@ -14,6 +14,17 @@ enum HouseholdDeparture: Equatable {
     case requiresSignIn
 }
 
+enum SignupHousehold {
+    case create(name: String)
+    case join(invite: String)
+}
+
+enum SignupFailure: LocalizedError {
+    case outcomeUnknown
+
+    var errorDescription: String? { "가입 결과를 확인하지 못했습니다." }
+}
+
 private final class RedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -79,10 +90,41 @@ final class LedgerAPI {
         try decode(await data("auth/login", method: "POST", body: LedgerJSON.encoder.encode(["email": email, "password": password])))
     }
     func register(email: String, password: String, name: String, household: String, invite: String) async throws -> LedgerUser {
+        let selection: SignupHousehold = invite.isEmpty ? .create(name: household) : .join(invite: invite)
+        return try await register(email: email, password: password, name: name, household: selection)
+    }
+    func register(email: String, password: String, name: String, household: SignupHousehold) async throws -> LedgerUser {
         var body = ["name": name, "email": email, "password": password]
-        if !invite.isEmpty { body["invite_code"] = invite }
-        else { body["household_name"] = household }
-        return try decode(await data("auth/register", method: "POST", body: LedgerJSON.encoder.encode(body)))
+        let expectedRole: String
+        switch household {
+        case .create(let name):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { throw LedgerMessage("가구 이름을 입력하세요.") }
+            body["household_name"] = trimmed
+            expectedRole = "owner"
+        case .join(let invite):
+            let trimmed = invite.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { throw LedgerMessage("초대 코드를 입력하세요.") }
+            body["invite_code"] = trimmed
+            expectedRole = "member"
+        }
+        let payload = try LedgerJSON.encoder.encode(body)
+        let profile: LedgerUser
+        do {
+            profile = try decode(await data("auth/register", method: "POST", body: payload))
+        } catch let failure as HTTPFailure where (400..<500).contains(failure.status) {
+            throw failure
+        } catch {
+            throw SignupFailure.outcomeUnknown
+        }
+        let expectedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+        let requiredFields = [profile.id, profile.householdId, profile.name, profile.householdName]
+        guard profile.role == expectedRole, profile.email.utf8.elementsEqual(expectedEmail.utf8),
+              requiredFields.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw SignupFailure.outcomeUnknown
+        }
+        return profile
     }
     func logout() async throws { _ = try await data("auth/logout", method: "POST") }
 

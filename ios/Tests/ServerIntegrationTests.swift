@@ -6,6 +6,39 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    func testNativeSignupRejectsBlankJoinAndKeepsTheAccountInTheInvitedHousehold() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let member = LedgerAPI(address: address, configuration: .ephemeral)
+        let email = "Straße-\(UUID().uuidString)@example.test"
+        let password = "test-only-password"
+        let ownerProfile = try await owner.register(email: "owner-\(email)", password: password, name: "작성자",
+                                                    household: .create(name: "공유 장부"))
+        let invite = try await owner.invite()
+
+        do {
+            _ = try await member.register(email: email, password: password, name: "가족",
+                                          household: .join(invite: " \t\n "))
+            XCTFail("A blank invitation was accepted.")
+        } catch is LedgerMessage {}
+        do {
+            _ = try await member.login(email: email, password: password)
+            XCTFail("A blank invitation created an account.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 401)
+        }
+
+        let createdMember = try await member.register(email: email, password: password, name: "가족",
+                                                       household: .join(invite: "  \(invite)  "))
+        try await member.logout()
+        let profile = try await member.login(email: email, password: password)
+        XCTAssertEqual(profile.id, createdMember.id)
+        XCTAssertEqual(profile.householdId, ownerProfile.householdId)
+        XCTAssertEqual(profile.role, "member")
+        let membersAfterLogin = try await owner.members()
+        XCTAssertEqual(Set(membersAfterLogin.map(\.id)), [ownerProfile.id, profile.id])
+    }
+
     func testNativeScheduleReplaysOnlyTheOriginalConfirmedBatch() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)

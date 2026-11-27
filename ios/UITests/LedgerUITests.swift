@@ -2,6 +2,31 @@ import XCTest
 
 final class LedgerUITests: XCTestCase {
     @MainActor
+    func testWhitespaceInviteCannotSubmitSignup() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ledger.server", "http://127.0.0.1:8194"]
+        app.launch()
+
+        tap(app.segmentedControls.buttons["가입"], using: app)
+        enter("Invite test", in: app.textFields["signin.name"], using: app)
+        enter("invite@ledger-ui.example", in: app.textFields["signin.email"], using: app)
+        enter("fixture-ui-password", in: app.secureTextFields["signin.password"], using: app)
+        let choice = app.descendants(matching: .any).matching(identifier: "signin.household-choice").firstMatch
+        tap(choice, using: app)
+        tap(app.buttons["초대받은 가구 참여"], using: app)
+
+        let invite = app.textFields["signin.invite"]
+        enter("   ", in: invite, using: app)
+        let submit = app.buttons["signin.submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+
+        invite.typeText("fixture-invite")
+        XCTAssertTrue(submit.isEnabled)
+    }
+
+    @MainActor
     func testFamilyExpenseInCalendarAndAfterRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()

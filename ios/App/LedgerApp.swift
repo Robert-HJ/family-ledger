@@ -161,9 +161,11 @@ struct InlineIssue: View {
 }
 
 struct SignInView: View {
+    private enum Mode { case login, signup }
+
     @EnvironmentObject private var store: LedgerStore
     @State private var server = ""
-    @State private var mode = 0
+    @State private var mode = Mode.login
     @State private var joining = false
     @State private var email = ""
     @State private var password = ""
@@ -172,6 +174,20 @@ struct SignInView: View {
     @State private var invite = ""
     @State private var busy = false
     @State private var issue: String?
+    @State private var signupRecoveryEmail: String?
+
+    private var submittedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var signupHousehold: SignupHousehold? {
+        let value = (joining ? invite : household).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        return joining ? .join(invite: value) : .create(name: value)
+    }
+    private var canSubmit: Bool {
+        guard !submittedEmail.isEmpty, !password.isEmpty else { return false }
+        if mode == .login { return true }
+        return signupRecoveryEmail == nil && signupHousehold != nil &&
+            !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         Form {
@@ -183,48 +199,56 @@ struct SignInView: View {
             if let client = store.client {
                 Section {
                     Picker("계정", selection: $mode) {
-                        Text("로그인").tag(0)
-                        Text("가입").tag(1)
-                    }.pickerStyle(.segmented)
-                    if mode == 1 {
-                        TextField("이름", text: $name).textContentType(.name)
+                        Text("로그인").tag(Mode.login)
+                        Text("가입").tag(Mode.signup)
                     }
-                    TextField("이메일", text: $email).keyboardType(.emailAddress)
-                        .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .accessibilityIdentifier("signin.email")
-                    SecureField("비밀번호", text: $password)
-                        .textContentType(mode == 1 ? .newPassword : .password)
-                        .accessibilityIdentifier("signin.password")
-                    if mode == 1 {
-                        Picker("가구", selection: $joining) {
-                            Text("새 가구 만들기").tag(false)
-                            Text("초대받은 가구 참여").tag(true)
+                    .pickerStyle(.segmented)
+                    .disabled(signupRecoveryEmail != nil)
+                    .onChange(of: mode) { _ in issue = nil }
+                    if mode == .signup, let recoveryEmail = signupRecoveryEmail {
+                        InlineIssue(message: "가입 결과를 확인하지 못했습니다. 같은 이메일로 로그인해 확인할 수 있습니다.")
+                        Button("로그인으로 확인") {
+                            email = recoveryEmail
+                            mode = .login
                         }
-                        if joining {
-                            TextField("초대 코드", text: $invite).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        } else { TextField("가구 이름", text: $household) }
-                    }
-                    InlineIssue(message: issue)
-                    Button(mode == 1 ? "가계부 시작" : "로그인") {
-                        run {
-                            let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let user: LedgerUser
-                            if mode == 1 {
-                                user = try await client.register(email: address, password: password, name: name,
-                                    household: joining ? "" : household, invite: joining ? invite.trimmingCharacters(in: .whitespacesAndNewlines) : "")
-                            } else { user = try await client.login(email: address, password: password) }
-                            password = ""
-                            store.signedIn(user)
+                        Button("가입 정보 수정", action: returnToSignup)
+                    } else {
+                        if mode == .signup {
+                            TextField("이름", text: $name).textContentType(.name)
+                                .accessibilityIdentifier("signin.name")
+                        }
+                        TextField("이메일", text: $email).keyboardType(.emailAddress)
+                            .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityIdentifier("signin.email")
+                            .disabled(signupRecoveryEmail != nil)
+                        SecureField("비밀번호", text: $password)
+                            .textContentType(mode == .signup ? .newPassword : .password)
+                            .accessibilityIdentifier("signin.password")
+                        if mode == .signup {
+                            Picker("가구", selection: $joining) {
+                                Text("새 가구 만들기").tag(false)
+                                Text("초대받은 가구 참여").tag(true)
+                            }
+                            .accessibilityIdentifier("signin.household-choice")
+                            if joining {
+                                TextField("초대 코드", text: $invite).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                    .accessibilityIdentifier("signin.invite")
+                            } else { TextField("가구 이름", text: $household) }
+                        }
+                        InlineIssue(message: issue)
+                        Button(mode == .signup ? "가계부 시작" : "로그인") { submit(using: client) }
+                            .accessibilityIdentifier("signin.submit")
+                            .disabled(!canSubmit)
+                        if signupRecoveryEmail != nil {
+                            Button("가입 정보 수정", action: returnToSignup)
                         }
                     }
-                    .accessibilityIdentifier("signin.submit")
-                    .disabled(email.isEmpty || password.isEmpty || (mode == 1 && (name.isEmpty || (joining ? invite.isEmpty : household.isEmpty))))
                 }.disabled(busy)
                 Section {
                     if let recoveryURL = client.address.recoveryURL {
                         Link("계정 복구", destination: recoveryURL).disabled(busy)
                     }
-                    Button("서버 변경") { issue = nil; password = ""; store.forgetServer() }.disabled(busy)
+                    Button("서버 변경") { clearForm(); store.forgetServer() }.disabled(busy)
                 } footer: { Text(client.address.url.absoluteString) }
             } else {
                 Section {
@@ -241,6 +265,46 @@ struct SignInView: View {
         .scrollContentBackground(.hidden).background(Color.ledgerPaper)
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private func submit(using client: LedgerAPI) {
+        guard canSubmit else { return }
+        let address = signupRecoveryEmail ?? submittedEmail
+        run {
+            let profile: LedgerUser
+            if mode == .signup {
+                guard let selection = signupHousehold else { return }
+                do {
+                    profile = try await client.register(email: address, password: password, name: name, household: selection)
+                } catch SignupFailure.outcomeUnknown {
+                    signupRecoveryEmail = address
+                    return
+                }
+            } else {
+                profile = try await client.login(email: address, password: password)
+            }
+            clearForm()
+            store.signedIn(profile)
+        }
+    }
+
+    private func returnToSignup() {
+        signupRecoveryEmail = nil
+        issue = nil
+        mode = .signup
+    }
+
+    private func clearForm() {
+        mode = .login
+        joining = false
+        email = ""
+        password = ""
+        name = ""
+        household = ""
+        invite = ""
+        issue = nil
+        signupRecoveryEmail = nil
+    }
+
     private func run(_ action: @escaping () async throws -> Void) {
         guard !busy else { return }
         busy = true; issue = nil
