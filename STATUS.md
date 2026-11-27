@@ -43,11 +43,12 @@
 
 [일별 장부](docs/previews/mobile.png) · [달력](docs/previews/calendar.png) · [연결 환불](docs/previews/refund.png) · [엑셀 행 선택](docs/previews/local-excel.png)
 
-클라우드 3000번 미리보기를 새 코드로 교체하는 작업이 진행 중이다. 기존 실행에서는 새 웹 파일과 이전 API가 동시에 노출되는 경우를 확인했다. 미리보기 DB는 작업 폴더의 `.local/cloud-preview/sample.sqlite3`에 있으며 Git과 소스 ZIP에서 제외된다. 작업 환경이 재시작돼 미리보기가 내려가면 같은 소유자 전용 환경에서 포트가 비었는지 확인한 뒤 저장소 루트에서 다음 명령으로 복구한다.
+소유자 전용 클라우드 미리보기는 3000번 포트에서 후보 `611c732`를 실행한다. 이전에는 새 화면이 이전 API와 함께 열릴 수 있었다. 현재 제공하는 자바스크립트 파일이 해당 커밋과 바이트 단위로 같고 API가 새 분류 조회를 제공하는지 확인했다. 재시작 전후 합성 장부의 가구·계정 수가 일치했다. 실제 장부는 이 미리보기에 넣지 않는다.
+
+작업 환경 재시작 후에는 기존 `.local/cloud-preview/sample.sqlite3`가 있는 저장소에서 아래 명령을 실행한다. 실행한 커밋과 프로세스 번호는 `.local/cloud-preview/launch.json`에서 확인하고, 실제 응답은 3000번 포트에서 확인한다. 빈 체크아웃에 새 테스트 장부를 만들 때만 `--init-sample`을 추가한다.
 
 ```sh
-LEDGER_DB="$PWD/.local/cloud-preview/sample.sqlite3" LEDGER_INSECURE_DEV=1 \
-  python3 -m uvicorn ledger.server:app --host 0.0.0.0 --port 3000
+python3 tools/preview.py 611c732 --host 0.0.0.0 --port 3000
 ```
 
 ## 이어갈 위치
