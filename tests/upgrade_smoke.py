@@ -100,12 +100,15 @@ def verify(path):
         login(c, MEMBER)
         replay = c.post("/api/entries", json=expense).raise_for_status().json()
         assert replay["id"] == purchase["id"] and replay["payer_id"] == member["id"]
-        assert summary(c, "2026-11") == 50000 and version(live) == 2
+        assert replay["recorded_at"] is None
+        assert summary(c, "2026-11") == 50000 and version(live) == 3
         login(c, OWNER)
         refund = c.post("/api/entries", json={"kind": "refund", "transaction_date": "2026-12-02",
                          "client_id": "new-refund", "amount_krw": 10000, "original_entry_id": purchase["id"]})
         refund.raise_for_status()
         assert refund.json()["author_id"] == owner["id"] and refund.json()["payer_id"] == member["id"]
+        recorded_at = refund.json()["recorded_at"]
+        assert recorded_at.endswith("Z")
         assert summary(c, "2026-12") == -10000
         snapshot("daily", live, path)
         daily, = path.glob("daily-*.sqlite3")
@@ -116,6 +119,7 @@ def verify(path):
         assert summary(c, "2026-11") == 50000 and summary(c, "2026-12") == -10000
         row, = c.get("/api/entries?month=2026-12").raise_for_status().json()
         assert row["original_entry_id"] == purchase["id"] and row["payer_id"] == member["id"]
+        assert row["recorded_at"] == recorded_at
         login(c, OUTSIDER)
         assert summary(c, "2026-11") == summary(c, "2026-12") == 0
     # Try only startup on the upgraded database. The older build should reject it before any writes.
@@ -123,8 +127,8 @@ def verify(path):
         [sys.executable, "-c", "from ledger.server import app; from ledger.storage import initialize; initialize(app)"],
         cwd=old, env={**os.environ, "LEDGER_DB": str(live)}, capture_output=True, text=True,
     )
-    assert attempt.returncode != 0 and "지원하지 않는 데이터베이스 버전: 2" in attempt.stderr
-    assert version(live) == 2
+    assert attempt.returncode != 0 and "지원하지 않는 데이터베이스 버전: 3" in attempt.stderr
+    assert version(live) == 3
     rollback_copy = path / "rollback.db"
     snapshot("restore", rollback_file, rollback_copy)
     with server(old, rollback_copy) as c:

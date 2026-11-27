@@ -6,19 +6,19 @@ import re
 import sqlite3
 import sys
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ledger.schema import check_versioned_tables
+from ledger.schema import HOUSEHOLD_ARCHIVE_ID, SCHEMA_VERSION, check_versioned_tables
 
 
 # Version 0 is the initial, unversioned schema. Extra application tables
 # travel with the whole database, including imports and future settings.
-SUPPORTED_SCHEMA_VERSIONS = {0, 1, 2}
+SUPPORTED_SCHEMA_VERSIONS = range(SCHEMA_VERSION + 1)
 REQUIRED_COLUMNS = {
     "households": {"id", "name"},
     "users": {"id", "household_id", "role", "password_hash"},
@@ -27,6 +27,28 @@ REQUIRED_COLUMNS = {
     "invites": {"digest", "household_id", "expires_at", "accepted_by"},
     "auth_attempts": {"source", "action", "recorded_at"},
 }
+# Explicit row and column scope. In particular, never copy the source schema or
+# SQLite pages, which can retain discarded rows even after they were deleted.
+HOUSEHOLD_TABLES = (
+    ("households", "id,name", "id=?"),
+    ("users", "id,household_id,email,name,role,password_hash", "household_id=?"),
+    ("revoked_members", "user_id,revoked_at",
+     "user_id IN (SELECT id FROM users WHERE household_id=?)"),
+    ("entries", "id,household_id,author_id,client_id,request_hash,transaction_date,kind,"
+     "amount_krw,category,account,counter_account,memo,deleted", "household_id=?"),
+    ("entry_details", "entry_id,payer_id,merchant,tags_json,original_entry_id",
+     "entry_id IN (SELECT id FROM entries WHERE household_id=?)"),
+    ("asset_settings", "household_id,name,kind,opening_balance_krw", "household_id=?"),
+    ("planning_categories", "id,household_id,kind,name,parent_id,path,archived", "household_id=?"),
+    ("planning_category_paths", "household_id,kind,path,category_id", "household_id=?"),
+    ("planning_budgets", "id,household_id,month,category_id,amount_krw", "household_id=?"),
+    ("planning_templates", "id,household_id,author_id,client_id,data,mode,posted_count,removed", "household_id=?"),
+    ("exchange_batches", "id,household_id,user_id,preview_id,selection,added,skipped,undone", "household_id=?"),
+    ("exchange_items", "household_id,source,row_number,batch_id,entry_id,changed", "household_id=?"),
+)
+EPHEMERAL_TABLES = (
+    "sessions", "invites", "invite_rejoin_grants", "recovery_codes", "auth_attempts", "exchange_previews",
+)
 
 
 def check_snapshot(db):
@@ -44,33 +66,25 @@ def check_snapshot(db):
         raise ValueError("데이터베이스 관계 무결성 검사 실패")
 
 
-def copy_ledger(source, destination, *, restore=False):
-    """Copy one committed snapshot atomically, preserving existing files."""
-    source = Path(source).resolve(strict=True)
-    destination = Path(destination).absolute()
+def check_destination(destination):
     if destination.name.endswith(("-wal", "-shm", "-journal")):
         raise ValueError("SQLite 보조 파일 이름을 대상으로 사용할 수 없습니다.")
     for suffix in ("", "-wal", "-shm", "-journal"):
         if os.path.lexists(str(destination) + suffix):
             raise FileExistsError(f"기존 파일을 보존했습니다: {destination}{suffix}")
 
+
+@contextmanager
+def new_snapshot(destination):
+    destination = Path(destination).absolute()
+    check_destination(destination)
     # Work next to the destination so publishing via link is both atomic
     # and no-clobber when another backup or restore starts concurrently.
     with tempfile.TemporaryDirectory(prefix=".ledger-copy-", dir=destination.parent) as stage:
         candidate = Path(stage) / "snapshot.sqlite3"
         candidate.touch(mode=0o600, exist_ok=False)
-        uri = source.as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True)) as src, closing(sqlite3.connect(candidate)) as dst:
-            src.backup(dst, pages=256, sleep=0.05)
-            dst.execute("PRAGMA journal_mode=DELETE")
-            check_snapshot(dst)
-            if restore:
-                # A snapshot may predate a logout or the use of an invite.
-                dst.execute("PRAGMA secure_delete=ON")
-                dst.execute("PRAGMA foreign_keys=ON")
-                with dst:
-                    dst.execute("DELETE FROM sessions")
-                    dst.execute("DELETE FROM invites WHERE accepted_by IS NULL")
+        yield candidate
+        check_destination(destination)
         with candidate.open("rb") as file:
             os.fsync(file.fileno())
         os.link(candidate, destination)
@@ -79,6 +93,103 @@ def copy_ledger(source, destination, *, restore=False):
             os.fsync(directory)
         finally:
             os.close(directory)
+
+
+def open_source(source):
+    source = Path(source).resolve(strict=True)
+    return sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
+
+
+def copy_ledger(source, destination, *, restore=False):
+    """Copy one committed snapshot atomically, preserving existing files."""
+    with closing(open_source(source)) as src, new_snapshot(destination) as candidate:
+        with closing(sqlite3.connect(candidate)) as dst:
+            src.backup(dst, pages=256, sleep=0.05)
+            dst.execute("PRAGMA journal_mode=DELETE")
+            if dst.execute("PRAGMA application_id").fetchone()[0] == HOUSEHOLD_ARCHIVE_ID:
+                raise ValueError("가구 백업 파일은 restore-household 명령으로 복원하세요.")
+            check_snapshot(dst)
+            if restore:
+                # A snapshot may predate a logout or the use of an invite.
+                dst.execute("PRAGMA secure_delete=ON")
+                dst.execute("PRAGMA foreign_keys=ON")
+                with dst:
+                    dst.execute("DELETE FROM sessions")
+                    dst.execute("DELETE FROM invites WHERE accepted_by IS NULL")
+
+
+def check_household_archive(db, household_id):
+    if db.execute("SELECT id FROM households").fetchall() != [(household_id,)]:
+        raise ValueError("백업 파일의 가구가 지정한 가구와 일치하지 않습니다.")
+    for table in EPHEMERAL_TABLES:
+        if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+            raise ValueError(f"가구 백업 파일에 임시 기록이 있습니다 ({table}).")
+    for table, parent, key in (
+        ("exchange_batches", "users", "user_id"),
+        ("planning_budgets", "planning_categories", "category_id"),
+    ):
+        # Exchange authors and per-category budgets have application-level
+        # relations. The empty category denotes a whole-household budget.
+        ignore = " AND child.category_id!=''" if table == "planning_budgets" else ""
+        if db.execute(f"""
+            SELECT 1 FROM {table} child
+            WHERE NOT EXISTS (
+                SELECT 1 FROM {parent} parent
+                WHERE parent.id=child.{key} AND parent.household_id=child.household_id
+            ){ignore} LIMIT 1
+        """).fetchone():
+            raise ValueError(f"가구 기록의 연결이 올바르지 않습니다 ({table}).")
+
+
+def copy_household(source, destination, household_id, *, restore=False):
+    """Rebuild a single household from a committed snapshot using the current schema."""
+    from ledger.extensions import initialize
+    from ledger.storage import SCHEMA
+
+    with closing(open_source(source)) as src, new_snapshot(destination) as candidate:
+        src.execute("PRAGMA trusted_schema=OFF")
+        src.execute("BEGIN")
+        check_snapshot(src)
+        is_archive = src.execute("PRAGMA application_id").fetchone()[0] == HOUSEHOLD_ARCHIVE_ID
+        if restore != is_archive:
+            raise ValueError("원본으로 사용할 데이터베이스 또는 가구 백업 파일의 종류가 올바르지 않습니다.")
+        if not src.execute("SELECT 1 FROM households WHERE id=?", (household_id,)).fetchone():
+            raise ValueError("지정한 가구를 찾을 수 없습니다.")
+        if restore:
+            check_household_archive(src, household_id)
+        tables = {row[0] for row in src.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        has_recorded_at = any(row[1] == "recorded_at" for row in src.execute("PRAGMA table_info(entries)"))
+
+        with closing(sqlite3.connect(candidate)) as dst:
+            dst.execute("PRAGMA foreign_keys=ON")
+            dst.executescript(SCHEMA)
+            initialize(dst)
+            with dst:
+                dst.execute("BEGIN")
+                dst.execute("PRAGMA defer_foreign_keys=ON")
+                for table, columns, scope in HOUSEHOLD_TABLES:
+                    if table not in tables:  # Legacy versions may lack some extension tables.
+                        continue
+                    if restore and src.execute(
+                        f"SELECT 1 FROM {table} WHERE ({scope}) IS NOT TRUE LIMIT 1", (household_id,)
+                    ).fetchone():
+                        raise ValueError(f"백업 파일에 지정한 가구 밖의 기록이 있습니다 ({table}).")
+                    # The app uses insert order for same-day entries and lists of templates.
+                    order = " ORDER BY rowid" if table in ("entries", "planning_templates") else ""
+                    source_columns = columns
+                    if table == "entries":
+                        columns += ",recorded_at"
+                        source_columns += ",recorded_at" if has_recorded_at else ",NULL"
+                    values = src.execute(
+                        f"SELECT {source_columns} FROM {table} WHERE {scope}{order}", (household_id,),
+                    )
+                    placeholders = ",".join("?" for _ in values.description)
+                    dst.executemany(f"INSERT INTO {table}({columns}) VALUES({placeholders})", values)
+                dst.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                if not restore:
+                    dst.execute(f"PRAGMA application_id={HOUSEHOLD_ARCHIVE_ID}")
+                check_household_archive(dst, household_id)
+                check_snapshot(dst)
 
 
 def daily_backup(source, directory, *, now=None):
@@ -105,13 +216,22 @@ def daily_backup(source, directory, *, now=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["create", "restore", "daily"])
+    household_actions = ("create-household", "restore-household")
+    parser.add_argument("action", choices=["create", "restore", "daily", *household_actions])
     parser.add_argument("source", type=Path, help="원본 DB 또는 검증할 백업 파일")
     parser.add_argument("destination", type=Path, help="새 파일 경로 (daily는 예약 백업 전용 디렉터리)")
+    parser.add_argument("--household-id", help="가구 백업이나 복원에 사용할 가구 ID")
     args = parser.parse_args()
+    if args.action in household_actions and not args.household_id:
+        parser.error("--household-id가 필요합니다.")
+    if args.action not in household_actions and args.household_id is not None:
+        parser.error("--household-id는 가구 백업이나 복원에서만 사용할 수 있습니다.")
     try:
         if args.action == "daily":
             output = daily_backup(args.source, args.destination)
+        elif args.action in household_actions:
+            output = args.destination
+            copy_household(args.source, output, args.household_id, restore=args.action == "restore-household")
         else:
             output = args.destination
             copy_ledger(args.source, output, restore=args.action == "restore")

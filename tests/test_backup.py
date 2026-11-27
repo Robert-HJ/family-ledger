@@ -112,6 +112,8 @@ class BackupTests(unittest.TestCase):
         from ledger.storage import initialize
 
         initialize(create_app(self.live))
+        self.writer.execute("ALTER TABLE entries DROP COLUMN recorded_at")
+        self.writer.execute("PRAGMA user_version=2")
         self.writer.execute("DROP TRIGGER protect_refunded_expense")
         for broken in ("trigger", "table"):
             with self.subTest(broken=broken):
@@ -132,6 +134,8 @@ class BackupTests(unittest.TestCase):
         from ledger.storage import initialize
 
         initialize(create_app(self.live))
+        self.writer.execute("ALTER TABLE entries DROP COLUMN recorded_at")
+        self.writer.execute("PRAGMA user_version=2")
         self.writer.execute("DROP TABLE revoked_members")
         self.writer.commit()
         with self.assertRaisesRegex(ValueError, "revoked_members"):

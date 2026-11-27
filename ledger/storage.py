@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from ledger.schema import check_versioned_tables
+from ledger.schema import HOUSEHOLD_ARCHIVE_ID, SCHEMA_VERSION, check_versioned_tables
 
 from fastapi import HTTPException, Request
 from pydantic import (
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS entries(
   amount_krw INTEGER NOT NULL CHECK(typeof(amount_krw)='integer' AND amount_krw > 0),
   category TEXT NOT NULL, account TEXT NOT NULL, counter_account TEXT NOT NULL DEFAULT '',
   memo TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)),
+  recorded_at TEXT,
   UNIQUE(household_id,author_id,client_id)
 );
 CREATE INDEX IF NOT EXISTS entries_month ON entries(household_id,deleted,transaction_date);
@@ -104,7 +105,7 @@ ENTRY_FIELDS = (
 DETAIL_FIELDS = ("payer_id", "merchant", "tags", "original_entry_id")
 LINKED_REFUND_CONFLICT = "linked_refunds_prevent_entry_change"
 PUBLIC_ENTRY = """
-  SELECT e.id,e.transaction_date,e.kind,e.amount_krw,e.category,e.account,e.counter_account,
+  SELECT e.id,e.transaction_date,e.recorded_at,e.kind,e.amount_krw,e.category,e.account,e.counter_account,
          e.memo,e.author_id,u.name AS author_name,COALESCE(d.payer_id,e.author_id) AS payer_id,
          COALESCE(p.name,u.name) AS payer_name,COALESCE(d.merchant,'') AS merchant,
          COALESCE(d.tags_json,'[]') AS tags,d.original_entry_id
@@ -136,8 +137,10 @@ def initialize(app):
         os.close(fd)
         db = open_db(path)
         try:
+            if db.execute("PRAGMA application_id").fetchone()[0] == HOUSEHOLD_ARCHIVE_ID:
+                raise ValueError("가구 백업은 복원 명령으로 새 경로에 복원한 뒤 사용하세요.")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2):
+            if not 0 <= version <= SCHEMA_VERSION:
                 raise RuntimeError(f"지원하지 않는 데이터베이스 버전: {version}")
             check_versioned_tables(db, version)
             db.execute("PRAGMA journal_mode=WAL")
@@ -145,7 +148,13 @@ def initialize(app):
             with db:
                 if state.extension_init:
                     state.extension_init(db)
-                db.execute("PRAGMA user_version=2")
+            if version < 3:
+                with db:
+                    # Read the schema under the write lock in case another process upgraded it.
+                    db.execute("BEGIN IMMEDIATE")
+                    if not any(row[1] == "recorded_at" for row in db.execute("PRAGMA table_info(entries)")):
+                        db.execute("ALTER TABLE entries ADD COLUMN recorded_at TEXT")
+                    db.execute("PRAGMA user_version=3")
             state.initialized = True
         finally:
             db.close()
@@ -254,8 +263,9 @@ def insert_entry(db, user, client_id, fields):
     entry_id = uuid4().hex
     db.execute("""
         INSERT INTO entries(id,household_id,author_id,client_id,request_hash,
-                            transaction_date,kind,amount_krw,category,account,counter_account,memo)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                            transaction_date,kind,amount_krw,category,account,counter_account,memo,
+                            recorded_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     """, (entry_id, user["household_id"], user["id"], client_id, signature,
           *(fields[key] for key in ENTRY_FIELDS)))
     save_entry_details(db, entry_id, user["id"], fields)
