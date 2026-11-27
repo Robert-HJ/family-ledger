@@ -14,6 +14,7 @@ const MEMO_LIMIT = 1000;
 const INVALID_FIELD = "수식 또는 오류 셀을 값으로 변환한 뒤 다시 시도하세요.";
 const CATEGORY_REVIEW = "대분류와 소분류가 한 경로를 가리키는지 확인하세요.";
 const TRANSFER_REVIEW = "같은 날짜·금액의 입금·출금 행에 서로의 자산 또는 같은 이체 식별자가 필요합니다.";
+const MONEY_MANAGER_TRANSFER_REVIEW = "같은 날짜의 입금·출금 행에서 서로의 자산, 원화 금액, 화폐, 원래 금액을 확인하세요.";
 const types = {
   income: "income", 수입: "income", expense: "expense", 지출: "expense",
   refund: "refund", 환불: "refund", transfer: "transfer", 이체: "transfer",
@@ -39,6 +40,21 @@ const labels = {
   transfer_reference: ["이체 식별자", "이체 번호", "transfer_id"],
 };
 const required = ["transaction_date", "account", "amount_krw"];
+const moneyManagerHeaders = ["기간", "자산", "분류", "소분류", "내용", "KRW", "수입/지출", "추가입력", "금액", "화폐", "자산"];
+const moneyManagerFormat = Object.freeze({
+  transaction_date: "기간",
+  account: "자산",
+  category: "분류",
+  subcategory: "소분류",
+  memo: "내용",
+  amount_krw: "KRW",
+  kind: "수입/지출",
+});
+const nativeAmountColumn = moneyManagerHeaders.indexOf("금액");
+const currencyColumn = moneyManagerHeaders.indexOf("화폐");
+const currencyCodes = new Set(Intl.supportedValuesOf?.("currency") ?? []);
+currencyCodes.delete("XDR");
+currencyCodes.delete("XSU");
 
 const children = (parent, name) => [...(parent?.children ?? [])].filter(child => child.localName === name);
 const first = (parent, name) => children(parent, name)[0];
@@ -106,7 +122,7 @@ function richText(parent) {
   }).join("");
 }
 
-function cellValue(cell, strings) {
+function cellValue(cell, strings, keepNumericText) {
   const type = cell.getAttribute("t") ?? "n";
   if (first(cell, "f") || type === "e") return INVALID_CELL;
   if (type === "inlineStr") return richText(first(cell, "is"));
@@ -118,8 +134,13 @@ function cellValue(cell, strings) {
   }
   if (type === "b") return value === "1";
   if (type === "d") return {isoDate: value};
-  if (type === "n") return Number(value);
+  if (type === "n" && !keepNumericText) return Number(value);
   return value;
+}
+
+function hasMoneyManagerHeaders(row) {
+  return moneyManagerHeaders.every((header, index) => row[index] === header)
+    && row.slice(moneyManagerHeaders.length).every(value => value === null || value === "");
 }
 
 function coordinates(reference) {
@@ -136,6 +157,7 @@ function sheetRows(sheet, strings) {
   if (ref) ref.split(":").forEach(coordinates);
   const rows = new Map();
   let lastRow = 0;
+  let moneyManager = false;
   for (const row of children(first(sheet, "sheetData"), "row")) {
     const number = Number(row.getAttribute("r") ?? lastRow + 1);
     if (!Number.isInteger(number) || number <= lastRow) throw new Error(BROKEN_WORKBOOK);
@@ -149,8 +171,9 @@ function sheetRows(sheet, strings) {
       if (column > MAX_COLS) throw new Error(SHEET_LIMIT);
       if (cellRow !== number || column <= lastCol) throw new Error(BROKEN_WORKBOOK);
       lastCol = column;
-      cells[column - 1] = cellValue(cell, strings);
+      cells[column - 1] = cellValue(cell, strings, moneyManager && column - 1 === nativeAmountColumn);
     }
+    if (number === 1) moneyManager = hasMoneyManagerHeaders(cells);
     if (cells.some(value => value !== null && value !== "")) rows.set(number, cells);
   }
   return rows;
@@ -246,7 +269,7 @@ function transferMarker(category) {
   return category.split(/[/›>]/).map(part => transferMarkers.get(keyOf(part.trim()))).find(Boolean);
 }
 
-function normalize(cells, positions, transaction_date, kindMode) {
+function normalize(cells, positions, transaction_date, kindMode, moneyManager) {
   const values = Object.fromEntries(Object.entries(positions).map(([key, index]) => [key, cells[index]]));
   const {transfer_reference, ...fields} = values;
   const signed = kindMode !== "type";
@@ -267,14 +290,15 @@ function normalize(cells, positions, transaction_date, kindMode) {
   const kind = signed ? signedKind : typedKind;
   const legKind = !signed && Object.hasOwn(transferLegs, typeKey) ? transferLegs[typeKey] : undefined;
   if (!kind && !legKind) throw new Error("종류 값을 확인하세요.");
-  const account = trim(values.account);
-  const counter_account = trim(values.counter_account);
+  const officialLeg = moneyManager && (typeKey === "이체출금" || typeKey === "이체입금");
+  const account = moneyManager && typeof values.account !== "string" ? "" : trim(values.account);
+  const counter_account = officialLeg && typeof values.category === "string" ? trim(values.category) : trim(values.counter_account);
   const originalCategory = trim(values.category);
   const subcategory = trim(values.subcategory);
   const memo = trim(values.memo);
   const reference = typeof transfer_reference === "string" || Number.isSafeInteger(transfer_reference)
     ? String(transfer_reference).trim() : "";
-  const markedKind = transferMarker(originalCategory);
+  const markedKind = moneyManager ? undefined : transferMarker(originalCategory);
   const completeTransfer = isTransfer(kind) && Boolean(counter_account);
   const hintedLeg = counter_account || reference || (signed && markedKind);
   const ordinaryKind = kind === "income" || kind === "expense";
@@ -285,7 +309,7 @@ function normalize(cells, positions, transaction_date, kindMode) {
   if (!transfer && signed && subcategory && transferMarker(subcategory)) {
     throw new Error("소분류의 이체 표기와 거래 종류를 확인하세요.");
   }
-  const category = transfer ? originalCategory || "이체"
+  const category = transfer ? (officialLeg ? "이체" : originalCategory || "이체")
     : joinedCategory(originalCategory, subcategory) || (Object.hasOwn(positions, "category") ? "" : "미분류");
   if (!account || !category || counter_account === account || (counter_account && !completeTransfer && !possibleLeg)) {
     throw new Error("거래 종류와 분류, 출금·입금 자산을 확인하세요.");
@@ -310,7 +334,25 @@ function compatibleLegs(left, right) {
     || (from.counter_account === to.account && to.counter_account === from.account);
 }
 
-function reconcileTransfers(groups, rows) {
+function supportedPrincipal(cells) {
+  const currency = typeof cells[currencyColumn] === "string" ? cells[currencyColumn].trim().toUpperCase() : "";
+  const original = cells[nativeAmountColumn];
+  if (!currencyCodes.has(currency) || typeof original !== "string") return null;
+  const parts = /^(\d+)(?:\.(\d+))?$/.exec(original.trim());
+  if (!parts) return null;
+  const whole = parts[1].replace(/^0+(?=\d)/, "");
+  const fraction = (parts[2] ?? "").replace(/0+$/, "");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits || digits.length > 15 || fraction.length > 15) return null;
+  // Compare the decimal value as text so nearby principals cannot round to the same float.
+  return {currency, amount: fraction ? `${whole}.${fraction}` : whole};
+}
+
+function samePrincipal(left, right) {
+  return left && right && left.currency === right.currency && left.amount === right.amount;
+}
+
+function reconcileTransfers(groups, rows, moneyManager) {
   for (const {income, expense} of groups.values()) {
     const debits = expense.filter(({leg}) => leg);
     const credits = income.filter(({leg}) => leg);
@@ -320,6 +362,7 @@ function reconcileTransfers(groups, rows) {
       if (counterparts.length !== 1) continue;
       const [incoming] = counterparts;
       if (debits.filter(other => compatibleLegs(other, incoming)).length !== 1) continue;
+      if (moneyManager && !samePrincipal(outgoing.leg.principal, incoming.leg.principal)) continue;
       const from = outgoing.entry;
       const to = incoming.entry;
       const kind = from.kind === "card_payment" || to.kind === "card_payment" ? "card_payment" : "transfer";
@@ -358,27 +401,42 @@ export async function importFingerprint(rows) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function previewRows(workbook, positions, kindMode) {
+function addTransferCandidate(groups, entry, leg, typedMarker, direction) {
+  if (direction !== "income" && direction !== "expense") return;
+  const key = `${entry.transaction_date}:${entry.amount_krw}`;
+  if (!groups.has(key)) groups.set(key, {income: [], expense: []});
+  groups.get(key)[direction].push({entry, leg, typedMarker});
+}
+
+function addBlockedMoneyManagerLeg(groups, cells, positions, transaction_date, row) {
+  // A bad memo or subcategory still leaves a potential counterpart that blocks automatic pairing.
+  const {memo, subcategory, ...pairPositions} = positions;
+  try {
+    const {entry, leg} = normalize(cells, pairPositions, transaction_date, "type", true);
+    if (leg) addTransferCandidate(groups, {row, ...entry}, leg, false, leg.direction);
+  } catch { /* The row lacks the fields needed to identify a counterpart. */ }
+}
+
+function previewRows(workbook, positions, kindMode, moneyManager = false) {
   const rows = new Map();
   const groups = new Map();
+  const transferReview = moneyManager ? MONEY_MANAGER_TRANSFER_REVIEW : TRANSFER_REVIEW;
   for (const [number, cells] of workbook.rows) {
     if (number === 1) continue;
     const transaction_date = dateValue(cells[positions.transaction_date], workbook.date1904);
     try {
-      const {entry: fields, leg, typedMarker} = normalize(cells, positions, transaction_date, kindMode);
+      const {entry: fields, leg, typedMarker} = normalize(cells, positions, transaction_date, kindMode, moneyManager);
       const entry = {row: number, ...fields};
-      rows.set(number, {...entry, status: leg ? "transfer-review" : "ready", message: leg ? TRANSFER_REVIEW : ""});
+      rows.set(number, {...entry, status: leg ? "transfer-review" : "ready", message: leg ? transferReview : ""});
+      if (leg && moneyManager) leg.principal = supportedPrincipal(cells);
       const direction = leg?.direction ?? (kindMode !== "type" || typedMarker ? entry.kind : null);
-      if (["income", "expense"].includes(direction)) {
-        const key = `${entry.transaction_date}:${entry.amount_krw}`;
-        if (!groups.has(key)) groups.set(key, {income: [], expense: []});
-        groups.get(key)[direction].push({entry, leg, typedMarker});
-      }
+      addTransferCandidate(groups, entry, leg, typedMarker, direction);
     } catch (error) {
       rows.set(number, {row: number, transaction_date, status: "error", message: error.message});
+      if (moneyManager) addBlockedMoneyManagerLeg(groups, cells, positions, transaction_date, number);
     }
   }
-  reconcileTransfers(groups, rows);
+  reconcileTransfers(groups, rows, moneyManager);
   return [...rows.values()];
 }
 
@@ -387,12 +445,18 @@ function readyRows(rows) {
 }
 
 export async function previewWorkbook(workbook, custom = {}, kindMode = "type") {
-  const headers = (workbook.rows.get(1) ?? []).map(value => value === INVALID_CELL ? "" : trim(value));
-  const columns = headers.filter(Boolean);
+  const firstRow = workbook.rows.get(1) ?? [];
+  const moneyManager = hasMoneyManagerHeaders(firstRow);
+  const fixedFormat = moneyManager ? moneyManagerFormat : null;
+  const headers = firstRow.map(value => value === INVALID_CELL ? "" : trim(value));
+  const columns = fixedFormat ? Object.values(fixedFormat) : headers.filter(Boolean);
   if (new Set(columns).size !== columns.length) throw new Error("서로 다른 열 제목을 사용해 주세요.");
+  if (fixedFormat) kindMode = "type";
   const byName = new Map(columns.map(column => [keyOf(column), column]));
-  const mapping = {};
+  // Use one projection so a re-import matches the original receipt after a ledger edit.
+  const mapping = fixedFormat ? {...fixedFormat} : {};
   for (const [key, choices] of Object.entries(labels)) {
+    if (fixedFormat) break;
     if (key === "kind" && kindMode !== "type") continue;
     const column = Object.hasOwn(custom, key)
       ? custom[key] : [...choices, key].map(alias => byName.get(keyOf(alias))).find(Boolean);
@@ -402,14 +466,15 @@ export async function previewWorkbook(workbook, custom = {}, kindMode = "type") 
   }
   const needed = kindMode === "type" ? [...required, "kind"] : required;
   const missing = needed.filter(key => !Object.hasOwn(mapping, key));
-  const result = {sheets: workbook.sheets, sheet: workbook.sheet, columns, mapping, kindMode, missing, rows: [], legacySource: null};
+  const result = {sheets: workbook.sheets, sheet: workbook.sheet, columns, mapping, kindMode, fixedFormat, missing, rows: [], legacySource: null};
   if (missing.length) return result;
+  // For Money Manager, the second "자산" heading is the balance. indexOf selects the first.
   const positions = Object.fromEntries(Object.entries(mapping).map(([key, column]) => [key, headers.indexOf(column)]));
-  result.rows = previewRows(workbook, positions, kindMode);
+  result.rows = previewRows(workbook, positions, kindMode, moneyManager);
   const normalized = readyRows(result.rows);
   if (normalized.length) result.legacySource = await importFingerprint(normalized);
   const {subcategory, ...priorPositions} = positions;
-  if (subcategory !== undefined) {
+  if (!fixedFormat && subcategory !== undefined) {
     // Reproduce the former projection, including its transfer reconciliation.
     const rows = readyRows(previewRows(workbook, priorPositions, kindMode));
     if (rows.length) {

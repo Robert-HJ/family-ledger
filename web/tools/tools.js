@@ -239,9 +239,8 @@ async function exchangeOperation(task) {
   $("preview-form").elements.file.disabled = true;
   $("mapping-form").querySelector("button").disabled = true;
   $("sheet").disabled = true;
-  $("kind-mode").disabled = true;
   $("date-range").disabled = true;
-  $("mapping").querySelectorAll("select").forEach(select => { select.disabled = true; });
+  updateMappingControls();
   $("preview-rows").inert = true;
   updateSelection();
   updateImportHistoryControls();
@@ -253,10 +252,8 @@ async function exchangeOperation(task) {
     $("preview-form").elements.file.disabled = false;
     $("mapping-form").querySelector("button").disabled = false;
     $("sheet").disabled = false;
-    $("kind-mode").disabled = false;
     $("date-range").disabled = false;
-    $("mapping").querySelectorAll("select").forEach(select => { select.disabled = false; });
-    updateKindMapping();
+    updateMappingControls();
     $("preview-rows").inert = false;
     updateSelection();
     updateImportHistoryControls();
@@ -438,23 +435,33 @@ function renderPreview(preview) {
   $("sheet").value = preview.sheet;
   const previousKind = $("mapping").querySelector('select[name="kind"]')?.value;
   $("kind-mode").value = preview.kindMode;
-  const labels = Object.entries(importColumns).map(([key, title]) => {
+  $("mapping-form").querySelector("button").hidden = Boolean(preview.fixedFormat);
+  const labels = [];
+  for (const [key, title] of Object.entries(importColumns)) {
+    const fixed = preview.fixedFormat?.[key];
+    if (preview.fixedFormat && !fixed) continue;
     const label = node("label", title);
     const field = node("select");
     field.name = key;
-    field.append(option("연결 안 함", ""), ...preview.columns.map(column => option(column)));
+    const available = fixed ? [fixed] : preview.columns;
+    if (!fixed) field.append(option("연결 안 함", ""));
+    field.append(...available.map(column => option(column)));
     field.value = preview.mapping[key] ?? (key === "kind" ? previousKind ?? "" : "");
     label.append(field);
-    return label;
-  });
+    labels.push(label);
+  }
   $("mapping").replaceChildren(...labels);
-  updateKindMapping();
+  updateMappingControls();
   renderPreviewRows();
 }
 
-function updateKindMapping() {
-  const kind = $("mapping").querySelector('select[name="kind"]');
-  if (kind) kind.disabled = state.exchangeBusy || $("kind-mode").value !== "type";
+function updateMappingControls() {
+  const fixed = state.preview?.fixedFormat;
+  $("kind-mode").disabled = state.exchangeBusy || Boolean(fixed);
+  for (const select of $("mapping").querySelectorAll("select")) {
+    select.disabled = state.exchangeBusy || Boolean(fixed)
+      || (select.name === "kind" && $("kind-mode").value !== "type");
+  }
 }
 
 function renderPreviewRows(selected = new Set()) {
@@ -472,6 +479,9 @@ function renderPreviewRows(selected = new Set()) {
   const message = rangeError || (missingColumns ? `연결이 필요한 열 · ${missingColumns}`
     : rows.length ? `미리보기 ${rows.length}행 · 가져올 거래를 선택하세요.` : "가져올 거래가 없습니다.");
   $("preview-totals").replaceChildren(node("p", message));
+  if (preview.fixedFormat) {
+    $("preview-totals").append(node("p", "편한가계부 형식입니다. 선택한 거래는 내용이 메모로, KRW가 원화 금액으로 들어갑니다. 추가입력·원래 금액·화폐·잔액은 브라우저에서만 처리합니다."));
+  }
   $("preview-rows").replaceChildren(...rows.map(renderPreviewRow));
   for (const check of rowChecks()) check.checked = selected.has(Number(check.value));
   updateSelection();
@@ -517,7 +527,7 @@ $("sheet").addEventListener("change", () => {
 });
 $("mapping-form").addEventListener("change", event => {
   if (event.target === $("sheet")) return;
-  updateKindMapping();
+  updateMappingControls();
   $("mapping-form").dataset.changed = "true";
   updateSelection();
 });

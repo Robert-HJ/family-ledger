@@ -1,5 +1,6 @@
-"""Exercise signed Excel transactions, date selection and transfer reconciliation."""
+"""Exercise Excel export formats, date selection and transfer reconciliation."""
 
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -283,6 +284,142 @@ def verify_separate_categories(page, base):
     )
 
 
+def verify_realbyte_export(page, base):
+    page.goto(base + "/tools/#exchange")
+    expect(page.locator("#import-history-refresh")).to_be_enabled()
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["기간", "자산", "분류", "소분류", "내용", "KRW", "수입/지출", "추가입력", "금액", "화폐", "자산"])
+    day = datetime(2025, 5, 10, 18, 30)
+    for values in (
+        ["여행", "식비", "간식", "간식 구매", 12500, "지출", 8.75],
+        ["여행", "급여", None, "추가 수입", 10400, "수입", 7],
+        ["여행", "저축", None, "공동 통장으로 이동", 4200, "이체출금", 3.25],
+        ["저축", "여행", None, "LOCAL_ONLY_CREDIT", 4200, "이체입금", 3.25],
+        ["여행", "저축", None, None, 2000, "이체출금", 2],
+        ["저축", "여행", None, None, 2000, "이체입금", 2.25],
+        ["저축", "여행", None, None, 2000, "이체입금", 2],
+        ["여행", "공동", None, None, 5000, "이체출금", 5],
+        ["공동", "여행", None, None, 5001, "이체입금", 5],
+        ["여행", "여행", None, None, 3000, "이체출금", 3],
+        ["여행", "여행", None, None, 3000, "이체입금", 3],
+        ["여행", "식비", None, None, -2500, "지출", 2],
+        [7654321, "식비", None, None, 1000, "지출", 1],
+        ["여행", "식비", None, None, None, "지출", 9],
+        ["공동", "이체", None, None, 5000, "수입", 5],
+        ["공동", "다른 자산", None, None, 5000, "이체입금", 5],
+    ):
+        account, category, subcategory, memo, krw, kind, original = values
+        date = day.replace(hour=9) if kind == "이체입금" else day
+        sheet.append([date, account, category, subcategory, memo, krw, kind,
+                      "LOCAL_ONLY_EXTRA", original, "USD", 9876543])
+    sheet.append([day.replace(day=11), "공동", "여행", None, None, 5000, "이체입금", None, 5, "USD", 9876543])
+    for krw, outbound, inbound, currency_from, currency_to in (
+        (6300, 4.75, 4.75, "USD", "EUR"), (6400, 4.75, 4.25, "USD", "USD"),
+        (6500, 4.75, None, "USD", "USD"), (6600, 4.75, 4.75, "USD", None),
+        (6700, 4.75, 4.75, "ZZZ", "ZZZ"),
+        (6800, "9007199254740992", "9007199254740993", "USD", "USD"),
+        (6900, "9007199254740993", "9007199254740993", "USD", "USD"),
+    ):
+        sheet.append([day, "여행", "저축", None, None, krw, "이체출금", None, outbound, currency_from, None])
+        sheet.append([day, "저축", "여행", None, None, krw, "이체입금", None, inbound, currency_to, None])
+    sheet.append([day, "여행", "저축", None, None, 7000, "이체출금", None, 5, "USD", None])
+    sheet.append([day, "저축", "여행", None, None, 7000, "이체입금", None, 5, "USD", None])
+    sheet.append([day, "저축", "여행", None, "=1+1", 7000, "이체입금", None, 5, "USD", None])
+    content = workbook_bytes(book)
+    requests = []
+    page.on("request", lambda request: requests.append(request))
+    file = {
+        "name": "LOCAL_ONLY_REALBYTE.xlsx", "mimeType": XLSX_MIME, "buffer": content,
+    }
+    page.locator("#preview-form input").set_input_files(file)
+    page.get_by_role("button", name="미리보기", exact=True).click()
+    rows = page.locator("#preview-rows tr")
+    expect(rows).to_have_count(34)
+    expect(page.locator("#preview-totals")).to_contain_text("내용이 메모로, KRW가 원화 금액으로")
+    expect(page.locator("#preview-totals")).to_contain_text("추가입력·원래 금액·화폐·잔액은 브라우저에서만")
+    expect(rows.first).to_contain_text("2025-05-10")
+    expect(rows.first).to_contain_text("식비 > 간식")
+    expect(rows.first).to_contain_text("12,500원")
+    expect(rows.nth(2)).to_contain_text("입금 5행과 연결")
+    expect(rows.nth(3)).to_contain_text("출금 4행에 포함")
+    for number in (*range(5, 16), *range(17, 36)):
+        expect(page.get_by_label(f"{number}행 가져오기", exact=True)).to_be_disabled()
+    expect(page.get_by_label("16행 가져오기", exact=True)).to_be_enabled()
+    expect(page.get_by_label("거래 종류 읽기")).to_be_disabled()
+    for label, column in (("자산·결제수단", "자산"), ("금액(원)", "KRW"), ("소분류", "소분류"), ("메모", "내용")):
+        field = page.get_by_role("combobox", name=label, exact=True)
+        expect(field).to_have_value(column)
+        expect(field).to_be_disabled()
+    expect(page.get_by_role("button", name="이 연결로 다시 보기")).to_be_hidden()
+
+    forced = page.evaluate("""async ([bytes, mimeType]) => {
+        const {readWorkbook, previewWorkbook} = await import("/tools/local-xlsx.js");
+        const workbook = await readWorkbook(new File([Uint8Array.from(bytes)], "synthetic.xlsx", {type: mimeType}));
+        const attempts = [
+          {amount_krw: "금액", account: "추가입력", memo: "화폐", subcategory: "금액"},
+          {memo: "", subcategory: ""},
+        ];
+        return Promise.all(attempts.map(async mapping => {
+          const preview = await previewWorkbook(workbook, mapping, "positive-income");
+          return preview.rows.slice(0, 2).map(({kind, account, amount_krw, memo, category}) =>
+            [kind, account, amount_krw, memo, category]);
+        }));
+    }""", [list(content), XLSX_MIME])
+    assert forced == [[
+        ["expense", "여행", 12500, "간식 구매", "식비 > 간식"],
+        ["income", "여행", 10400, "추가 수입", "급여"],
+    ]] * 2, forced
+    for number in (2, 3, 4):
+        page.get_by_label(f"{number}행 가져오기", exact=True).check()
+    expect(page.locator("#selection-summary")).to_contain_text("수입 10,400원 · 순지출 12,500원 · 이체 4,200원")
+    assert not requests, [(request.method, request.url) for request in requests]
+    submit_exchange(page)
+    expect(page.locator("#import-batches")).to_contain_text("2025-05-10")
+    posted = [request for request in requests if request.method == "POST"]
+    assert [request.url.split("/api/")[-1] for request in posted] == ["exchange/preview", "exchange/commit"], posted
+    assert posted[0].post_data_json["rows"] == [
+        {"row": 2, "transaction_date": "2025-05-10", "kind": "expense", "account": "여행",
+         "counter_account": "", "category": "식비 > 간식", "amount_krw": 12500, "memo": "간식 구매"},
+        {"row": 3, "transaction_date": "2025-05-10", "kind": "income", "account": "여행",
+         "counter_account": "", "category": "급여", "amount_krw": 10400, "memo": "추가 수입"},
+        {"row": 4, "transaction_date": "2025-05-10", "kind": "transfer", "account": "여행",
+         "counter_account": "저축", "category": "이체", "amount_krw": 4200, "memo": "공동 통장으로 이동"},
+    ]
+    assert all(private not in posted[0].post_data for private in ("LOCAL_ONLY", "9876543", "8.75", "USD"))
+
+    entries_url = base + "/api/entries?month=2025-05"
+    saved = next(row for row in page.request.get(entries_url).json() if row["memo"] == "간식 구매")
+    corrected = page.request.patch(base + "/api/entries/" + saved["id"],
+                                   headers={"If-Match": f'"{saved["revision"]}"'},
+                                   data={"transaction_date": "2025-05-12", "amount_krw": 12000,
+                                         "account": "현금", "memo": "영수증 정정"})
+    assert corrected.ok, corrected.text()
+    with page.context.browser.new_context() as device:
+        login = device.request.post(base + "/api/auth/login",
+                                    data={"email": "statement@example.com", "password": "Test-only-password"})
+        assert login.ok, login.text()
+        second = device.new_page()
+        second.goto(base + "/tools/#exchange")
+        second.locator("#preview-form input").set_input_files(file)
+        second.get_by_role("button", name="미리보기", exact=True).click()
+        expense = second.get_by_label("2행 가져오기", exact=True)
+        expense.check()
+        with second.expect_request("**/api/exchange/preview") as sent:
+            submit_exchange(second)
+        expect(expense).to_have_attribute("data-status", "overlap")
+        expect(expense).not_to_be_checked()
+        expect(second.locator("#commit-import")).to_be_disabled()
+        assert sent.value.post_data_json["rows"] == posted[0].post_data_json["rows"][:1]
+        assert all(private not in sent.value.post_data for private in ("LOCAL_ONLY", "9876543", "8.75", "USD"))
+    entries = page.request.get(entries_url).json()
+    assert len(entries) == 3 and any(row["memo"] == "영수증 정정" for row in entries), entries
+
+    # A similar workbook with duplicate asset headers still requires unique titles.
+    sheet["A1"] = "날짜"
+    assert "error" in local_workbook_probe(page, workbook_bytes(book))
+
+
 def verify(base):
     with sync_playwright() as playwright:
         chromium = os.environ.get("CHROMIUM") or shutil.which("chromium")
@@ -363,6 +500,7 @@ def verify(base):
             assert len(replay) == 1 and replay[0].post_data_json["source"] == posted[0].post_data_json["source"]
             verify_typed_transfer(page, base, requests)
             verify_separate_categories(page, base)
+            verify_realbyte_export(page, base)
             desktop = browser.new_page(viewport={"width": 1280, "height": 900}, storage_state=page.context.storage_state())
             desktop.on("pageerror", lambda error: errors.append(str(error)))
             verify_desktop_reconciliation(desktop, base)
@@ -372,4 +510,4 @@ def verify(base):
 
 
 if __name__ == "__main__":
-    main(verify, "signed Excel, separate category columns, local date range and transfer legs")
+    main(verify, "Money Manager export, signed Excel, category columns, local date range and transfer legs")
