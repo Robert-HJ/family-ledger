@@ -8,6 +8,7 @@ const columns = {
   transaction_date: "거래일", kind: "종류", account: "결제수단·출금 자산", counter_account: "입금 자산",
   category: "분류", amount_krw: "금액(원)", memo: "메모"
 };
+const importColumns = {...columns, account: "자산·결제수단", counter_account: "상대 자산", transfer_reference: "이체 식별자"};
 const formatter = new Intl.NumberFormat("ko-KR");
 const won = value => `${formatter.format(value)}원`;
 const today = new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit"}).format();
@@ -140,6 +141,9 @@ function clearPreview() {
   state.workbook = null;
   state.preview = null;
   $("preview").hidden = true;
+  $("range-start").value = "";
+  $("range-end").value = "";
+  $("kind-mode").value = "type";
   for (const id of ["preview-rows", "preview-totals", "mapping", "sheet"]) $(id).replaceChildren();
   updateSelection();
 }
@@ -152,7 +156,7 @@ function updateSelection() {
   $("clear-rows").disabled = state.exchangeBusy || !selected.size;
   $("commit-import").disabled = state.exchangeBusy || !hasPreview || !selected.size;
   $("separate-import").hidden = state.preview?.separateSource ||
-    !state.preview?.rows.some(row => ["duplicate", "overlap"].includes(row.status));
+    !$("preview-rows").querySelector('input[data-status="duplicate"], input[data-status="overlap"]');
   $("separate-import").disabled = state.exchangeBusy || pendingMapping;
   const totals = new Map();
   for (const row of state.preview?.rows ?? []) {
@@ -178,6 +182,8 @@ async function exchangeOperation(task) {
   $("preview-form").elements.file.disabled = true;
   $("mapping-form").querySelector("button").disabled = true;
   $("sheet").disabled = true;
+  $("kind-mode").disabled = true;
+  $("date-range").disabled = true;
   $("mapping").querySelectorAll("select").forEach(select => { select.disabled = true; });
   $("preview-rows").inert = true;
   updateSelection();
@@ -189,15 +195,18 @@ async function exchangeOperation(task) {
     $("preview-form").elements.file.disabled = false;
     $("mapping-form").querySelector("button").disabled = false;
     $("sheet").disabled = false;
+    $("kind-mode").disabled = false;
+    $("date-range").disabled = false;
     $("mapping").querySelectorAll("select").forEach(select => { select.disabled = false; });
+    updateKindMapping();
     $("preview-rows").inert = false;
     updateSelection();
   }
 }
 
-async function previewFile(file, sheet, mapping) {
+async function previewFile(file, sheet, mapping, kindMode) {
   if (!mapping) state.workbook = await readWorkbook(file, sheet);
-  renderPreview(await previewWorkbook(state.workbook, mapping));
+  renderPreview(await previewWorkbook(state.workbook, mapping, kindMode));
 }
 
 async function sourceFor(selectedRows, legacySource) {
@@ -278,22 +287,44 @@ function renderPreview(preview) {
   $("mapping-form").dataset.changed = "false";
   $("sheet").replaceChildren(...preview.sheets.map(sheet => option(sheet)));
   $("sheet").value = preview.sheet;
-  const labels = Object.entries(columns).map(([key, title]) => {
+  const previousKind = $("mapping").querySelector('select[name="kind"]')?.value;
+  $("kind-mode").value = preview.kindMode;
+  const labels = Object.entries(importColumns).map(([key, title]) => {
     const label = node("label", title);
     const field = node("select");
     field.name = key;
     field.append(option("연결 안 함", ""), ...preview.columns.map(column => option(column)));
-    field.value = preview.mapping[key] ?? "";
+    field.value = preview.mapping[key] ?? (key === "kind" ? previousKind ?? "" : "");
     label.append(field);
     return label;
   });
   $("mapping").replaceChildren(...labels);
+  updateKindMapping();
+  renderPreviewRows();
+}
 
-  const summary = [preview.missing.length
-    ? node("p", `연결이 필요한 열 · ${preview.missing.map(key => columns[key]).join(", ")}`)
-    : node("p", preview.rows.length ? `미리보기 ${preview.rows.length}행 · 가져올 거래를 선택하세요.` : "가져올 거래가 없습니다.")];
-  $("preview-totals").replaceChildren(...summary);
-  $("preview-rows").replaceChildren(...preview.rows.map(renderPreviewRow));
+function updateKindMapping() {
+  const kind = $("mapping").querySelector('select[name="kind"]');
+  if (kind) kind.disabled = state.exchangeBusy || $("kind-mode").value !== "type";
+}
+
+function renderPreviewRows(selected = new Set()) {
+  const preview = state.preview;
+  if (!preview) return;
+  const startInput = $("range-start");
+  const endInput = $("range-end");
+  const start = startInput.value;
+  const end = endInput.value;
+  const rangeError = !startInput.validity.valid || !endInput.validity.valid ? "시작일과 종료일을 확인하세요."
+    : start && end && start > end ? "종료일은 시작일 이후로 선택하세요." : "";
+  const rows = rangeError ? [] : preview.rows.filter(({transaction_date: date}) =>
+    !date || ((!start || date >= start) && (!end || date <= end)));
+  const missingColumns = preview.missing.map(key => importColumns[key]).join(", ");
+  const message = rangeError || (missingColumns ? `연결이 필요한 열 · ${missingColumns}`
+    : rows.length ? `미리보기 ${rows.length}행 · 가져올 거래를 선택하세요.` : "가져올 거래가 없습니다.");
+  $("preview-totals").replaceChildren(node("p", message));
+  $("preview-rows").replaceChildren(...rows.map(renderPreviewRow));
+  for (const check of rowChecks()) check.checked = selected.has(Number(check.value));
   updateSelection();
 }
 
@@ -307,7 +338,8 @@ function renderPreviewRow(row) {
   toggle.setAttribute("aria-label", `${row.row}행 가져오기`);
   const cell = node("td");
   cell.append(toggle);
-  const status = {ready: "가져올 수 있음", overlap: "중복 가능성", duplicate: "가져온 거래", error: "오류"}[row.status];
+  const status = {ready: "가져올 수 있음", overlap: "중복 가능성", duplicate: "가져온 거래", error: "오류",
+    "transfer-review": "이체 확인 필요", "transfer-linked": "연결된 입금 행"}[row.status];
   tr.append(cell, ...[
     row.row, row.transaction_date ?? "", kinds[row.kind] ?? "", row.category ?? "", row.account ?? "",
     row.counter_account ?? "", row.memo ?? "", row.amount_krw === undefined ? "" : won(row.amount_krw),
@@ -334,7 +366,9 @@ $("sheet").addEventListener("change", () => {
     await previewFile(file, sheet);
   }));
 });
-$("mapping").addEventListener("change", () => {
+$("mapping-form").addEventListener("change", event => {
+  if (event.target === $("sheet")) return;
+  updateKindMapping();
   $("mapping-form").dataset.changed = "true";
   updateSelection();
 });
@@ -342,11 +376,14 @@ $("mapping-form").addEventListener("submit", event => {
   event.preventDefault();
   const values = new FormData($("mapping-form"));
   const sheet = values.get("sheet");
+  const kindMode = values.get("kind_mode");
   values.delete("sheet");
+  values.delete("kind_mode");
   run([$("mapping-form").querySelector("button")], () => exchangeOperation(() => previewFile(
-    previewFileInput.files[0], sheet, Object.fromEntries(values)
+    previewFileInput.files[0], sheet, Object.fromEntries(values), kindMode
   )));
 });
+$("date-range").addEventListener("input", () => renderPreviewRows(new Set(selectedRows())));
 $("preview-rows").addEventListener("change", updateSelection);
 $("select-ready").addEventListener("click", () => {
   for (const check of rowChecks()) if (check.dataset.status === "ready") check.checked = true;
@@ -363,8 +400,7 @@ $("separate-import").addEventListener("click", () => {
   state.preview.rows = state.preview.rows.map(row => row.status === "duplicate"
     ? {...row, status: "overlap", message: "실제로 다른 구매인지 확인하고 직접 선택하세요."}
     : row);
-  $("preview-rows").replaceChildren(...state.preview.rows.map(renderPreviewRow));
-  updateSelection();
+  renderPreviewRows();
   $("preview-rows").querySelector('input[data-status="overlap"]')?.focus();
   showNotice("별개 거래로 추가할 행을 각각 선택하세요.");
 });
@@ -388,11 +424,8 @@ $("commit-import").addEventListener("click", () => {
     const duplicates = confirmed.rows.filter(row => row.status === "duplicate");
     if (newOverlaps.size || duplicates.length) {
       state.preview.rows = state.preview.rows.map(row => ({...row, ...matches.get(row.row)}));
-      $("preview-rows").replaceChildren(...state.preview.rows.map(renderPreviewRow));
-      for (const check of rowChecks()) {
-        const number = Number(check.value);
-        check.checked = selected.has(number) && !newOverlaps.has(number);
-      }
+      for (const number of newOverlaps) selected.delete(number);
+      renderPreviewRows(selected);
       return newOverlaps.size
         ? "중복 가능성이 있는 행은 선택을 해제했습니다. 확인한 뒤 필요한 행만 선택하세요."
         : "이미 가져온 행을 제외했습니다. 동일한 내용이 별개 구매라면 별개 거래로 가져올 수 있습니다.";

@@ -25,3 +25,6 @@ jobs:
           python tests/browser/web_smoke.py
           python tests/browser/entry_details_smoke.py
           python tests/browser/membership_smoke.py
+          python tests/browser/excel_formats_smoke.py
+          python tests/browser/preset_reuse_smoke.py
+          python tests/browser/three_member_ledger_smoke.py
