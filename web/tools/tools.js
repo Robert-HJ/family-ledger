@@ -9,7 +9,9 @@ const columns = {
   transaction_date: "거래일", kind: "종류", account: "결제수단·출금 자산", counter_account: "입금 자산",
   category: "분류", amount_krw: "금액(원)", memo: "메모"
 };
-const importColumns = {...columns, account: "자산·결제수단", counter_account: "상대 자산", transfer_reference: "이체 식별자"};
+const {amount_krw, memo, ...entryColumns} = columns;
+const importColumns = {...entryColumns, account: "자산·결제수단", counter_account: "상대 자산",
+  category: "분류·대분류", subcategory: "소분류", amount_krw, memo, transfer_reference: "이체 식별자"};
 const formatter = new Intl.NumberFormat("ko-KR");
 const won = value => `${formatter.format(value)}원`;
 const today = new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit"}).format();
@@ -271,13 +273,37 @@ async function previewFile(file, sheet, mapping, kindMode) {
   renderPreview(preview);
 }
 
-async function sourceFor(selection, legacySource) {
-  // Compare in the browser. The unselected rows' digest never leaves this device
-  // unless the ledger already holds that exact digest from an earlier import.
-  const records = importSources().filter(([workbook]) => workbook === legacySource).reverse();
-  const original = records.find(record => record.length === 2)?.[1];
-  const candidates = records.filter(record => record.length === 3);
-  const relevant = new Set([legacySource, original, ...candidates.map(record => record[2])]);
+function previousSources(records, workbook, selection) {
+  const history = records.filter(record => record[0] === workbook);
+  const original = history.find(record => record.length === 2);
+  const separate = history.filter(record => record.length === 3);
+  const exact = separate.filter(([, fingerprint]) => fingerprint === selection);
+  return [...exact.map(record => record[2]), original?.[1], workbook,
+    ...separate.map(record => record[2]), selection].filter(Boolean);
+}
+
+async function priorSelection(projection, selectedRows) {
+  if (!projection) return null;
+  const selected = new Map(selectedRows.map(row => [row.row, row.category]));
+  const rows = projection.rows.filter(row => selected.has(row.row));
+  const categories = {};
+  for (const row of rows) {
+    const category = selected.get(row.row);
+    const parts = row.category.split(">").map(part => part.trim());
+    if (row.category !== category && parts.length === 2 && parts.every(Boolean) && parts.join(" > ") === category) {
+      categories[row.row] = row.category;
+    }
+  }
+  return {source: projection.source, selection: rows.length === selected.size ? await importFingerprint(rows) : null,
+    categories};
+}
+
+async function sourceFor(selection, workbook, prior) {
+  // Match workbook digests locally. Only send one if it already exists on this household's ledger.
+  const records = importSources().reverse();
+  const candidates = previousSources(records, workbook, selection);
+  if (prior) candidates.push(...previousSources(records, prior.source, prior.selection));
+  const relevant = new Set(candidates);
   const known = new Set();
   let cursor = null;
   do {
@@ -288,13 +314,7 @@ async function sourceFor(selection, legacySource) {
     }
     cursor = page.next;
   } while (cursor);
-  // Source existence selects which source to preview. The server still checks
-  // every selected row under that source, including rows from an undone batch.
-  const alternate = candidates.find(([, fingerprint, source]) => fingerprint === selection && known.has(source));
-  if (alternate) return alternate[2];
-  if (known.has(original)) return original;
-  if (known.has(legacySource)) return legacySource;
-  return candidates.find(([, , source]) => known.has(source))?.[2] ?? selection;
+  return candidates.find(source => known.has(source)) ?? selection;
 }
 
 function importSources() {
@@ -539,6 +559,7 @@ $("commit-import").addEventListener("click", () => {
   const legacySource = state.preview?.legacySource;
   if (!profile || !legacySource || !selected.size || state.exchangeBusy) return;
   const separateSource = state.preview.separateSource;
+  const priorProjection = state.preview.priorProjection;
   const reviewed = new Set();
   const rows = state.preview.rows.filter(row => selected.has(row.row)).map(({status, message, ...fields}) => {
     if (status === "overlap") reviewed.add(fields.row);
@@ -559,9 +580,12 @@ $("commit-import").addEventListener("click", () => {
   run([$("commit-import")], () => exchangeOperation(async () => {
     importMessage("import-feedback");
     const selection = await importFingerprint(rows);
+    const prior = await priorSelection(priorProjection, rows);
     requireCurrentSession(profile);
-    const source = separateSource ?? await sourceFor(selection, legacySource);
+    const source = separateSource ?? await sourceFor(selection, legacySource, prior);
+    requireCurrentSession(profile);
     const data = separateSource ? {source, rows, separate: true} : {source, rows};
+    if (prior && Object.keys(prior.categories).length) data.prior_categories = prior.categories;
     const confirmed = await api("exchange/preview", {method: "POST", data});
     const matches = new Map(confirmed.rows.map(row => [row.row, row]));
     const newOverlaps = new Set(confirmed.rows.filter(row => row.status === "overlap" && !reviewed.has(row.row)).map(row => row.row));

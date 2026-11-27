@@ -12,6 +12,7 @@ const BROKEN_WORKBOOK = "읽을 수 있는 XLSX 파일과 첫 행의 열 제목�
 const NAME_LIMIT = 100;
 const MEMO_LIMIT = 1000;
 const INVALID_FIELD = "수식 또는 오류 셀을 값으로 변환한 뒤 다시 시도하세요.";
+const CATEGORY_REVIEW = "대분류와 소분류가 한 경로를 가리키는지 확인하세요.";
 const TRANSFER_REVIEW = "같은 날짜·금액의 입금·출금 행에 서로의 자산 또는 같은 이체 식별자가 필요합니다.";
 const types = {
   income: "income", 수입: "income", expense: "expense", 지출: "expense",
@@ -32,6 +33,7 @@ const labels = {
   account: ["자산", "결제수단", "계좌", "출금자산"],
   counter_account: ["상대 자산", "입금자산", "상대계좌"],
   category: ["분류", "카테고리", "대분류"],
+  subcategory: ["소분류", "하위 분류", "하위 카테고리", "sub_category"],
   amount_krw: ["금액(원)", "금액", "원화금액", "amount"],
   memo: ["메모", "내용", "비고", "note"],
   transfer_reference: ["이체 식별자", "이체 번호", "transfer_id"],
@@ -226,6 +228,24 @@ function dateValue(value, date1904) {
   return Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
+function joinedCategory(parent, child) {
+  if (!child) return parent;
+  const parentParts = parent.split(">").map(part => part.trim());
+  const childParts = child.split(">").map(part => part.trim());
+  if (parentParts.length > 2 || childParts.length > 2 || [...parentParts, ...childParts].includes("")) {
+    throw new Error(CATEGORY_REVIEW);
+  }
+  if (parentParts.length === 1 && childParts.length === 1) return `${parent} > ${child}`;
+  if (parentParts.length === 1 && parent === childParts[0]) return childParts.join(" > ");
+  if (parentParts.length === 2 && parentParts[1] === childParts.at(-1)
+      && (childParts.length === 1 || parentParts[0] === childParts[0])) return parentParts.join(" > ");
+  throw new Error(CATEGORY_REVIEW);
+}
+
+function transferMarker(category) {
+  return category.split(/[/›>]/).map(part => transferMarkers.get(keyOf(part.trim()))).find(Boolean);
+}
+
 function normalize(cells, positions, transaction_date, kindMode) {
   const values = Object.fromEntries(Object.entries(positions).map(([key, index]) => [key, cells[index]]));
   const {transfer_reference, ...fields} = values;
@@ -250,19 +270,23 @@ function normalize(cells, positions, transaction_date, kindMode) {
   const account = trim(values.account);
   const counter_account = trim(values.counter_account);
   const originalCategory = trim(values.category);
+  const subcategory = trim(values.subcategory);
   const memo = trim(values.memo);
   const reference = typeof transfer_reference === "string" || Number.isSafeInteger(transfer_reference)
     ? String(transfer_reference).trim() : "";
-  const markedKind = originalCategory.split(/[/›>]/)
-    .map(part => transferMarkers.get(keyOf(part.trim()))).find(Boolean);
+  const markedKind = transferMarker(originalCategory);
   const completeTransfer = isTransfer(kind) && Boolean(counter_account);
   const hintedLeg = counter_account || reference || (signed && markedKind);
   const ordinaryKind = kind === "income" || kind === "expense";
   const possibleLeg = !completeTransfer && (legKind || isTransfer(kind) || (ordinaryKind && hintedLeg));
   if (possibleLeg && transfer_reference === INVALID_CELL) throw new Error(INVALID_FIELD);
   const transferKind = isTransfer(kind) ? kind : markedKind ?? "transfer";
-  const category = originalCategory || (completeTransfer || possibleLeg ? "이체"
-    : Object.hasOwn(positions, "category") ? "" : "미분류");
+  const transfer = completeTransfer || possibleLeg;
+  if (!transfer && signed && subcategory && transferMarker(subcategory)) {
+    throw new Error("소분류의 이체 표기와 거래 종류를 확인하세요.");
+  }
+  const category = transfer ? originalCategory || "이체"
+    : joinedCategory(originalCategory, subcategory) || (Object.hasOwn(positions, "category") ? "" : "미분류");
   if (!account || !category || counter_account === account || (counter_account && !completeTransfer && !possibleLeg)) {
     throw new Error("거래 종류와 분류, 출금·입금 자산을 확인하세요.");
   }
@@ -334,25 +358,7 @@ export async function importFingerprint(rows) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function previewWorkbook(workbook, custom = {}, kindMode = "type") {
-  const headers = (workbook.rows.get(1) ?? []).map(value => value === INVALID_CELL ? "" : trim(value));
-  const columns = headers.filter(Boolean);
-  if (new Set(columns).size !== columns.length) throw new Error("서로 다른 열 제목을 사용해 주세요.");
-  const byName = new Map(columns.map(column => [keyOf(column), column]));
-  const mapping = {};
-  for (const [key, choices] of Object.entries(labels)) {
-    if (key === "kind" && kindMode !== "type") continue;
-    const column = Object.hasOwn(custom, key)
-      ? custom[key] : [...choices, key].map(alias => byName.get(keyOf(alias))).find(Boolean);
-    if (!column) continue;
-    if (Object.values(mapping).includes(column)) throw new Error("한 열을 두 항목에 연결할 수 없습니다.");
-    mapping[key] = column;
-  }
-  const needed = kindMode === "type" ? [...required, "kind"] : required;
-  const missing = needed.filter(key => !Object.hasOwn(mapping, key));
-  const result = {sheets: workbook.sheets, sheet: workbook.sheet, columns, mapping, kindMode, missing, rows: [], legacySource: null};
-  if (missing.length) return result;
-  const positions = Object.fromEntries(Object.entries(mapping).map(([key, column]) => [key, headers.indexOf(column)]));
+function previewRows(workbook, positions, kindMode) {
   const rows = new Map();
   const groups = new Map();
   for (const [number, cells] of workbook.rows) {
@@ -373,8 +379,43 @@ export async function previewWorkbook(workbook, custom = {}, kindMode = "type") 
     }
   }
   reconcileTransfers(groups, rows);
-  result.rows = [...rows.values()];
-  const normalized = result.rows.filter(row => row.status === "ready").map(({status, message, ...row}) => row);
+  return [...rows.values()];
+}
+
+function readyRows(rows) {
+  return rows.filter(row => row.status === "ready").map(({status, message, ...row}) => row);
+}
+
+export async function previewWorkbook(workbook, custom = {}, kindMode = "type") {
+  const headers = (workbook.rows.get(1) ?? []).map(value => value === INVALID_CELL ? "" : trim(value));
+  const columns = headers.filter(Boolean);
+  if (new Set(columns).size !== columns.length) throw new Error("서로 다른 열 제목을 사용해 주세요.");
+  const byName = new Map(columns.map(column => [keyOf(column), column]));
+  const mapping = {};
+  for (const [key, choices] of Object.entries(labels)) {
+    if (key === "kind" && kindMode !== "type") continue;
+    const column = Object.hasOwn(custom, key)
+      ? custom[key] : [...choices, key].map(alias => byName.get(keyOf(alias))).find(Boolean);
+    if (!column) continue;
+    if (Object.values(mapping).includes(column)) throw new Error("한 열을 두 항목에 연결할 수 없습니다.");
+    mapping[key] = column;
+  }
+  const needed = kindMode === "type" ? [...required, "kind"] : required;
+  const missing = needed.filter(key => !Object.hasOwn(mapping, key));
+  const result = {sheets: workbook.sheets, sheet: workbook.sheet, columns, mapping, kindMode, missing, rows: [], legacySource: null};
+  if (missing.length) return result;
+  const positions = Object.fromEntries(Object.entries(mapping).map(([key, column]) => [key, headers.indexOf(column)]));
+  result.rows = previewRows(workbook, positions, kindMode);
+  const normalized = readyRows(result.rows);
   if (normalized.length) result.legacySource = await importFingerprint(normalized);
+  const {subcategory, ...priorPositions} = positions;
+  if (subcategory !== undefined) {
+    // Reproduce the former projection, including its transfer reconciliation.
+    const rows = readyRows(previewRows(workbook, priorPositions, kindMode));
+    if (rows.length) {
+      const source = await importFingerprint(rows);
+      if (source !== result.legacySource) result.priorProjection = {source, rows};
+    }
+  }
   return result;
 }

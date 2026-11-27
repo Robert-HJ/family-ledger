@@ -198,6 +198,91 @@ def verify_typed_transfer(page, base, requests):
     assert [request.url.split("/api/")[-1] for request in requests if request.method == "POST"] == ["exchange/preview"]
 
 
+def verify_separate_categories(page, base):
+    page.goto(base + "/tools/#exchange")
+    expect(page.locator("#import-history-refresh")).to_be_enabled()
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["날짜", "종류", "자산", "대분류", "소분류", "금액", "상대 자산", "사용자 열"])
+    sheet.append(["2025-04-01", "지출", "현금", "식비", "장보기", 120, None, "생필품"])
+    sheet.append(["2025-04-01", "지출", "현금", "교통", None, 80])
+    sheet.append(["2025-04-02", "환불", "현금", "식비>장보기", "식비 > 장보기", 30])
+    sheet.append(["2025-04-02", "지출", "현금", "식비 > 장보기", "LOCAL_ONLY_CONFLICT", 50])
+    sheet.append(["2025-04-02", "지출", "현금", "식비", "=1+1", 70])
+    sheet.append(["2025-04-02", "지출", "현금", "가" * 60, "나" * 40, 90])
+    sheet.append(["2025-04-02", "지출", "현금", None, "외식", 100])
+    sheet.append(["2025-04-03", "이체 출금", "현금", "이체", "저축", 300, "저축"])
+    sheet.append(["2025-04-03", "이체 입금", "저축", "이체", "현금", 300, "현금"])
+    sheet.append(["2025-04-04", "지출", "현금", "의료", "LOCAL_ONLY_NOTE", 135])
+    sheet.append(["2025-04-04", "지출", "현금", "교통/차량", "버스›기차", 25])
+    sheet.append(["2025-04-04", "지출", "현금", "건강", "건강>약국", 35])
+    sheet.append(["2025-04-04", "지출", "현금", "건강", "건강 > 병원 > 건물", 45])
+    sheet.append(["2025-04-04", "지출", "현금", "건강", "이체", 55])
+    requests = []
+    page.on("request", lambda request: requests.append(request))
+    page.locator("#preview-form input").set_input_files({
+        "name": "LOCAL_ONLY_FILENAME.xlsx", "mimeType": XLSX_MIME, "buffer": workbook_bytes(book),
+    })
+    page.get_by_role("button", name="미리보기", exact=True).click()
+    rows = page.locator("#preview-rows tr")
+    categories = rows.locator("td:nth-child(5)")
+    expect(rows).to_have_count(14)
+    assert categories.first.inner_text() == "식비 > 장보기", categories.first.inner_text()
+    child = page.get_by_role("combobox", name="소분류", exact=True)
+    expect(child).to_have_value("소분류")
+    expect(categories.nth(1)).to_have_text("교통")
+    expect(categories.nth(2)).to_have_text("식비 > 장보기")
+    expect(categories.nth(10)).to_have_text("교통/차량 > 버스›기차")
+    expect(categories.nth(11)).to_have_text("건강 > 약국")
+    for number, message in ((5, "분류"), (6, "수식"), (7, "100자"), (8, "분류"), (14, "분류")):
+        expect(rows.nth(number - 2)).to_contain_text(message)
+        expect(page.get_by_label(f"{number}행 가져오기", exact=True)).to_be_disabled()
+    expect(rows.nth(7)).to_contain_text("입금 10행과 연결")
+    expect(categories.nth(7)).to_have_text("이체")
+    expect(page.get_by_label("10행 가져오기", exact=True)).to_be_disabled()
+
+    remap = page.get_by_role("button", name="이 연결로 다시 보기")
+    child.select_option("")
+    remap.click()
+    expect(categories.first).to_have_text("식비")
+    expect(categories.nth(2)).to_have_text("식비>장보기")
+    expect(page.get_by_label("6행 가져오기", exact=True)).to_be_enabled()
+    child.select_option("사용자 열")
+    remap.click()
+    expect(categories.first).to_have_text("식비 > 생필품")
+    child.select_option("소분류")
+    remap.click()
+    expect(categories.first).to_have_text("식비 > 장보기")
+    expect(categories.last).to_have_text("건강 > 이체")
+    mode = page.get_by_label("거래 종류 읽기")
+    mode.select_option("positive-expense")
+    remap.click()
+    expect(rows.last).to_contain_text("소분류의 이체 표기와 거래 종류를 확인하세요.")
+    expect(page.get_by_label("15행 가져오기", exact=True)).to_be_disabled()
+    mode.select_option("type")
+    remap.click()
+    expect(categories.last).to_have_text("건강 > 이체")
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+
+    for number in (2, 3, 4, 9):
+        page.get_by_label(f"{number}행 가져오기", exact=True).check()
+    assert not requests, [(request.method, request.url) for request in requests]
+    submit_exchange(page)
+    expect(page.locator("#import-result")).to_contain_text("4건")
+    posted = [request for request in requests if request.method == "POST"]
+    assert [request.url.split("/api/")[-1] for request in posted] == ["exchange/preview", "exchange/commit"]
+    assert "LOCAL_ONLY" not in posted[0].post_data
+    data = posted[0].post_data_json
+    expected = [(2, "expense", "식비 > 장보기"), (3, "expense", "교통"),
+                (4, "refund", "식비 > 장보기"), (9, "transfer", "이체")]
+    assert [(row["row"], row["kind"], row["category"]) for row in data["rows"]] == expected
+    assert all("subcategory" not in row for row in data["rows"])
+    entries = page.request.get(base + "/api/entries?month=2025-04").json()
+    assert sorted((row["kind"], row["category"]) for row in entries) == sorted(
+        (kind, category) for _, kind, category in expected
+    )
+
+
 def verify(base):
     with sync_playwright() as playwright:
         chromium = os.environ.get("CHROMIUM") or shutil.which("chromium")
@@ -277,6 +362,7 @@ def verify(base):
             replay = [request for request in requests if request.method == "POST"]
             assert len(replay) == 1 and replay[0].post_data_json["source"] == posted[0].post_data_json["source"]
             verify_typed_transfer(page, base, requests)
+            verify_separate_categories(page, base)
             desktop = browser.new_page(viewport={"width": 1280, "height": 900}, storage_state=page.context.storage_state())
             desktop.on("pageerror", lambda error: errors.append(str(error)))
             verify_desktop_reconciliation(desktop, base)
@@ -286,4 +372,4 @@ def verify(base):
 
 
 if __name__ == "__main__":
-    main(verify, "signed Excel, local date range and transfer legs")
+    main(verify, "signed Excel, separate category columns, local date range and transfer legs")
