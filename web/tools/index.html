@@ -34,7 +34,7 @@
       </div>
     </div>
     <div id="import-result"></div>
-    <h2>장부 내보내기</h2><p>엑셀은 열별 대사에 사용하세요. 가구원과 환불 연결까지 복원하려면 운영 백업을 사용하세요.</p><div class="row"><a class="chip" href="/api/exchange/export.xlsx" download>엑셀 다운로드</a><a class="chip" href="/api/exchange/export.csv" download>CSV 다운로드</a></div>
+    <h2>장부 내보내기</h2><p>엑셀은 열별 대사에 사용하세요. 가구원과 환불 연결까지 복원하려면 운영 백업을 사용하세요.</p><div class="row"><button class="chip" data-export="xlsx" type="button">엑셀 다운로드</button><button class="chip" data-export="csv" type="button">CSV 다운로드</button></div>
   </section>
   <section id="budgets" hidden><h2>월 예산</h2><label>조회할 월<input id="budget-month" type="month" required></label><div id="budget-list"></div>
     <form id="budget-form"><h3>예산 설정</h3><div class="grid"><label>지출 분류<input name="category" list="category-names" maxlength="100" placeholder="비워 두면 가구 전체"></label><label>한도(원)<input name="amount_krw" type="number" min="1" max="9000000000000000" step="1" required></label></div><button>예산 저장</button></form></section>

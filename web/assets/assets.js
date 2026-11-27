@@ -1,3 +1,5 @@
+import {applyLedgerContext, ledgerContext, ledgerContextChanged, watchLedgerSessionChanges} from "/session.js";
+
 const byId = id => document.getElementById(id);
 const kinds = { cash: "현금", bank: "은행 계좌", savings: "저축", credit_card: "신용카드", debit_card: "체크카드" };
 const assetKind = asset => asset?.linked_bank_account ? "debit_card" : asset?.kind;
@@ -8,24 +10,68 @@ const dialog = byId("settings");
 const settings = byId("settings-form");
 const dateField = byId("as-of");
 let isOwner = false;
+let profile = null;
+let restarting = false;
 let selectedDate = null;
 let requestNumber = 0;
 let displayedAssets = [];
 
-async function api(path, options) {
-  const response = await fetch(path, options);
+function restartSession() {
+  if (restarting) return;
+  restarting = true;
+  profile = null;
+  isOwner = false;
+  requestNumber++;
+  displayedAssets = [];
+  if (dialog.open) dialog.close();
+  settings.reset();
+  byId("linked-bank").replaceChildren();
+  byId("settings-error").textContent = "";
+  byId("household").textContent = "";
+  byId("asset-list").replaceChildren();
+  byId("ledger").hidden = true;
+  byId("add-asset").hidden = true;
+  notice();
+  location.replace("/");
+}
+
+function requireCurrentSession(subject) {
+  if (restarting || subject !== profile) throw new Error("로그인한 계정이 바뀌었습니다.");
+}
+
+async function api(path, options = {}) {
+  const subject = profile;
+  requireCurrentSession(subject);
+  if (!subject && path !== "/api/me") throw new Error("가계부에서 로그인해 주세요.");
+  const headers = {Accept: "application/json", ...options.headers};
+  applyLedgerContext(headers, subject);
+  const response = await fetch(path, {...options, headers, credentials: "same-origin"});
+  requireCurrentSession(subject);
+  if (ledgerContextChanged(response) || (subject && response.status === 401)) {
+    restartSession();
+    requireCurrentSession(subject);
+  }
   const result = JSON.parse(await response.text(), (_key, value, context) => {
     if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source) {
       return BigInt(context.source);
     }
     return value;
   });
+  requireCurrentSession(subject);
   if (!response.ok) {
     const error = new Error(result.detail || "요청을 처리하지 못했습니다.");
     error.status = response.status;
     throw error;
   }
   return result;
+}
+
+async function checkSession() {
+  const expected = ledgerContext(profile);
+  if (!expected || restarting) return;
+  try {
+    if (ledgerContext(await api("/api/me")) !== expected) restartSession();
+  } catch { /* A transient connection error does not discard the current draft. */ }
 }
 
 function node(tag, text, className) {
@@ -113,6 +159,7 @@ async function loadBalances(cutoff, message = "") {
 }
 
 function showSettings(asset) {
+  if (!isOwner || restarting) return;
   byId("settings-title").textContent = asset ? "자산 설정" : "자산 추가";
   byId("asset-name").value = asset?.name ?? "";
   byId("asset-name").readOnly = Boolean(asset);
@@ -162,6 +209,7 @@ byId("cancel-settings").addEventListener("click", () => dialog.close());
 byId("asset-kind").addEventListener("change", updateKindFields);
 settings.addEventListener("submit", async event => {
   event.preventDefault();
+  if (!isOwner || restarting) return;
   const name = byId("asset-name").value.trim();
   const errorText = byId("settings-error");
   if (!name) {
@@ -190,7 +238,7 @@ settings.addEventListener("submit", async event => {
     dialog.close();
     await loadBalances(selectedDate, "자산 설정을 저장했습니다.");
   } catch (error) {
-    errorText.textContent = error.message || "자산 설정을 저장하지 못했습니다.";
+    if (!restarting) errorText.textContent = error.message || "자산 설정을 저장하지 못했습니다.";
   } finally {
     button.disabled = false;
   }
@@ -198,9 +246,9 @@ settings.addEventListener("submit", async event => {
 
 async function initialize() {
   try {
-    const user = await api("/api/me");
-    isOwner = user.role === "owner";
-    byId("household").textContent = user.household_name;
+    profile = await api("/api/me");
+    isOwner = profile.role === "owner";
+    byId("household").textContent = profile.household_name;
     byId("add-asset").hidden = !isOwner;
     await loadBalances(null);
   } catch (error) {
@@ -208,4 +256,10 @@ async function initialize() {
   }
 }
 
+watchLedgerSessionChanges(checkSession);
+window.addEventListener("focus", checkSession);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkSession();
+});
+window.addEventListener("pageshow", event => { if (event.persisted) checkSession(); });
 initialize();

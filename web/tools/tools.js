@@ -1,4 +1,6 @@
 import {importFingerprint, previewWorkbook, readWorkbook} from "./local-xlsx.js";
+import {applyLedgerContext, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
+  watchLedgerSessionChanges} from "/session.js";
 
 const $ = id => document.getElementById(id);
 const tabs = [...$("tabs").querySelectorAll("a")];
@@ -15,6 +17,7 @@ const today = new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Seoul", year: "n
 const isTransfer = kind => kind === "transfer" || kind === "card_payment";
 const state = {me: null, ready: false, active: "", categories: [], workbook: null, preview: null, exchangeBusy: false};
 let receipts = [];
+let restarting = false;
 const rowChecks = () => [...$("preview-rows").querySelectorAll("input:not([disabled])")];
 const selectedRows = () => rowChecks().filter(input => input.checked).map(input => Number(input.value));
 const refreshTokens = new Map();
@@ -41,7 +44,8 @@ function clearSession() {
   for (const id of ["import-result", "budget-list", "schedule-list", "preset-list", "category-list", "members-list"]) {
     $(id).replaceChildren();
   }
-  for (const id of ["preview-form", "budget-form", "schedule-form", "preset-form", "category-form", "code-form", "leave-form"]) {
+  for (const id of ["preview-form", "budget-form", "schedule-form", "preset-form", "category-form",
+    "code-form", "leave-form", "recover-form"]) {
     $(id).reset();
   }
   $("category-names").replaceChildren();
@@ -49,8 +53,25 @@ function clearSession() {
   showSection();
 }
 
-async function api(path, {method = "GET", data} = {}) {
-  const headers = {Accept: "application/json"};
+function restartSession() {
+  if (restarting) return;
+  restarting = true;
+  clearSession();
+  location.replace("/");
+}
+
+function requireCurrentSession(profile) {
+  if (restarting || profile !== state.me) throw new Error("로그인한 계정이 바뀌었습니다.");
+}
+
+async function request(path, {method = "GET", data, accept = "application/json"} = {}) {
+  const profile = state.me;
+  requireCurrentSession(profile);
+  if (!profile && path !== "me" && path !== "auth/recover") {
+    throw new Error("가계부에서 로그인해 주세요.");
+  }
+  const headers = {Accept: accept};
+  applyLedgerContext(headers, profile);
   let body;
   if (method !== "GET" && method !== "DELETE") {
     headers["Content-Type"] = "application/json";
@@ -62,12 +83,30 @@ async function api(path, {method = "GET", data} = {}) {
   } catch {
     throw new Error("서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요.");
   }
+  requireCurrentSession(profile);
+  if (ledgerContextChanged(response) || (profile && response.status === 401)) {
+    restartSession();
+    requireCurrentSession(profile);
+  }
+  return {response, profile};
+}
+
+async function api(path, options) {
+  const {response, profile} = await request(path, options);
   const json = response.status === 204 ? null : await response.json().catch(() => null);
+  requireCurrentSession(profile);
   if (response.ok) return json;
-  if (response.status === 401 && state.me) clearSession();
   const error = new Error(typeof json?.detail === "string" ? json.detail : "요청을 처리하지 못했습니다. 다시 시도해 주세요.");
   error.status = response.status;
   throw error;
+}
+
+async function checkSession() {
+  const expected = ledgerContext(state.me);
+  if (!expected || restarting) return;
+  try {
+    if (ledgerContext(await api("me")) !== expected) restartSession();
+  } catch { /* A transient connection error does not discard the current draft. */ }
 }
 
 function item(title, hint, actions = []) {
@@ -96,6 +135,8 @@ function action(label, task) {
 }
 
 async function run(controls, task) {
+  if (restarting) return;
+  const profile = state.me;
   const active = state.active;
   const enabled = controls.filter(control => !control.disabled);
   if (!enabled.length) return;
@@ -103,9 +144,11 @@ async function run(controls, task) {
   showNotice();
   try {
     const message = await task();
-    if (message && state.active === active) showNotice(message);
+    if (message && state.me === profile && state.active === active) showNotice(message);
   } catch (error) {
-    if (state.active === active || error.status === 401) showNotice(error.message, true);
+    if (!restarting && state.me === profile && (state.active === active || error.status === 401)) {
+      showNotice(error.message, true);
+    }
   } finally {
     enabled.forEach(control => { control.disabled = false; });
   }
@@ -205,8 +248,13 @@ async function exchangeOperation(task) {
 }
 
 async function previewFile(file, sheet, mapping, kindMode) {
-  if (!mapping) state.workbook = await readWorkbook(file, sheet);
-  renderPreview(await previewWorkbook(state.workbook, mapping, kindMode));
+  const profile = state.me;
+  const workbook = mapping ? state.workbook : await readWorkbook(file, sheet);
+  requireCurrentSession(profile);
+  state.workbook = workbook;
+  const preview = await previewWorkbook(workbook, mapping, kindMode);
+  requireCurrentSession(profile);
+  renderPreview(preview);
 }
 
 async function sourceFor(selectedRows, legacySource) {
@@ -440,6 +488,22 @@ $("commit-import").addEventListener("click", () => {
     saveReceipts();
   })).finally(updateSelection);
 });
+
+for (const button of document.querySelectorAll("[data-export]")) {
+  button.addEventListener("click", () => run([button], async () => {
+    const format = button.dataset.export;
+    const {response, profile} = await request("exchange/export." + format, {accept: "*/*"});
+    if (!response.ok) throw new Error("장부 파일을 다운로드하지 못했습니다.");
+    const contents = await response.blob();
+    requireCurrentSession(profile);
+    const url = URL.createObjectURL(contents);
+    const download = document.createElement("a");
+    download.href = url;
+    download.download = "family-ledger." + format;
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }));
+}
 
 function activeCategories(kind) {
   return state.categories.filter(category => category.kind === kind && !category.archived);
@@ -692,12 +756,14 @@ onSubmit("leave-form", async (form, data) => {
   if (!window.confirm("이 가구에서 나갈까요? 모든 기기에서 로그아웃됩니다.")) return;
   await api("me/leave", {method: "POST", data: {password: data.password, confirm: true}});
   clearSession();
+  signalLedgerSessionChange();
   showNotice("가구에서 나왔습니다. 다시 참여하려면 새 초대 코드가 필요합니다.");
 });
 
 onSubmit("recover-form", async (form, data) => {
   await api("auth/recover", {method: "POST", data});
   form.reset();
+  signalLedgerSessionChange();
   return "비밀번호를 재설정했습니다. 가계부에서 새 비밀번호로 로그인하세요.";
 });
 
@@ -738,6 +804,12 @@ function showSection() {
 }
 
 window.addEventListener("hashchange", showSection);
+watchLedgerSessionChanges(checkSession);
+window.addEventListener("focus", checkSession);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkSession();
+});
+window.addEventListener("pageshow", event => { if (event.persisted) checkSession(); });
 window.addEventListener("pagehide", () => {
   $("new-code").textContent = "";
   $("code-form").reset();

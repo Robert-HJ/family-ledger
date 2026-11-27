@@ -175,7 +175,7 @@ def verify_exchange(page, phone):
     assert base_summary(page) == 2000
     for label, suffix in (("엑셀 다운로드", ".xlsx"), ("CSV 다운로드", ".csv")):
         with page.expect_download() as download:
-            page.get_by_role("link", name=label).click()
+            page.get_by_role("button", name=label).click()
         assert download.value.suggested_filename == "family-ledger" + suffix
         if suffix == ".csv":
             with download.value.path().open(encoding="utf-8-sig", newline="") as csv:
