@@ -282,6 +282,127 @@ class ExchangeTests(unittest.TestCase):
         self.assertEqual(self.commit(second).json()['added'], 1)
         self.assertEqual(self.owner.get('/api/summary?month=2026-11').json()['net_expense_krw'], 2400)
 
+    def test_fresh_retry_of_edited_partial_import_warns_across_source_fingerprints(self):
+        old_rows = (
+            trade(category='식비', amount_krw=1200),
+            trade(day='2026-11-04', amount_krw=2300),
+            trade(day='2026-11-05', category='교통 > 버스', amount_krw=3400),
+            trade(day='2026-11-06', amount_krw=4100),
+        )
+        old_subset = packet(*old_rows, selected=[2, 4])
+        first = self.preview(old_subset).raise_for_status().json()
+        self.commit(first).raise_for_status()
+        entries = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        for entry, day, amount in zip(entries, ['2026-11-22', '2026-11-24'], [4500, 5600]):
+            self.owner.patch('/api/entries/' + entry['id'], headers={'If-Match': f'"{entry["revision"]}"'},
+                             json={'transaction_date': day, 'amount_krw': amount,
+                                   'account': '현금', 'category': '정정'}).raise_for_status()
+
+        # The old mapper kept only the parent for one row. Today's selections have a new source.
+        retry = packet(dict(old_rows[0], category='식비 > 장보기'), *old_rows[1:], selected=[2, 3, 4])
+        self.assertNotEqual(old_subset['source'], retry['source'])
+        member = self.client('member', self.owner.post('/api/invites', json={}).json()['code'])
+        outsider = self.client('outsider')
+        for client, statuses in ((member, ['overlap', 'ready', 'overlap']),
+                                 (outsider, ['ready', 'ready', 'ready'])):
+            preview = self.preview(retry, client=client).raise_for_status().json()
+            self.assertEqual([row['status'] for row in preview['rows']], statuses)
+
+        with TestClient(self.app, base_url='https://ledger.test') as fresh:
+            fresh.post('/api/auth/login', json={'email': 'owner@example.test',
+                                                'password': 'a safe test password'}).raise_for_status()
+            preview = self.preview(retry, client=fresh).raise_for_status().json()
+            self.assertEqual([row['status'] for row in preview['rows']], ['overlap', 'ready', 'overlap'])
+            self.assertEqual(self.commit(preview, [3], client=fresh).raise_for_status().json()['added'], 1)
+            originals = self.preview(old_subset, client=fresh).raise_for_status().json()['rows']
+            self.assertEqual([row['status'] for row in originals], ['duplicate', 'duplicate'])
+            separate = dict(packet(*old_rows, selected=[4]), source='a' * 64, separate=True)
+            reviewed = self.preview(separate, client=fresh).raise_for_status().json()
+            self.assertEqual(reviewed['rows'][0]['status'], 'overlap')
+            self.assertEqual(self.commit(reviewed, client=fresh).raise_for_status().json()['added'], 1)
+        entries = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        self.assertEqual(sorted(entry['amount_krw'] for entry in entries), [2300, 3400, 4500, 5600])
+
+    def test_changed_import_received_after_preview_requires_fresh_review(self):
+        first_row = trade(category='식비')
+        retry = packet(dict(first_row, category='식비 > 장보기'))
+        stale = self.preview(retry).raise_for_status().json()
+        self.assertEqual(stale['rows'][0]['status'], 'ready')
+        batch = self.preview(packet(first_row)).raise_for_status().json()
+        self.commit(batch).raise_for_status()
+        entry, = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        self.owner.patch('/api/entries/' + entry['id'], headers={'If-Match': f'"{entry["revision"]}"'},
+                         json={'amount_krw': 1500}).raise_for_status()
+        self.assertEqual(self.commit(stale).status_code, 409)
+        self.assertEqual(self.preview(retry).raise_for_status().json()['rows'][0]['status'], 'overlap')
+
+    def test_legacy_category_spacing_is_reviewed_without_changing_saved_category(self):
+        rows = (trade(), trade(day='2026-11-05', category='식비\t>\n장보기', amount_krw=2300))
+        retry = packet(rows[0], dict(rows[1], category='식비 > 장보기'))
+        retry['prior_categories'] = {'3': rows[1]['category']}
+        staged = self.preview(retry).raise_for_status().json()
+        self.assertEqual([row['status'] for row in staged['rows']], ['ready', 'ready'])
+        original = self.preview(packet(*rows, selected=[3])).raise_for_status().json()
+        self.commit(original).raise_for_status()
+        entry, = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        self.owner.patch('/api/entries/' + entry['id'], headers={'If-Match': f'"{entry["revision"]}"'},
+                         json={'transaction_date': '2026-11-24', 'amount_krw': 4500, 'account': '현금',
+                               'category': '정정'}).raise_for_status()
+        self.assertEqual(self.commit(staged, [3]).status_code, 409)
+
+        with TestClient(self.app, base_url='https://ledger.test') as fresh:
+            fresh.post('/api/auth/login', json={'email': 'owner@example.test',
+                                                'password': 'a safe test password'}).raise_for_status()
+            canonical_only = {key: value for key, value in retry.items() if key != 'prior_categories'}
+            no_hint = self.preview(canonical_only, client=fresh).raise_for_status().json()
+            self.assertEqual([row['status'] for row in no_hint['rows']], ['ready', 'ready'])
+            preview = self.preview(retry, client=fresh).raise_for_status().json()
+            self.assertEqual([row['status'] for row in preview['rows']], ['ready', 'overlap'])
+            self.assertEqual(self.commit(preview, [3], client=fresh).raise_for_status().json()['added'], 1)
+        entries = self.owner.get('/api/entries?month=2026-11').raise_for_status().json()
+        self.assertEqual(sorted(entry['category'] for entry in entries), ['식비 > 장보기', '정정'])
+        self.assertTrue(all('prior_category' not in entry for entry in entries))
+        export = self.owner.get('/api/exchange/export.csv').raise_for_status().content.decode('utf-8-sig')
+        self.assertNotIn(rows[1]['category'], export)
+        self.assertNotIn('prior_category', export)
+
+    def test_prior_categories_accept_only_selected_rows_with_the_same_category_path(self):
+        data = packet(trade(category='식비 > 장보기'))
+        for invalid in ({'3': '식비>장보기'}, {'02': '식비>장보기'}, {'2': '다른>장보기'},
+                        {'2': '식비 > 장보기 > 추가'}, {'2': ' 식비>장보기'}, {'2': '식비>장보기\u0000'},
+                        {'2': '식비' + ' ' * 100 + '>장보기'}, {'2': '식비 > 장보기'}, {'2': 45}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.preview(dict(data, prior_categories=invalid)).status_code, 422)
+        for prior in ('식비>장보기', '식비\u00a0>\u2003장보기'):
+            with self.subTest(prior=prior):
+                preview = self.preview(dict(data, prior_categories={'2': prior})).raise_for_status().json()
+                self.assertEqual(preview['rows'][0]['status'], 'ready')
+
+    def test_retry_distinguishes_manual_deletion_from_batch_undo(self):
+        rows = (trade(), trade(day='2026-11-05', amount_krw=2300))
+        first = packet(*rows, selected=[2])
+        second = packet(*rows, selected=[3])
+        manual = self.commit(self.preview(first).raise_for_status().json()).raise_for_status().json()
+        undone = self.commit(self.preview(second).raise_for_status().json()).raise_for_status().json()
+        entry = next(entry for entry in self.owner.get('/api/entries?month=2026-11').json()
+                     if entry['transaction_date'] == '2026-11-03')
+        self.owner.delete('/api/entries/' + entry['id'], headers={'If-Match': f'"{entry["revision"]}"'}).raise_for_status()
+        self.assertEqual(self.owner.post('/api/exchange/undo/' + manual['batch_id'], json={}).status_code, 409)
+        self.assertEqual(self.preview(first).raise_for_status().json()['rows'][0]['status'], 'duplicate')
+
+        retry = packet(*rows)
+        before_undo = self.preview(retry).raise_for_status().json()
+        self.assertEqual([row['status'] for row in before_undo['rows']], ['overlap', 'overlap'])
+        undo = self.owner.post('/api/exchange/undo/' + undone['batch_id'], json={})
+        self.assertEqual(undo.raise_for_status().json(), {'removed': 1})
+        self.assertEqual(self.commit(before_undo, [3]).status_code, 409)
+        after_undo = self.preview(retry).raise_for_status().json()
+        self.assertEqual([row['status'] for row in after_undo['rows']], ['overlap', 'ready'])
+        receipt = self.owner.get('/api/exchange/batches').raise_for_status().json()['batches'][0]
+        self.assertEqual(receipt['batch_id'], undone['batch_id'])
+        self.assertTrue(receipt['undone'])
+        self.assertEqual((receipt['first_date'], receipt['last_date']), ('2026-11-05', '2026-11-05'))
+
     def test_explicit_separate_import_can_record_an_identical_purchase_and_replay(self):
         data = packet(trade())
         self.assertEqual(self.preview(dict(data, source='a' * 64)).status_code, 422)

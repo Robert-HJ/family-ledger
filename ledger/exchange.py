@@ -7,6 +7,7 @@ from io import BytesIO, StringIO
 import json
 import re
 import time
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -17,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .auth import current_user
 from .monthly import Entry, monthly_totals
-from .storage import PUBLIC_ENTRY, EntryFields, connection, insert_entry
+from .storage import PUBLIC_ENTRY, EntryFields, connection, entry_request_hash, insert_entry
 
 
 router = APIRouter(prefix='/api/exchange')
@@ -123,6 +124,30 @@ def has_overlap(db, household, row):
     """, {**row, 'household': household}).fetchone() is not None
 
 
+def category_parts(category):
+    parent, _, child = (part.strip() for part in category.partition('>'))
+    return (parent, child) if parent and child and '>' not in child else None
+
+
+def overlap_message(db, household, row, prior_category=None):
+    if has_overlap(db, household, row):
+        return '같은 날짜·자산·금액의 기존 거래가 있습니다.'
+    original = entry_request_hash(row)
+    parts = category_parts(row['category'])
+    parent_only = original
+    if parts and ' > '.join(parts) == row['category']:
+        parent_only = entry_request_hash({**row, 'category': parts[0]})
+    prior = entry_request_hash({**row, 'category': prior_category}) if prior_category else original
+    # An edited or manually deleted import retains its original request and row link.
+    # Undo removes the row link, so that receipt no longer prevents a fresh import.
+    if db.execute("""
+        SELECT 1 FROM entries e JOIN exchange_items i ON i.entry_id=e.id AND i.household_id=e.household_id
+        WHERE e.household_id=? AND e.request_hash IN (?,?,?) LIMIT 1
+    """, (household, original, parent_only, prior)).fetchone():
+        return '이전에 가져온 거래의 원래 내용과 일치합니다.'
+    return ''
+
+
 class ImportRow(EntryFields):
     row: int = Field(strict=True, ge=2, le=MAX_ROWS + 1)
 
@@ -132,6 +157,16 @@ class ImportPreview(BaseModel):
     source: str = Field(min_length=64, max_length=64, pattern='^[a-f0-9]+$')
     rows: list[ImportRow] = Field(min_length=1, max_length=MAX_ROWS)
     separate: StrictBool = False
+    prior_categories: dict[str, Annotated[str, Field(strict=True, min_length=1, max_length=100)]] = Field(
+        default_factory=dict, max_length=MAX_ROWS)
+
+
+def validate_prior_categories(prior_categories, fields_by_row):
+    for number, prior in prior_categories.items():
+        current = fields_by_row.get(number, {}).get('category')
+        parts = category_parts(prior)
+        if not parts or ' > '.join(parts) != current or prior == current or prior != prior.strip():
+            raise HTTPException(422, '선택한 거래의 이전 분류를 확인하세요.')
 
 
 def prepare_preview(payload, user, db):
@@ -139,6 +174,7 @@ def prepare_preview(payload, user, db):
     fields_by_row = {str(row.row): row.model_dump(mode='json', exclude={'row'}) for row in payload.rows}
     if len(fields_by_row) != len(payload.rows):
         raise HTTPException(422, '선택한 행 번호가 중복됩니다.')
+    validate_prior_categories(payload.prior_categories, fields_by_row)
     summary_entries = (
         Entry(household, row.transaction_date, row.kind, row.amount_krw) for row in payload.rows
     )
@@ -153,11 +189,14 @@ def prepare_preview(payload, user, db):
         if not imported and not payload.separate and payload.source != fingerprint(fields_by_row):
             raise HTTPException(422, '선택한 거래와 가져오기 지문이 일치하지 않습니다.')
         for number, fields in fields_by_row.items():
-            status, message = 'ready', ''
+            prior = payload.prior_categories.get(number)
             if int(number) in imported:
                 status, message = 'duplicate', '이 시트에서 이미 가져온 행입니다.'
-            elif has_overlap(db, household, fields):
-                status, message = 'overlap', '같은 날짜·자산·금액의 기존 거래가 있습니다.'
+            else:
+                message = overlap_message(db, household, fields, prior)
+                status = 'overlap' if message else 'ready'
+            if prior:
+                fields['prior_category'] = prior
             fields['status'] = status
             results.append(dict(row=int(number), status=status, message=message))
         db.execute('DELETE FROM exchange_previews WHERE expires_at<=?', (now,))
@@ -247,7 +286,8 @@ def commit(payload: Selection, user=Depends(current_user), db=Depends(connection
         # the same batch do not make each other's previews stale.
         for number in pending:
             row = contents[str(number)]
-            status = 'overlap' if has_overlap(db, household, row) else 'ready'
+            prior = row.pop('prior_category', None)
+            status = 'overlap' if overlap_message(db, household, row, prior) else 'ready'
             if row.get('status') != status:
                 raise HTTPException(409, '가져올 거래의 중복 상태가 바뀌었습니다. 파일을 다시 확인하세요.')
         batch = uuid4().hex

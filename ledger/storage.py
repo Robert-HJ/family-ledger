@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS entries(
   UNIQUE(household_id,author_id,client_id)
 );
 CREATE INDEX IF NOT EXISTS entries_month ON entries(household_id,deleted,transaction_date);
+CREATE INDEX IF NOT EXISTS entries_request_hash ON entries(household_id,request_hash);
 CREATE TABLE IF NOT EXISTS debit_card_links(
   household_id TEXT NOT NULL REFERENCES households(id),
   name TEXT NOT NULL,
@@ -281,18 +282,22 @@ def save_entry_details(db, entry_id, author_id, fields):
     """, (entry_id, stored_payer, merchant, json.dumps(tags, ensure_ascii=False), original_id))
 
 
-def insert_entry(db, user, client_id, fields):
-    """Insert or replay a normalized request within the caller's transaction."""
+def entry_request_hash(fields, author_id=None):
     values = [fields[key] for key in ENTRY_FIELDS]
     details = {key: fields[key] for key in DETAIL_FIELDS if fields.get(key)}
-    if not details.get("original_entry_id") and details.get("payer_id") == user["id"]:
+    if author_id is not None and details.get("payer_id") == author_id and not details.get("original_entry_id"):
         details.pop("payer_id")
     # Keep the original fingerprint byte-for-byte for ordinary v1 requests.
     if details:
         values.append(details)
-    signature = hashlib.sha256(
+    return hashlib.sha256(
         json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+def insert_entry(db, user, client_id, fields):
+    """Insert or replay a normalized request within the caller's transaction."""
+    signature = entry_request_hash(fields, user["id"])
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
     row = db.execute(
