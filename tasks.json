@@ -223,6 +223,16 @@
     "evidence": "f9c6d7a 및 611c732. 임시 도우미 없이 --swift로 빈 체크아웃에서 Swift 28개(로컬 서버 연동 6개 포함)를 실행했고 docs/verification/611c732.json에 저장했다. 도구가 없는 실패 경로와 신호 중단 결과 보존도 검사했다."
   },
   {
+    "id": "verification_timeout",
+    "title": "응답이 없는 검사만 종료하고 남은 검사를 진행",
+    "state": "active",
+    "needs": [
+      "resume_work"
+    ],
+    "acceptance": "시간 제한이 지난 개별 검사와 그 하위 프로세스를 정리하고 실패 지점을 JSON에 남긴다. 뒤의 독립 검사와 사용자 중단 처리도 확인한다.",
+    "checkpoint": "Chromium에서 지연 응답을 기다리는 시나리오가 멈추면 tools/verify_candidate.py의 child.wait()는 무기한 대기했다. 실행 단계별 제한과 tests/test_verify_candidate.py의 실제 정지·인계 검사를 추가한다."
+  },
+  {
     "id": "preview_revision",
     "title": "중간 결과의 화면과 서버를 같은 커밋으로 실행",
     "state": "done",
