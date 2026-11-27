@@ -37,7 +37,7 @@ private enum LedgerDisplay: String, CaseIterable, Identifiable {
 private enum LedgerDestination: Identifiable {
     case assets, budgets, schedules, family
     case favorite(LedgerEntry)
-    case entryDetail(LedgerEntry)
+    case entryDetail(id: String)
 
     var id: String {
         switch self {
@@ -46,7 +46,7 @@ private enum LedgerDestination: Identifiable {
         case .schedules: return "schedules"
         case .family: return "family"
         case .favorite(let entry): return "favorite-" + entry.id
-        case .entryDetail(let entry): return "entry-detail-" + entry.id
+        case .entryDetail(let id): return "entry-detail-" + id
         }
     }
 }
@@ -174,8 +174,8 @@ struct LedgerHomeView: View {
                 LedgerSchedulesView(client: client, user: user) { Task { await refresh() } }
             case .family:
                 FamilyView(client: client, user: user)
-            case .entryDetail(let entry):
-                LedgerEntryDetails(entry: entry)
+            case .entryDetail(let id):
+                LedgerEntryDetails(entryID: id, scope: loadScope, loaded: $loaded)
             case .favorite(let entry):
                 let scope = LedgerSessionScope(server: client.address.url, userId: user.id, householdId: user.householdId)
                 let suggestedName = favoriteSaves.pendingName(for: entry, scope: scope)
@@ -483,7 +483,7 @@ struct LedgerHomeView: View {
                 .accessibilityHint("거래를 수정합니다.")
             } else {
                 Button {
-                    destination = .entryDetail(entry)
+                    destination = .entryDetail(id: entry.id)
                 } label: {
                     HStack(spacing: 8) {
                         row(entry)
@@ -614,41 +614,22 @@ struct LedgerHomeView: View {
 
 private struct LedgerEntryDetails: View {
     @Environment(\.dismiss) private var dismiss
-    let entry: LedgerEntry
+    let entryID: String
+    let scope: LedgerMonthLoadScope
+    @Binding var loaded: (scope: LedgerMonthLoadScope, snapshot: LedgerMonthSnapshot)?
+
+    private var entry: LedgerEntry? {
+        guard let loaded, loaded.scope == scope else { return nil }
+        return loaded.snapshot.entries.first { $0.id == entryID }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    detail("금액", value: LedgerAmount.transaction(entry.amountKrw, kind: entry.kind))
-                    detail("거래 유형", value: entry.kind.label)
-                    detail("날짜", value: entry.transactionDate)
-                    detail("기록 시각", value: entry.recordedAtTitle ?? "알 수 없음")
-                }
-                Section {
-                    detail("작성자", value: entry.authorName)
-                    detail("결제자", value: entry.payerName ?? entry.authorName)
-                    detail(entry.kind.movesFunds ? "출금 자산" : "결제수단·자산", value: entry.account)
-                    if entry.kind.movesFunds, let account = entry.counterAccount, !account.isEmpty {
-                        detail("입금 자산", value: account)
-                    }
-                    if !entry.category.isEmpty {
-                        detail("분류", value: entry.category)
-                    }
-                }
-                if entry.originalEntryId != nil {
-                    Section("원거래") { Text("연결된 지출") }
-                }
-                Section {
-                    if let merchant = entry.merchant, !merchant.isEmpty {
-                        detail("거래처", value: merchant)
-                    }
-                    if let memo = entry.memo, !memo.isEmpty {
-                        detail("메모", value: memo)
-                    }
-                    if let tags = entry.tags, !tags.isEmpty {
-                        detail("태그", value: tags.map { "#" + $0 }.joined(separator: " "))
-                    }
+                if let entry {
+                    entrySections(entry)
+                } else {
+                    Text("이 달에 표시되지 않는 거래예요.")
                 }
             }
             .navigationTitle("거래 보기")
@@ -657,6 +638,40 @@ private struct LedgerEntryDetails: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") { dismiss() }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func entrySections(_ entry: LedgerEntry) -> some View {
+        Section {
+            detail("금액", value: LedgerAmount.transaction(entry.amountKrw, kind: entry.kind))
+            detail("거래 유형", value: entry.kind.label)
+            detail("날짜", value: entry.transactionDate)
+            detail("기록 시각", value: entry.recordedAtTitle ?? "알 수 없음")
+        }
+        Section {
+            detail("작성자", value: entry.authorName)
+            detail("결제자", value: entry.payerName ?? entry.authorName)
+            detail(entry.kind.movesFunds ? "출금 자산" : "결제수단·자산", value: entry.account)
+            if entry.kind.movesFunds, let account = entry.counterAccount, !account.isEmpty {
+                detail("입금 자산", value: account)
+            }
+            if !entry.category.isEmpty {
+                detail("분류", value: entry.category)
+            }
+        }
+        if entry.originalEntryId != nil {
+            Section("원거래") { Text("연결된 지출") }
+        }
+        Section {
+            if let merchant = entry.merchant, !merchant.isEmpty {
+                detail("거래처", value: merchant)
+            }
+            if let memo = entry.memo, !memo.isEmpty {
+                detail("메모", value: memo)
+            }
+            if let tags = entry.tags, !tags.isEmpty {
+                detail("태그", value: tags.map { "#" + $0 }.joined(separator: " "))
             }
         }
     }

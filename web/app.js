@@ -338,7 +338,7 @@ async function loadMonth({quiet = false} = {}) {
   try {
     const qs = "?month=" + encodeURIComponent(request.month);
     const entries = await api("entries" + qs + "&category_paths=true");
-    if (request.id !== state.fetchId || (quiet && state.section !== "ledger")) return;
+    if (request.id !== state.fetchId || request.month !== state.month || (quiet && state.section !== "ledger")) return;
     entries.sort((a,b) => b.transaction_date.localeCompare(a.transaction_date));
     const totals = entries.reduce(addToTotals, emptyTotals());
     text("out-total", won(totals.expense));
@@ -354,6 +354,7 @@ async function loadMonth({quiet = false} = {}) {
     if (clearedCategory && ["clear-date", "account-filter"].includes(focused?.id)) {
       document.querySelector('[data-view="category"]').focus({preventScroll: true});
     } else if (quiet) restoreLedgerFocus(focused);
+    refreshSharedEntry(request.month);
   } catch(err) {
     if (!quiet && request.id === state.fetchId && state.me) {
       renderViews(true); text("entry-list","거래를 불러오지 못했습니다."); message("workspace-error", err.message);
@@ -836,9 +837,12 @@ function addTags() {
   } catch (error) { message("entry-error", error.message); }
 }
 
+function defaultFavoriteName(item) {
+  return [...(item.merchant || item.memo || entryTitle(item)).trim()].slice(0, 40).join("").trim();
+}
+
 function populateEntry(item, preset, origin) {
   const readOnly = Boolean(item && item.author_id !== state.me.id);
-  const linked = Boolean(origin || item?.original_entry_id);
   state.edit = readOnly ? null : item;
   state.openedEntry = item;
   state.refundSource = origin;
@@ -850,7 +854,7 @@ function populateEntry(item, preset, origin) {
   $("favorite-entry").open = false;
   shown("entry-presets", !item && !origin);
   shown("favorite-entry", Boolean(item && item.kind !== "refund"));
-  $("favorite-name").value = item ? [...(item.merchant || item.memo || entryTitle(item)).trim()].slice(0, 40).join("").trim() : "";
+  $("favorite-name").value = item ? defaultFavoriteName(item) : "";
   message("preset-picker-status", ""); message("preset-save-status", ""); message("preset-save-error", "");
   text("dialog-title", origin ? "부분 환불 기록" : readOnly ? "거래 보기" : item ? "거래 수정" : "거래 입력");
   text("save-entry", item ? "변경 저장" : "저장");
@@ -859,6 +863,13 @@ function populateEntry(item, preset, origin) {
   shown("entry-refund", item?.kind === "expense");
   message("entry-error", "");
   setEntryConflict(state.edit && !entryWriteTag(state.edit) ? "unavailable" : null);
+  renderEntryFields(preset);
+}
+
+function renderEntryFields(preset, preserveExtra = false) {
+  const item = state.openedEntry, origin = state.refundSource;
+  const readOnly = Boolean(item && !state.edit);
+  const linked = Boolean(origin || item?.original_entry_id);
   message("entry-link", origin ? `원거래 ${origin.transaction_date} · ${entryTitle(origin)} · ${won(origin.amount_krw)}`
     : linked ? "원거래에 연결된 환불" : "");
 
@@ -886,13 +897,39 @@ function populateEntry(item, preset, origin) {
   $("entry-memo").value = origin ? "" : fields?.memo || "";
   $("entry-merchant").value = origin ? "" : fields?.merchant || "";
   const hasDetails = Boolean($("entry-merchant").value || state.entryTags.length || (item?.payer_id && item.payer_id !== item.author_id));
+  const extra = $("entry-extra");
+  if (!preserveExtra || extra.hidden || !hasDetails) extra.open = hasDetails && !preset;
   shown("entry-extra", !readOnly || hasDetails);
-  $("entry-extra").open = hasDetails && !preset;
   shown("entry-tag", !readOnly);
   shown("add-tag", !readOnly);
   updatePayerOptions(item?.payer_id || "");
   renderTags(readOnly);
   entryFields();
+}
+
+function refreshSharedEntry(month) {
+  const dialog = $("entry-dialog"), item = state.openedEntry;
+  if (state.section !== "ledger" || !dialog.open || !item || state.edit || state.refundSource ||
+      item.transaction_date.slice(0, 7) !== month) return;
+  const latest = state.entries.find(entry => entry.id === item.id);
+  if (!latest) {
+    state.openedEntry = null;
+    dialog.close();
+    message("notice", "선택한 달에서 이 거래를 볼 수 없습니다.");
+    return;
+  }
+  if (JSON.stringify(latest) === JSON.stringify(item)) return;
+
+  const focused = document.activeElement;
+  state.openedEntry = latest;
+  state.entryTags = [...(latest.tags ?? [])];
+  if (!$("favorite-entry").open && $("favorite-name").value === defaultFavoriteName(item)) {
+    $("favorite-name").value = defaultFavoriteName(latest);
+  }
+  shown("favorite-entry", latest.kind !== "refund");
+  shown("entry-refund", latest.kind === "expense");
+  renderEntryFields(null, true);
+  if (dialog.contains(focused) && focused.closest("[hidden]")) $("close-dialog").focus({preventScroll: true});
 }
 
 function openEntry(item = null, preset = null) {
