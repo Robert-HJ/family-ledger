@@ -109,32 +109,32 @@
   {
     "id": "resume_work",
     "title": "중단 후 같은 작업 재개와 완료 판정 검사",
-    "state": "active",
+    "state": "done",
     "needs": [
       "reference"
     ],
     "acceptance": "새 프로세스가 진행 중 작업의 체크포인트를 읽고 선택한다. 대기열이 비고 출시 근거가 없으면 제품 요구를 재대조한다. 웹·iPhone 배포는 각각 풀 수 있다.",
-    "checkpoint": "tools/queue.py --json 및 tests/test_queue.py 작업 중. 현재 diff와 담당 상태를 확인하고 큐 테스트와 새 체크아웃 검사를 이어간다."
+    "evidence": "8ac861a의 새 체크아웃에서 resume_work 체크포인트와 독립 실행 후보 9개 복구. tests/test_queue.py 12건 및 tests/test_watch_progress.py의 런타임 재시작·중복 호출·정체 관측 3건 통과."
   },
   {
     "id": "month_end_web",
     "title": "웹에서 분류와 결제수단별 순지출을 거래와 대조",
-    "state": "active",
+    "state": "done",
     "needs": [
       "daily"
     ],
     "acceptance": "선택한 달과 분류의 거래를 결제수단으로 좁힌다. 표시 행과 환불을 합친 소계를 데스크톱·모바일 브라우저에서 확인한다.",
-    "checkpoint": "web 장부 담당이 분류 상세 목록과 결제수단 필터를 작업 중. tests/browser와 web의 diff를 대조한다."
+    "evidence": "bf6a7ce. Chromium 데스크톱 및 375px 모바일에서 11월 식비 67,000원, 카드 60,000원, 현금 7,000원, 12월 환불 −10,000원. docs/previews/category-account.png."
   },
   {
     "id": "month_end_ios",
     "title": "아이폰 분류 상세·결제수단별 거래와 순지출",
-    "state": "active",
+    "state": "done",
     "needs": [
       "daily"
     ],
     "acceptance": "선택한 달·분류·결제수단에서 환불을 반영한 소계와 표시 행이 일치한다. 공통 Swift 검사와 네이티브 시나리오를 남긴다. 실제 iOS 화면 실행은 ios에서 검증한다.",
-    "checkpoint": "ios/App/LedgerHomeView.swift와 ios/Core에서 월말 화면과 행·소계 함수를 구현 중. Swift 테스트와 앱 구문을 점검한다."
+    "evidence": "821a3e2. Swift 검사 21개(임시 서버 연동 4개), iOS 대상 구문과 스킴 검사 통과. SDK·시뮬레이터 실행은 ios에 남아 있다."
   },
   {
     "id": "household_restore",
@@ -150,14 +150,14 @@
   {
     "id": "shared_acceptance",
     "title": "세 가구원의 웹·Swift 월 집계 시나리오",
-    "state": "active",
+    "state": "done",
     "needs": [
       "details",
       "assets",
       "membership"
     ],
     "acceptance": "세 계정과 별도 가구에서 월 지출 40,000→35,000→30,000원, 100,000원 이체, 익월 날짜·타 가구 격리를 같은 서버에서 검증한다.",
-    "checkpoint": "DECISIONS.md 인수 시나리오 1–5를 재현하는 합성 장부와 독립 검사를 작성한다."
+    "evidence": "f6d52c5. tests/browser/three_member_ledger_smoke.py에서 웹과 Swift로 40,000→35,000→30,000원 및 별도 가구 격리 확인. 100,000원 이체를 지출에 포함시킨 임시 변이도 검출."
   },
   {
     "id": "excel_formats",
@@ -172,22 +172,24 @@
   {
     "id": "preset_from_entry",
     "title": "저장한 식비를 즐겨찾기로 다시 입력",
-    "state": "ready",
+    "state": "active",
     "needs": [
       "daily",
       "details"
     ],
-    "acceptance": "원거래의 결제수단·분류·마트를 유지하고 다음 날짜에 금액만 바꿔 저장한다. 두 날짜에 35,000원과 28,000원, 식비 63,000원을 가족 계정에서 확인한다."
+    "acceptance": "원거래의 결제수단·분류·마트를 유지하고 다음 날짜에 금액만 바꿔 저장한다. 두 날짜에 35,000원과 28,000원, 식비 63,000원을 가족 계정에서 확인한다.",
+    "checkpoint": "웹·iPhone 원거래 즐겨찾기와 ledger/planning.py의 기존 프리셋 호환 검증 중. tests/browser/preset_reuse_smoke.py와 Swift 검사 확인."
   },
   {
     "id": "recorded_time",
     "title": "거래일·기록 시각·반복 예정일 구분",
-    "state": "ready",
+    "state": "active",
     "needs": [
       "rules",
       "recovery"
     ],
-    "acceptance": "과거 날짜 거래의 최초 서버 기록 시각을 재시도·편집 이후에도 보존한다. 과거 DB의 알 수 없는 시각과 실제 시각을 구별하고 월 집계는 거래일 기준으로 유지한다."
+    "acceptance": "과거 날짜 거래의 최초 서버 기록 시각을 재시도·편집 이후에도 보존한다. 과거 DB의 알 수 없는 시각과 실제 시각을 구별하고 월 집계는 거래일 기준으로 유지한다.",
+    "checkpoint": "ledger/storage.py 및 스키마 v2→v3 변경 중. UTC 최초 기록 시각·레거시 NULL·같은 요청의 불변성·백업 열을 대조한다."
   },
   {
     "id": "debit_link",

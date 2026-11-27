@@ -1,0 +1,62 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from tools.watch_progress import observe
+
+
+class WatchProgressTests(unittest.TestCase):
+    def test_second_hour_observes_stalled_checkpoint_and_commit_clears_it(self):
+        with TemporaryDirectory() as folder:
+            state = Path(folder)
+            report = {"status": "resume", "next": {"id": "ledger", "checkpoint": "check monthly totals"}}
+            first = observe(state, "2026-11-27T01", "abc", report)
+            self.assertEqual(first["action"], "resume")
+            self.assertEqual(observe(state, first["slot"], "abc", report), first)
+            stalled = observe(state, "2026-11-27T02", "abc", report)
+            self.assertEqual(stalled["action"], "inspect_owner_and_resume")
+            self.assertEqual(stalled["checkpoint"]["task"], "ledger")
+            self.assertEqual(observe(state, stalled["slot"], "abc", report), stalled)
+            self.assertEqual(observe(state, "2026-11-27T03", "def", report)["action"], "resume")
+
+    def test_immediate_checkpoint_recovery_and_changed_work(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "family-ledger-observation.json").write_text("{", encoding="utf-8")
+            report = {"status": "ready", "next": {"id": "web"}}
+            self.assertEqual(observe(path, "01", "abc", report)["action"], "ready")
+            report["next"] = {"id": "ios"}
+            self.assertEqual(observe(path, "02", "abc", report)["action"], "ready")
+            for status in ["reconcile", "complete"]:
+                empty = {"status": status, "next": None}
+                self.assertEqual(observe(path, "03", "def", empty)["action"], status)
+                self.assertEqual(observe(path, "04", "def", empty)["action"], status)
+
+    def test_new_python_process_reads_previous_hour_and_reports_real_head(self):
+        root = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory() as folder:
+            copy = Path(folder)
+            (copy / "tools").mkdir()
+            for name in ("queue.py", "watch_progress.py"):
+                (copy / "tools" / name).write_bytes((root / "tools" / name).read_bytes())
+            (copy / "tasks.json").write_text(json.dumps([{
+                "id": "ledger", "title": "거래 저장", "state": "active", "checkpoint": "합계 검증",
+            }]), encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=copy, check=True)
+            subprocess.run(["git", "add", "."], cwd=copy, check=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "checkpoint"], cwd=copy, check=True)
+            command = [sys.executable, str(copy / "tools/watch_progress.py")]
+            first = json.loads(subprocess.check_output(command, cwd=copy, text=True))
+            saved = copy / ".git/family-ledger-observation.json"
+            first["slot"] = "2000-01-01T00"
+            saved.write_text(json.dumps(first), encoding="utf-8")
+            result = subprocess.run(command, cwd=copy, check=True, capture_output=True, text=True)
+            second = json.loads(result.stdout)
+            self.assertEqual(second["action"], "inspect_owner_and_resume")
+            self.assertEqual(second["checkpoint"]["head"], first["checkpoint"]["head"])
+            self.assertEqual(second["runnable"], ["ledger"])
+            self.assertIn("작업자", result.stderr)
