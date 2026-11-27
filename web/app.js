@@ -337,10 +337,13 @@ async function loadMonth({quiet = false} = {}) {
   }
   try {
     const qs = "?month=" + encodeURIComponent(request.month);
-    const [entries, summary] = await Promise.all([api("entries" + qs + "&category_paths=true"), api("summary" + qs)]);
+    const entries = await api("entries" + qs + "&category_paths=true");
     if (request.id !== state.fetchId || (quiet && state.section !== "ledger")) return;
     entries.sort((a,b) => b.transaction_date.localeCompare(a.transaction_date));
-    text("out-total", won(summary.net_expense_krw)); text("in-total", won(summary.income_krw)); text("transfer-total", won(summary.transfers_krw));
+    const totals = entries.reduce(addToTotals, emptyTotals());
+    text("out-total", won(totals.expense));
+    text("in-total", won(totals.income));
+    text("transfer-total", won(totals.transfers));
     if (quiet && $("workspace-error").hidden && JSON.stringify(entries) === JSON.stringify(state.entries)) return;
     const clearedCategory = state.filterCategory && !entries.some(item => belongsToCategory(item, state.filterCategory));
     if (clearedCategory) clearFocus();
@@ -463,6 +466,14 @@ function entryRow(item) {
 }
 const isExpense = item => item.kind === "expense" || item.kind === "refund";
 const expenseChange = item => (item.kind === "refund" ? -1n : 1n) * BigInt(item.amount_krw);
+const emptyTotals = () => ({expense: 0n, income: 0n, transfers: 0n});
+
+function addToTotals(totals, item) {
+  if (isExpense(item)) totals.expense += expenseChange(item);
+  else if (item.kind === "income") totals.income += BigInt(item.amount_krw);
+  else if (transfer(item.kind)) totals.transfers += BigInt(item.amount_krw);
+  return totals;
+}
 
 function reportPath(item) {
   if (typeof item.report_group === "string" && item.report_group &&
@@ -541,12 +552,9 @@ function renderCalendar() {
   const counts = new Map();
   const currentDate = today();
   for (const item of state.entries) {
-    const values = counts.get(item.transaction_date) || { count: 0, expense: 0, income: 0 };
+    const values = counts.get(item.transaction_date) || {count: 0, ...emptyTotals()};
     values.count++;
-    if (item.kind==="expense") values.expense += item.amount_krw;
-    if (item.kind==="refund") values.expense -= item.amount_krw;
-    if (item.kind==="income") values.income += item.amount_krw;
-    counts.set(item.transaction_date, values);
+    counts.set(item.transaction_date, addToTotals(values, item));
   }
   for (const day of ["일","월","화","수","목","금","토"]) root.append(el("div",day,"weekday"));
   for (let i=0; i<start; i++) root.append(el("div","","blank-day"));

@@ -65,7 +65,7 @@ def verify_foreground_sync(owner, member, purchase_date):
     owner.keyboard.press("Escape")
     expect(owner.get_by_role("button", name="다른 기기에서 저장 보기")).to_be_visible()
     expect(owner.get_by_role("button", name="반찬 구입 수정")).to_be_focused()
-    assert sorted(before) == ["/api/entries", "/api/summary"], before
+    assert before == ["/api/entries"], before
 
 
 def verify_narrow_keyboard(page):
