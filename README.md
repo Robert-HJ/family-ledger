@@ -16,6 +16,8 @@ LEDGER_DB="$PWD/.local/development.sqlite3" LEDGER_INSECURE_DEV=1 python -m uvic
 
 [가상 엑셀 장부](fixtures/household-example.xlsx)로 이관과 월별 합계를 확인할 수 있다. 개발·자동 검사에는 가상 거래를 쓴다. 개인 원본 장부를 저장소에 포함하지 않는다.
 
+엑셀을 가져온 뒤 탭이 닫히거나 응답이 끊기면 같은 계정으로 로그인해 **장부 관리 → 엑셀 이관 → 엑셀 가져오기 기록**을 연다. 거래 기간과 건수로 반영 여부를 확인하고 해당 묶음을 되돌릴 수 있다. 가져온 거래를 수정했거나 환불이 연결돼 있으면 장부에서 먼저 그 거래를 확인한다. [가져오기 기록 화면](docs/previews/import-history.png)
+
 ## 개발과 검증
 
 ```sh
