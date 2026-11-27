@@ -344,7 +344,7 @@
       "web_session_context"
     ],
     "acceptance": "가상 거래를 가져온 뒤 탭을 닫거나 저장 응답이 유실돼도 새 브라우저에서 같은 작성자가 이력을 찾아 해당 묶음만 되돌린다. 다른 가구원에게는 해당 이력이 보이지 않는다. 다른 묶음·수정한 거래·연결 환불을 보존하고 반복 요청은 중복 반영하지 않는다.",
-    "checkpoint": "74799d1의 웹은 해당 탭 sessionStorage에 남은 가져오기 결과만 읽었다. 서버에 반영된 묶음을 계정·가구별로 다시 조회하고 웹에서 복구하는 경로와 실제 Chromium·API 검사를 추가한다."
+    "checkpoint": "d3e711d의 개인 이력과 b051168의 DB 버전 5를 저장했다. 새 버전은 원래 가져온 거래 기간을 수정·되돌리기 뒤에도 보존한다. 실제 이전 버전 DB·가구 백업 복원, Python 116개 통과. 웹의 새 브라우저·응답 유실 회귀를 구현했고, 남은 검사는 별개 거래 선택 직후 응답 유실과 다른 탭 로그인 확인 지연이다. tests/browser/import_history_smoke.py, excel_formats_smoke.py 및 tools_session_smoke.py를 다시 실행한다."
   },
   {
     "id": "release",
