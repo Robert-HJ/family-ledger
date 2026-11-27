@@ -170,6 +170,13 @@ def verify(base):
             for client, activate in ((page, "click"), (phone, "tap")):
                 verify_report(client, base, activate, "먹거리", "시장")
 
+            page.locator("#clear-date").click()
+            search = page.get_by_role("searchbox", name="거래 검색")
+            search.fill("먹거리 > 시장")
+            expect(page.locator("#entry-list .entry-row")).to_have_count(0)
+            search.fill("식비 > 장보기")
+            expect(page.locator("#entry-list .entry-row")).to_have_count(4)
+
             page.route("**/api/entries?*", lambda route: route.continue_(
                 url=route.request.url.replace("&category_paths=true", "")
             ))
