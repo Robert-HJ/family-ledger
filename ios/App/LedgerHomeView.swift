@@ -67,6 +67,7 @@ struct LedgerHomeView: View {
     @State private var search = ""
     @State private var selectedCategory: String?
     @State private var selectedAccount: String?
+    @State private var favoriteSaves = PendingFavoriteSaves()
 
     private var selectedDay: Date? { display == .calendar ? period.selectedDay : nil }
     private var monthEntries: [LedgerEntry] { loadedMonth == period.key ? entries : [] }
@@ -159,7 +160,12 @@ struct LedgerHomeView: View {
             case .family:
                 FamilyView(client: client, user: user)
             case .favorite(let entry):
-                LedgerSavePresetView(client: client, entry: entry)
+                let scope = LedgerSessionScope(server: client.address.url, userId: user.id, householdId: user.householdId)
+                let suggestedName = favoriteSaves.pendingName(for: entry, scope: scope)
+                    ?? String(entry.title.unicodeScalars.prefix(40))
+                LedgerSavePresetView(name: suggestedName) { name in
+                    _ = try await favoriteSaves.save(entry: entry, name: name, scope: scope, submit: client.savePreset)
+                }
             }
         }
     }

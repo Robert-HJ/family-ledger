@@ -96,6 +96,10 @@ struct EntryEditor: View {
                     } else {
                         DatePicker("날짜", selection: $draft.date, displayedComponents: .date)
                     }
+                    if let entry {
+                        LabeledContent("기록 시각", value: entry.recordedAtTitle ?? "알 수 없음")
+                            .accessibilityIdentifier("entry.recorded-at")
+                    }
                 }.disabled(busy || pending)
                 Section {
                     if linkedRefund {

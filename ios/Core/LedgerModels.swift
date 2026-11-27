@@ -91,6 +91,23 @@ enum LedgerCalendar {
         dayTitleFormatter.string(from: date)
     }
 
+    static func recordedTimeTitle(_ timestamp: String) -> String? {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var date = parser.date(from: timestamp)
+        if date == nil {
+            parser.formatOptions = [.withInternetDateTime]
+            date = parser.date(from: timestamp)
+        }
+        guard let date else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy. M. d. HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
     static func weeks(in date: Date) -> [[Date?]] {
         let calendar = calendar
         let first = shift(date, months: 0)
@@ -173,6 +190,11 @@ struct LedgerUser: Decodable, Identifiable {
     let id, name, email, householdId, householdName, role: String
 }
 
+struct LedgerSessionScope: Hashable {
+    let server: URL
+    let userId, householdId: String
+}
+
 struct Member: Decodable, Identifiable {
     let id, name, role: String
 }
@@ -200,6 +222,7 @@ struct AssetBalance: Decodable, Identifiable {
     let kind: AssetKind?
     let balanceKrw: Int
     let unpaidKrw: Int?
+    let linkedBankAccount: String?
     var id: String { name }
 }
 
@@ -225,24 +248,74 @@ struct EntryPreset: Decodable, Identifiable {
 }
 
 struct EntryPresetPayload: Encodable {
-    let name, clientId: String
+    let name: String
+    var clientId: String?
     let kind: TransactionKind
     let amountKrw: Int
     let category, account, counterAccount, memo: String
     let merchant: String?
     let tags: [String]?
 
-    init(entry: LedgerEntry, name: String, clientId: String) {
-        self.name = name
+    init(entry: LedgerEntry, name: String, clientId: String? = nil) {
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.clientId = clientId
         kind = entry.kind
         amountKrw = entry.amountKrw
-        category = entry.category
-        account = entry.account
-        counterAccount = entry.counterAccount ?? ""
-        memo = entry.memo ?? ""
-        merchant = entry.merchant
-        tags = entry.tags
+        category = entry.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        account = entry.account.trimmingCharacters(in: .whitespacesAndNewlines)
+        counterAccount = entry.counterAccount?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        memo = entry.memo?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let savedMerchant = entry.merchant?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        merchant = savedMerchant.isEmpty ? nil : savedMerchant
+        tags = entry.tags.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+final class PendingFavoriteSaves {
+    private struct Attempt {
+        let scope: LedgerSessionScope
+        let sourceId, name, requestId: String
+        let encodedIntent: Data
+    }
+
+    private var attempts: [Attempt] = []
+
+    @MainActor func pendingName(for entry: LedgerEntry, scope: LedgerSessionScope) -> String? {
+        attempts.last { attempt in
+            attempt.scope == scope && attempt.sourceId == entry.id &&
+                (try? encodeIntent(EntryPresetPayload(entry: entry, name: attempt.name))) == attempt.encodedIntent
+        }?.name
+    }
+
+    @MainActor func save(entry: LedgerEntry, name: String, scope: LedgerSessionScope,
+                         submit: (EntryPresetPayload) async throws -> EntryPreset) async throws -> EntryPreset {
+        var payload = EntryPresetPayload(entry: entry, name: name)
+        let intent = try encodeIntent(payload)
+        let attempt: Attempt
+        if let index = attempts.firstIndex(where: {
+            $0.scope == scope && $0.sourceId == entry.id && $0.encodedIntent == intent
+        }) {
+            attempt = attempts.remove(at: index)
+        } else {
+            attempt = Attempt(scope: scope, sourceId: entry.id, name: payload.name,
+                              requestId: UUID().uuidString, encodedIntent: intent)
+        }
+        attempts.append(attempt)
+        payload.clientId = attempt.requestId
+        do {
+            let favorite = try await submit(payload)
+            attempts.removeAll { $0.requestId == attempt.requestId }
+            return favorite
+        } catch let error as HTTPFailure where error.status == 410 {
+            attempts.removeAll { $0.requestId == attempt.requestId }
+            throw error
+        }
+    }
+
+    private func encodeIntent(_ payload: EntryPresetPayload) throws -> Data {
+        let encoder = LedgerJSON.encoder
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(payload)
     }
 }
 
@@ -255,12 +328,15 @@ struct LedgerEntry: Decodable, Identifiable {
     let authorId, authorName: String
     let payerId, payerName, merchant, originalEntryId: String?
     let tags: [String]?
+    let recordedAt: String?
 
     var title: String {
         if let merchant, !merchant.isEmpty { return merchant }
         if let memo, !memo.isEmpty { return memo }
         return category.isEmpty ? kind.label : category
     }
+
+    var recordedAtTitle: String? { recordedAt.flatMap(LedgerCalendar.recordedTimeTitle) }
 
     func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)

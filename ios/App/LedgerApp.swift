@@ -133,7 +133,8 @@ private struct RootView: View {
         NavigationStack {
             if store.restoring { ProgressView("가계부를 불러오는 중") }
             else if let client = store.client, let user = store.user {
-                LedgerHomeView(client: client, user: user).id(user.id)
+                LedgerHomeView(client: client, user: user)
+                    .id(LedgerSessionScope(server: client.address.url, userId: user.id, householdId: user.householdId))
             } else {
                 SignInView()
             }

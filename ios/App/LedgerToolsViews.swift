@@ -81,10 +81,17 @@ struct LedgerAssetsView: View {
                 ForEach(snapshot.assets) { asset in
                     VStack(alignment: .leading, spacing: 7) {
                         Text(asset.name).font(.headline)
-                        if let kind = asset.kind {
-                            Text(kind.title).font(.subheadline).foregroundStyle(.secondary)
+                        if let bank = asset.linkedBankAccount {
+                            Text("체크카드 · 연결 계좌 \(bank)").font(.subheadline).foregroundStyle(.secondary)
+                            if asset.balanceKrw != 0 {
+                                LedgerMoneyRow(label: "연결 전 거래 잔액", value: asset.balanceKrw)
+                            }
+                        } else {
+                            if let kind = asset.kind {
+                                Text(kind.title).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            LedgerMoneyRow(label: "잔액", value: asset.balanceKrw)
                         }
-                        LedgerMoneyRow(label: "잔액", value: asset.balanceKrw)
                         if let unpaid = asset.unpaidKrw {
                             LedgerMoneyRow(label: "미납액", value: unpaid, accent: unpaid > 0)
                         }
@@ -141,20 +148,17 @@ struct LedgerBudgetsView: View {
 struct LedgerSavePresetView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: LedgerStore
-    let client: LedgerAPI
-    let entry: LedgerEntry
+    let submit: (String) async throws -> Void
     @State private var name: String
-    @State private var attempt: (name: String, id: String)?
     @State private var busy = false
     @State private var issue: String?
     @State private var saved = false
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    init(client: LedgerAPI, entry: LedgerEntry) {
-        self.client = client
-        self.entry = entry
-        _name = State(initialValue: String(entry.title.unicodeScalars.prefix(40)))
+    init(name: String, submit: @escaping (String) async throws -> Void) {
+        self.submit = submit
+        _name = State(initialValue: name)
     }
 
     var body: some View {
@@ -197,13 +201,11 @@ struct LedgerSavePresetView: View {
             issue = "이름은 40자 이내로 입력해 주세요."
             return
         }
-        let clientID = attempt.flatMap { $0.name == preparedName ? $0.id : nil } ?? UUID().uuidString
-        attempt = (preparedName, clientID)
         issue = nil
         busy = true
         defer { busy = false }
         do {
-            _ = try await client.savePreset(EntryPresetPayload(entry: entry, name: preparedName, clientId: clientID))
+            try await submit(preparedName)
             saved = true
         } catch let failure as HTTPFailure where failure.status == 401 {
             store.report(failure)

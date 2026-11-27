@@ -47,6 +47,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(LedgerCalendar.month(LedgerCalendar.shift(utc, months: 1)), "2027-01")
     }
 
+    func testRecordedTimeUsesSeoulAndLeavesLegacyValuesUnknown() throws {
+        let legacy = #"{"id":"e","transaction_date":"2026-11-01","kind":"expense","amount_krw":1000,"category":"식비","account":"현금","author_id":"a","author_name":"가족"}"#
+        let cases: [(String, String?)] = [
+            ("", nil),
+            (#", "recorded_at": null"#, nil),
+            (#", "recorded_at": "2026-11-30T23:42:00.123Z""#, "2026. 12. 1. 08:42:00"),
+            (#", "recorded_at": "2026-11-30T23:42:00Z""#, "2026. 12. 1. 08:42:00"),
+            (#", "recorded_at": "unavailable""#, nil),
+        ]
+        for (extra, expected) in cases {
+            let data = Data((legacy.dropLast() + extra + "}").utf8)
+            let entry = try LedgerJSON.decoder.decode(LedgerEntry.self, from: data)
+            XCTAssertEqual(entry.recordedAtTitle, expected)
+            XCTAssertEqual(entry.transactionDate, "2026-11-01")
+        }
+    }
+
     func testCalendarIncludesEmptyLeapDayAndPadsCompleteWeeks() throws {
         let february = try XCTUnwrap(LedgerCalendar.parseDay("2028-02-10"))
         let weeks = LedgerCalendar.weeks(in: february)
@@ -152,6 +169,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(snapshot.assets.map(\.kind), [.bank, .creditCard, nil])
         XCTAssertEqual(snapshot.assets.map(\.balanceKrw), [95_000, -5_000, 0])
         XCTAssertEqual(snapshot.assets.map(\.unpaidKrw), [nil, 5_000, nil])
+    }
+
+    func testDebitAssetUsesAnAdditiveBankLinkForOlderDecoders() throws {
+        struct PreviousAsset: Decodable {
+            let name: String
+            let kind: AssetKind?
+            let balanceKrw: Int
+            let unpaidKrw: Int?
+        }
+        let data = Data(#"{"name":"생활비 체크카드","kind":null,"linked_bank_account":"생활비 통장","balance_krw":0,"unpaid_krw":null}"#.utf8)
+        let legacy = try LedgerJSON.decoder.decode(PreviousAsset.self, from: data)
+        XCTAssertEqual(legacy.name, "생활비 체크카드")
+        XCTAssertNil(legacy.kind)
+        XCTAssertEqual(legacy.balanceKrw, 0)
+        XCTAssertNil(legacy.unpaidKrw)
+        let current = try LedgerJSON.decoder.decode(AssetBalance.self, from: data)
+        XCTAssertEqual(current.linkedBankAccount, "생활비 통장")
     }
 
     func testBudgetPreservesOverallScopeAndNegativeRefundSpend() throws {

@@ -6,6 +6,7 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    @MainActor
     func testNativeFavoriteSharesSavedDetailsAndCreatesOnlyTheNextDayDraft() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)
@@ -31,10 +32,27 @@ final class ServerIntegrationTests: XCTestCase {
 
         let initial = try await owner.entries(month: "2026-11")
         let purchase = try XCTUnwrap(initial.first)
-        let payload = EntryPresetPayload(entry: purchase, name: purchase.title, clientId: UUID().uuidString)
-        let saved = try await owner.savePreset(payload)
-        let replay = try await owner.savePreset(payload)
-        XCTAssertEqual(replay.id, saved.id)
+        let scope = LedgerSessionScope(server: address.url, userId: purchase.authorId, householdId: familyUser.householdId)
+        let favoriteSaves = PendingFavoriteSaves()
+        var savedBeforeResponseWasLost: EntryPreset?
+        do {
+            _ = try await favoriteSaves.save(entry: purchase, name: "  마트 장보기  ", scope: scope) { payload in
+                savedBeforeResponseWasLost = try await owner.savePreset(payload)
+                throw URLError(.networkConnectionLost)
+            }
+            XCTFail("The response was expected to be lost after saving.")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .networkConnectionLost)
+        }
+        let otherUser = LedgerSessionScope(server: address.url, userId: familyUser.id, householdId: scope.householdId)
+        let otherHousehold = LedgerSessionScope(server: address.url, userId: scope.userId, householdId: "different-household")
+        XCTAssertNil(favoriteSaves.pendingName(for: purchase, scope: otherUser))
+        XCTAssertNil(favoriteSaves.pendingName(for: purchase, scope: otherHousehold))
+        let reopenedName = try XCTUnwrap(favoriteSaves.pendingName(for: purchase, scope: scope))
+        XCTAssertEqual(reopenedName, "마트 장보기")
+        let saved = try await favoriteSaves.save(entry: purchase, name: reopenedName, scope: scope, submit: owner.savePreset)
+        XCTAssertEqual(saved.id, savedBeforeResponseWasLost?.id)
+        XCTAssertNil(favoriteSaves.pendingName(for: purchase, scope: scope))
         let outsideFavorites = try await outsider.presets()
         XCTAssertTrue(outsideFavorites.isEmpty)
 
@@ -51,9 +69,38 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(shared.map(\.amountKrw), [28_000, 35_000])
         XCTAssertTrue(shared.allSatisfy { $0.merchant == "마트" && $0.tags == ["장보기", "가족"] })
         XCTAssertEqual(shared.first?.payerId, familyUser.id)
+        XCTAssertNotNil(shared.first?.recordedAtTitle)
         let food = try XCTUnwrap(LedgerExpenseCategory.grouped(shared).first)
         XCTAssertEqual(food.id, "식비")
         XCTAssertEqual(food.selection(account: "생활비 카드").netExpenseKrw, 63_000)
+        let alternateName = "주말 장보기"
+        var deletedFavoriteID: String?
+        do {
+            _ = try await favoriteSaves.save(entry: purchase, name: alternateName, scope: scope) { payload in
+                let created = try await owner.savePreset(payload)
+                deletedFavoriteID = created.id
+                let url = address.url.appendingPathComponent("api/presets/\(created.id)")
+                var delete = URLRequest(url: url)
+                delete.httpMethod = "DELETE"
+                delete.setValue(address.url.absoluteString, forHTTPHeaderField: "Origin")
+                let (_, response) = try await owner.session.data(for: delete)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+                throw URLError(.networkConnectionLost)
+            }
+            XCTFail("The second response was also expected to be lost.")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .networkConnectionLost)
+        }
+        do {
+            _ = try await favoriteSaves.save(entry: purchase, name: alternateName, scope: scope, submit: owner.savePreset)
+            XCTFail("A deleted favorite still accepted a replay.")
+        } catch let error as HTTPFailure {
+            XCTAssertEqual(error.status, 410)
+        }
+        XCTAssertNil(favoriteSaves.pendingName(for: purchase, scope: scope))
+        let recreated = try await favoriteSaves.save(entry: purchase, name: alternateName, scope: scope, submit: owner.savePreset)
+        XCTAssertNotEqual(recreated.id, deletedFavoriteID)
+        XCTAssertNotEqual(recreated.id, saved.id)
     }
 
     func testNativeClientSharesEntriesWithinHousehold() async throws {
