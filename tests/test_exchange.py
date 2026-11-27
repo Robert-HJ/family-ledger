@@ -373,7 +373,7 @@ class ExchangeTests(unittest.TestCase):
                         {'2': '식비' + ' ' * 100 + '>장보기'}, {'2': '식비 > 장보기'}, {'2': 45}):
             with self.subTest(invalid=invalid):
                 self.assertEqual(self.preview(dict(data, prior_categories=invalid)).status_code, 422)
-        for prior in ('식비>장보기', '식비\u00a0>\u2003장보기'):
+        for prior in ('식비>장보기', '식비\u00a0>\u2003장보기', '식비\ufeff>장보기'):
             with self.subTest(prior=prior):
                 preview = self.preview(dict(data, prior_categories={'2': prior})).raise_for_status().json()
                 self.assertEqual(preview['rows'][0]['status'], 'ready')

@@ -27,6 +27,9 @@ MAX_ROWS = 3000
 SOURCE_PAGE_SIZE = 256
 BATCH_PAGE_SIZE = 20
 PREVIEW_TTL = 20 * 60
+# Use the same whitespace as String.trim() in the workbook mapper.
+CATEGORY_WHITESPACE = (' \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
+                       '\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff')
 XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 LABELS = {
     'transaction_date': ('날짜', '거래일', '거래일자', 'date'),
@@ -125,7 +128,7 @@ def has_overlap(db, household, row):
 
 
 def category_parts(category):
-    parent, _, child = (part.strip() for part in category.partition('>'))
+    parent, _, child = (part.strip(CATEGORY_WHITESPACE) for part in category.partition('>'))
     return (parent, child) if parent and child and '>' not in child else None
 
 
@@ -165,7 +168,8 @@ def validate_prior_categories(prior_categories, fields_by_row):
     for number, prior in prior_categories.items():
         current = fields_by_row.get(number, {}).get('category')
         parts = category_parts(prior)
-        if not parts or ' > '.join(parts) != current or prior == current or prior != prior.strip():
+        if (not parts or ' > '.join(parts) != current or prior == current
+                or prior != prior.strip(CATEGORY_WHITESPACE)):
             raise HTTPException(422, '선택한 거래의 이전 분류를 확인하세요.')
 
 
