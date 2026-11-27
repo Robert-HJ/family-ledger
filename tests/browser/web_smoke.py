@@ -147,6 +147,7 @@ def submit_exchange(page, *, confirm=True):
 
 def verify_exchange(page, phone):
     verify_spreadsheet_calendar(page, phone)
+    expect(page.locator("#import-history-refresh")).to_be_enabled()
     requests = []
     def observe_request(request):
         requests.append(request)
@@ -504,7 +505,7 @@ def verify(base):
             expect(phone.locator("#out-total")).to_have_text("30,000원")
             verify_category_detail(page, phone, base)
             page.locator("#tools-nav").click()
-            expect(page.get_by_role("heading", name="엑셀 가져오기")).to_be_visible()
+            expect(page.get_by_role("heading", name="엑셀 가져오기", exact=True)).to_be_visible()
             verify_exchange(page, phone)
             verify_planning(page, phone)
             verify_accounts(page, phone)

@@ -1,5 +1,4 @@
-import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
-  watchLedgerSessionChanges} from "./session.js";
+import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange} from "./session.js";
 
 const $ = (id) => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value; };
@@ -141,8 +140,9 @@ function checkLedgerContext(signalled = false) {
   return probe.task;
 }
 
-watchLedgerSessionChanges(() => checkLedgerContext(true));
-installLedgerRestoreGuard({getProfile: () => state.me, onChanged: restartLedger});
+installLedgerRestoreGuard({
+  getProfile: () => state.me, onChanged: restartLedger, onAnonymousSignal: () => checkLedgerContext(true),
+});
 
 function setRegistration(on) {
   state.registration = on;

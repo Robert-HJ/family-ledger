@@ -33,7 +33,16 @@
         <button id="separate-import" type="button" class="secondary" hidden>별개 거래로 가져오기</button>
       </div>
     </div>
-    <div id="import-result"></div>
+    <div id="import-result" role="region" aria-labelledby="import-history-title">
+      <h2 id="import-history-title">엑셀 가져오기 기록</h2>
+      <div id="import-feedback" role="status"></div>
+      <div id="import-history-status" role="status"></div>
+      <ul id="import-batches" role="list"></ul>
+      <div class="row">
+        <button id="import-history-refresh" class="secondary" type="button">기록 새로고침</button>
+        <button id="import-history-more" class="secondary" type="button" hidden>이전 기록 더 보기</button>
+      </div>
+    </div>
     <h2>장부 내보내기</h2><p>엑셀은 열별 대사에 사용하세요. 가구원과 환불 연결까지 복원하려면 운영 백업을 사용하세요.</p><div class="row"><button class="chip" data-export="xlsx" type="button">엑셀 다운로드</button><button class="chip" data-export="csv" type="button">CSV 다운로드</button></div>
   </section>
   <section id="budgets" hidden><h2>월 예산</h2><label>조회할 월<input id="budget-month" type="month" required></label><div id="budget-list"></div>

@@ -27,15 +27,7 @@ export function signalLedgerSessionChange() {
   }
 }
 
-export function watchLedgerSessionChanges(callback) {
-  const listener = event => {
-    if (event.key === sessionSignal && event.newValue !== null) callback();
-  };
-  window.addEventListener("storage", listener);
-  return () => window.removeEventListener("storage", listener);
-}
-
-export function installLedgerRestoreGuard({getProfile, onChanged}) {
+export function installLedgerRestoreGuard({getProfile, onChanged, onAnonymousSignal}) {
   const style = document.createElement("style");
   style.textContent = `
     body[data-ledger-suspended] > :not(#session-shield) { display: none !important; }
@@ -65,9 +57,16 @@ export function installLedgerRestoreGuard({getProfile, onChanged}) {
   let suspended = null;
   function arm() {
     const profile = getProfile();
-    if (!ledgerContext(profile)) return;
+    if (!ledgerContext(profile)) return false;
     if (!suspended) suspended = {profile, focused: document.activeElement, request: null};
     document.body.dataset.ledgerSuspended = "";
+    return true;
+  }
+  function cancelProbe() {
+    const request = suspended?.request;
+    if (!request) return;
+    suspended.request = null;
+    request.abort();
   }
   function reveal() {
     const {focused} = suspended;
@@ -115,9 +114,16 @@ export function installLedgerRestoreGuard({getProfile, onChanged}) {
   window.addEventListener("pagehide", event => {
     if (!event.persisted) return;
     arm();
-    if (suspended?.request) {
-      suspended.request.abort();
-      suspended.request = null;
+    cancelProbe();
+  });
+  window.addEventListener("storage", event => {
+    if (event.key !== sessionSignal || event.newValue === null) return;
+    if (arm()) {
+      // A newer login signal may refer to a different shared cookie.
+      cancelProbe();
+      verify();
+    } else {
+      onAnonymousSignal?.();
     }
   });
   window.addEventListener("pageshow", event => {

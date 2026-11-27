@@ -1,5 +1,4 @@
-import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged,
-  watchLedgerSessionChanges} from "/session.js";
+import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged} from "/session.js";
 
 const byId = id => document.getElementById(id);
 const kinds = { cash: "현금", bank: "은행 계좌", savings: "저축", credit_card: "신용카드", debit_card: "체크카드" };
@@ -257,7 +256,6 @@ async function initialize() {
   }
 }
 
-watchLedgerSessionChanges(checkSession);
 window.addEventListener("focus", checkSession);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") checkSession();

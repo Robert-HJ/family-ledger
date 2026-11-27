@@ -141,7 +141,8 @@ def verify(base):
             page.goto(base)
             register(page, "엑셀", "statement@example.com")
             page.goto(base + "/tools/#exchange")
-            expect(page.get_by_role("heading", name="엑셀 가져오기")).to_be_visible()
+            expect(page.get_by_role("heading", name="엑셀 가져오기", exact=True)).to_be_visible()
+            expect(page.locator("#import-history-refresh")).to_be_enabled()
             verify_typed_fingerprint(page)
             requests = []
             page.on("request", lambda request: requests.append(request))

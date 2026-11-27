@@ -1,6 +1,5 @@
 import {importFingerprint, previewWorkbook, readWorkbook} from "./local-xlsx.js";
-import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange,
-  watchLedgerSessionChanges} from "/session.js";
+import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange} from "/session.js";
 
 const $ = id => document.getElementById(id);
 const tabs = [...$("tabs").querySelectorAll("a")];
@@ -14,9 +13,10 @@ const importColumns = {...columns, account: "자산·결제수단", counter_acco
 const formatter = new Intl.NumberFormat("ko-KR");
 const won = value => `${formatter.format(value)}원`;
 const today = new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit"}).format();
+const recordedAt = new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "medium"});
 const isTransfer = kind => kind === "transfer" || kind === "card_payment";
 const state = {me: null, ready: false, active: "", categories: [], workbook: null, preview: null, exchangeBusy: false};
-let receipts = [];
+let importHistory = {batches: [], next: null, loading: false};
 let restarting = false;
 const rowChecks = () => [...$("preview-rows").querySelectorAll("input:not([disabled])")];
 const selectedRows = () => rowChecks().filter(input => input.checked).map(input => Number(input.value));
@@ -37,13 +37,15 @@ function showNotice(message = "", error = false) {
 function clearSession() {
   state.me = null;
   state.categories = [];
-  receipts = [];
+  importHistory = {batches: [], next: null, loading: false};
   refreshTokens.clear();
   clearPreview();
   $("new-code").textContent = "";
-  for (const id of ["import-result", "budget-list", "schedule-list", "preset-list", "category-list", "members-list"]) {
+  for (const id of ["import-batches", "import-feedback", "import-history-status", "budget-list",
+    "schedule-list", "preset-list", "category-list", "members-list"]) {
     $(id).replaceChildren();
   }
+  updateImportHistoryControls();
   for (const id of ["preview-form", "budget-form", "schedule-form", "preset-form", "category-form",
     "code-form", "leave-form", "recover-form"]) {
     $(id).reset();
@@ -109,8 +111,8 @@ async function checkSession() {
   } catch { /* A transient connection error does not discard the current draft. */ }
 }
 
-function item(title, hint, actions = []) {
-  const entry = node("div", undefined, "item");
+function item(title, hint, actions = [], tag = "div") {
+  const entry = node(tag, undefined, "item");
   const details = node("div");
   details.append(node("strong", title));
   if (hint) details.append(node("small", hint));
@@ -230,6 +232,7 @@ async function exchangeOperation(task) {
   $("mapping").querySelectorAll("select").forEach(select => { select.disabled = true; });
   $("preview-rows").inert = true;
   updateSelection();
+  updateImportHistoryControls();
   try {
     return await task();
   } finally {
@@ -244,6 +247,7 @@ async function exchangeOperation(task) {
     updateKindMapping();
     $("preview-rows").inert = false;
     updateSelection();
+    updateImportHistoryControls();
   }
 }
 
@@ -294,40 +298,95 @@ function rememberSource(legacySource, source) {
   } catch { /* Invalid or unavailable browser storage falls back to server comparison. */ }
 }
 
-function receiptStorageKey() {
-  return `family-ledger.imports.${state.me.id}`;
+function importMessage(id, message = "", error = false) {
+  const status = $(id);
+  status.textContent = message;
+  status.classList.toggle("error", error);
 }
 
-function loadReceipts() {
+function updateImportHistoryControls() {
+  const busy = importHistory.loading || state.exchangeBusy;
+  $("import-history-refresh").disabled = busy;
+  $("import-history-more").hidden = importHistory.next === null;
+  $("import-history-more").disabled = busy;
+  for (const undo of $("import-batches").querySelectorAll("button")) undo.disabled = busy;
+}
+
+async function readImportHistory(after = null) {
+  const token = Symbol();
+  refreshTokens.set("import-history", token);
+  importHistory.loading = true;
+  updateImportHistoryControls();
+  importMessage("import-history-status", "가져오기 기록을 불러오는 중입니다.");
   try {
-    const stored = JSON.parse(sessionStorage.getItem(receiptStorageKey()));
-    if (Array.isArray(stored)) receipts = stored.filter(batch => /^[a-f0-9]{32}$/.test(batch?.batch_id)
-      && Number.isInteger(batch.added) && Number.isInteger(batch.skipped));
+    const query = after === null ? "" : "?" + new URLSearchParams({after});
+    const page = await api("exchange/batches" + query);
+    if (refreshTokens.get("import-history") !== token) return;
+    if (!Array.isArray(page?.batches)) throw new Error("Invalid import history");
+    importHistory.batches = after === null ? page.batches : [...importHistory.batches, ...page.batches];
+    importHistory.next = page.next;
+    renderImportHistory();
+    importMessage("import-history-status", importHistory.batches.length ? "" : "가져오기 기록이 없습니다.");
   } catch {
-    // The receipts remain available in the current view if browser storage is unavailable.
+    if (refreshTokens.get("import-history") !== token) return;
+    importMessage("import-history-status", "가져오기 기록을 불러오지 못했습니다. 기록 새로고침으로 다시 확인해 주세요.", true);
+  } finally {
+    if (refreshTokens.get("import-history") === token) {
+      importHistory.loading = false;
+      updateImportHistoryControls();
+    }
   }
-  renderReceipts();
 }
 
-function saveReceipts() {
-  try { sessionStorage.setItem(receiptStorageKey(), JSON.stringify(receipts)); }
-  catch { /* Browser storage can be unavailable. */ }
-  renderReceipts();
+function describeImportBatch(batch) {
+  const dates = [...new Set([batch.first_date, batch.last_date].filter(Boolean))].join(" ~ ");
+  const time = batch.recorded_at ? new Date(batch.recorded_at) : null;
+  const recorded = time && Number.isFinite(time.valueOf()) ? `가져온 시각 ${recordedAt.format(time)}` : "";
+  return [dates && `거래일 ${dates}`, recorded].filter(Boolean).join(" · ");
 }
 
-function renderReceipts() {
-  $("import-result").replaceChildren(...receipts.map(batch => {
-    if (batch.removed !== undefined) return item(batch.removed ? `${batch.removed}건을 되돌렸습니다.` : "가져오기가 이미 되돌려졌습니다.");
-    const undo = action("가져오기 되돌리기", async () => {
-      if (!window.confirm(`이번에 가져온 ${batch.added}건을 장부에서 되돌릴까요?`)) return;
-      const result = await api(`exchange/undo/${batch.batch_id}`, {method: "POST"});
-      if (!state.me) return;
-      batch.removed = result.removed;
-      saveReceipts();
-    });
-    return item(`${batch.added}건을 가져왔습니다.`, batch.skipped ? `이미 가져온 ${batch.skipped}건 건너뜀` : "", batch.added ? [undo] : []);
+function renderImportHistory() {
+  const descriptions = importHistory.batches.map(describeImportBatch);
+  $("import-batches").replaceChildren(...importHistory.batches.map((batch, index) => {
+    const description = descriptions[index];
+    let details = description;
+    if (!description || descriptions.some((other, otherIndex) => otherIndex !== index && other === description)) {
+      const prefix = batch.batch_id.slice(0, 8);
+      const id = importHistory.batches.some(other => other !== batch && other.batch_id.startsWith(prefix)) ? batch.batch_id : prefix;
+      details = [description, `기록 ${id}`].filter(Boolean).join(" · ");
+    }
+    const undo = action("가져오기 되돌리기", () => exchangeOperation(async () => {
+      if (!window.confirm(`${details}\n가져온 ${batch.added}건을 장부에서 되돌릴까요?`)) return;
+      importMessage("import-feedback");
+      const result = await changeImport("undo/" + encodeURIComponent(batch.batch_id), undefined, "되돌리기", "removed");
+      if (!result) return;
+      batch.undone = true;
+      renderImportHistory();
+      importMessage("import-feedback", result.removed ? `${result.removed}건을 되돌렸습니다.` : "가져오기가 이미 되돌려졌습니다.");
+    }));
+    const title = batch.undone ? `가져온 ${batch.added}건 · 되돌림` : `${batch.added}건을 가져왔습니다.`;
+    const skipped = batch.skipped ? `이미 가져온 ${batch.skipped}건 건너뜀` : "";
+    return item(title, [details, skipped].filter(Boolean).join(" · "), batch.undone ? [] : [undo], "li");
   }));
 }
+
+async function changeImport(path, data, label, countKey) {
+  const profile = state.me;
+  try {
+    const result = await api("exchange/" + path, {method: "POST", data});
+    if (!Number.isInteger(result?.[countKey])) throw new Error("Invalid import response");
+    return result;
+  } catch (error) {
+    requireCurrentSession(profile);
+    if (error.status >= 400 && error.status < 500) throw error;
+    importMessage("import-feedback", `${label} 결과를 확인하지 못했습니다. 기록을 확인한 뒤 다시 시도해 주세요.`, true);
+    await readImportHistory();
+    return null;
+  }
+}
+
+$("import-history-refresh").addEventListener("click", () => readImportHistory());
+$("import-history-more").addEventListener("click", () => readImportHistory(importHistory.next));
 
 function renderPreview(preview) {
   state.preview = preview;
@@ -464,6 +523,8 @@ $("commit-import").addEventListener("click", () => {
     return fields;
   });
   run([$("commit-import")], () => exchangeOperation(async () => {
+    const profile = state.me;
+    importMessage("import-feedback");
     const source = separateSource ?? await sourceFor(rows, legacySource);
     const data = separateSource ? {source, rows, separate: true} : {source, rows};
     const confirmed = await api("exchange/preview", {method: "POST", data});
@@ -478,14 +539,21 @@ $("commit-import").addEventListener("click", () => {
         ? "중복 가능성이 있는 행은 선택을 해제했습니다. 확인한 뒤 필요한 행만 선택하세요."
         : "이미 가져온 행을 제외했습니다. 동일한 내용이 별개 구매라면 별개 거래로 가져올 수 있습니다.";
     }
-    const batch = await api("exchange/commit", {method: "POST", data: {
+    // Retain the validated source locally even if the commit's reply never arrives.
+    // sourceFor only reuses it once the server confirms it is known.
+    if (!separateSource) rememberSource(legacySource, source);
+    const batch = await changeImport("commit", {
       preview_id: confirmed.preview_id, rows: rows.map(row => row.row),
-    }});
+    }, "가져오기", "added");
+    if (!batch) return;
     clearPreview();
-    if (!state.me) return;
-    rememberSource(legacySource, source);
-    receipts.unshift(batch);
-    saveReceipts();
+    if (separateSource) rememberSource(legacySource, source);
+    if (!batch.added) importMessage("import-feedback", `이미 가져온 ${batch.skipped}건을 건너뛰었습니다.`);
+    await readImportHistory();
+    requireCurrentSession(profile);
+    if (batch.added && !importHistory.batches.some(item => item.batch_id === batch.batch_id)) {
+      importMessage("import-feedback", `${batch.added}건을 가져왔습니다.`);
+    }
   })).finally(updateSelection);
 });
 
@@ -768,6 +836,7 @@ onSubmit("recover-form", async (form, data) => {
 });
 
 const loads = {
+  exchange: () => state.exchangeBusy ? Promise.resolve() : readImportHistory(),
   budgets: () => Promise.all([readBudgets(), readCategories()]),
   schedules: () => Promise.all([readTemplates("schedules"), readCategories()]),
   presets: () => Promise.all([readTemplates("presets"), readCategories()]),
@@ -804,7 +873,6 @@ function showSection() {
 }
 
 window.addEventListener("hashchange", showSection);
-watchLedgerSessionChanges(checkSession);
 window.addEventListener("focus", checkSession);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") checkSession();
@@ -820,7 +888,6 @@ showSection();
 try {
   state.me = await api("me");
   $("household").textContent = state.me.household_name;
-  loadReceipts();
 } catch (error) {
   if (error.status !== 401) {
     state.ready = true;

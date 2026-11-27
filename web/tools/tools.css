@@ -60,6 +60,10 @@ td:nth-child(8) { max-width: 240px; white-space: normal; overflow-wrap: anywhere
 .item > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .item strong, .item small { display: block; }
 .item small { color: var(--muted); }
+#import-result { margin-top: 24px; }
+#import-batches { list-style: none; margin: 0; padding: 0; }
+#import-history-status:not(:empty), #import-feedback:not(:empty) { margin: 8px 0; }
+#import-result .error { color: #973629; }
 output { display: block; overflow-wrap: anywhere; font-weight: 700; margin-top: 8px; }
 #notice:not(:empty) { padding: 8px 11px; margin-bottom: 10px; background: var(--soft); border-radius: 5px; }
 #notice.error { background: var(--accent-soft); color: #973629; }

@@ -121,6 +121,11 @@ def verify_broadcast(browser, base):
         open_ledger(first, base, FAMILY_A)
         open_ledger(second, base, FAMILY_A)
         draft_entry(first, DRAFT)
+        with first.expect_response(base + "/api/me") as unchanged:
+            second.evaluate("async () => (await import('/session.js')).signalLedgerSessionChange()")
+        assert unchanged.value.ok
+        expect(first.locator("#entry-dialog")).to_be_visible()
+        expect(first.locator("#entry-memo")).to_have_value(DRAFT)
         second.locator("#logout").click()
         expect(second.locator("#auth-submit")).to_be_visible()
         expect(first.locator("#entry-dialog")).to_be_hidden()
