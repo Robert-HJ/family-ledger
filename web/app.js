@@ -28,6 +28,7 @@ const state = {
 let saving = false;
 let monthRequest = null;
 let categoryRequest = null;
+let assetOptionsRequest = null;
 let foregroundTimer = 0;
 let foregroundHandled = false;
 let entryOpener = null;
@@ -75,7 +76,9 @@ function resetSession() {
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
   entryPresets = []; presetRequest = null; favoriteRequests.clear();
   $("preset-picker").replaceChildren();
-  monthRequest = null; categoryRequest = null; entryOpener = null;
+  $("accounts").replaceChildren();
+  $("counter-accounts").replaceChildren();
+  monthRequest = null; categoryRequest = null; assetOptionsRequest = null; entryOpener = null;
   resetForegroundRefresh();
   $("entry-list").replaceChildren(); $("category-list").replaceChildren(); $("calendar-grid").replaceChildren(); $("members").replaceChildren();
   $("invite-code").value = ""; shown("invite-panel", false); $("entry-form").reset();
@@ -468,16 +471,46 @@ async function fetchCategories() {
   }
 }
 
+async function fetchAssetOptions() {
+  const session = state.session;
+  const request = api("assets/options");
+  assetOptionsRequest = request;
+  try {
+    const choices = await request;
+    if (session !== state.session || request !== assetOptionsRequest ||
+        !choices || typeof choices !== "object" || Array.isArray(choices)) return;
+    state.assetOptions = new Map(Object.entries(choices));
+    if ($("entry-dialog").open) updateEntryAccounts();
+  } catch {
+    // Keep the available suggestions and let the user continue writing.
+  }
+}
+
+function updateEntryAccounts(changedField) {
+  const kind = $("entry-kind").value;
+  const isTransfer = transfer(kind);
+  if (!isTransfer && changedField) return;
+  const source = $("entry-account").value.trim();
+  const recipient = $("entry-counter").value.trim();
+  const names = [...state.assetOptions.keys(), ...state.entries.flatMap(x => [x.account, x.counter_account]),
+    "현금", "생활비 통장", "생활비 카드"];
+  const allowsDebit = kind === "expense" || kind === "refund";
+  const eligible = names.filter(name => allowsDebit || state.assetOptions.get(name) !== "debit_card");
+  if (changedField !== "entry-account") {
+    options("accounts", isTransfer ? eligible.filter(name => name !== recipient) : eligible);
+  }
+  if (changedField !== "entry-counter") {
+    options("counter-accounts", isTransfer ? eligible.filter(name => name !== source) : []);
+  }
+}
+
 function entryFields() {
   const kind = $("entry-kind").value, isTransfer = transfer(kind);
   shown("counter-field", isTransfer); shown("category-field", !isTransfer);
   $("entry-counter").required = isTransfer; $("entry-category").required = !isTransfer;
   text("account-label", isTransfer ? "출금 자산" : "결제수단");
   updateEntryCategories();
-  const names = [...state.assetOptions.keys(), ...state.entries.flatMap(x => [x.account, x.counter_account]),
-    "현금", "생활비 통장", "생활비 카드"];
-  const allowsDebit = kind === "expense" || kind === "refund";
-  options("accounts", names.filter(name => allowsDebit || state.assetOptions.get(name) !== "debit_card"));
+  updateEntryAccounts();
 }
 function clientId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -688,12 +721,7 @@ function openEntry(item = null, preset = null) {
   $("entry-dialog").showModal();
   if (!item) $("entry-amount").focus();
   if (!item || (state.edit && !item.original_entry_id)) fetchCategories();
-  const session = state.session, draft = state.clientId;
-  api("assets/options").then(value => {
-    if (session !== state.session || draft !== state.clientId || !$("entry-dialog").open) return;
-    state.assetOptions = new Map(Object.entries(value));
-    entryFields();
-  }).catch(() => {});
+  fetchAssetOptions();
   fetchMembers().catch(() => {});
 }
 
@@ -709,6 +737,9 @@ $("entry-tag").addEventListener("keydown", event => {
   addTags();
 });
 $("entry-kind").addEventListener("change",entryFields);
+for (const id of ["entry-account", "entry-counter"]) {
+  $(id).addEventListener("input", () => updateEntryAccounts(id));
+}
 $("new-entry").addEventListener("click",()=>openEntry());
 $("close-dialog").addEventListener("click",()=>{ if (!saving) $("entry-dialog").close(); });
 $("entry-dialog").addEventListener("cancel",e=>{ if (saving) e.preventDefault(); });
