@@ -412,14 +412,14 @@
   {
     "id": "excel_split_categories",
     "title": "엑셀의 대분류·소분류 보존과 기존 파일 다시 가져오기",
-    "state": "active",
+    "state": "done",
     "needs": [
       "local_excel",
       "excel_formats",
       "category_rollup"
     ],
     "acceptance": "선택한 엑셀 소분류가 미리보기, 장부, 가족의 분류별 합계에서 유지된다. 이전 버전에서 일부를 가져온 뒤 거래가 정정됐어도 새 기기에서 자동으로 중복 반영하지 않는다. 사용자가 연결하지 않은 열·선택하지 않은 값은 새 이관 요청에서 제외한다.",
-    "checkpoint": "b0b7513의 실제 Chromium에서 대분류 식비·소분류 장보기·18,500원인 가상 행의 미리보기가 식비로 저장될 준비가 되며 소분류 매핑이 빠짐을 확인했다. web/tools/local-xlsx.js의 분류 열과 web/tools/tools.js의 이관 출처 대조, ledger/exchange.py의 이전 입력 확인을 점검한다."
+    "evidence": "이전 Chromium은 대분류 식비만 가져왔다. 새 버전은 선택한 소분류를 원장까지 보존했고, 같은 가구의 웹 및 Swift에서 분류 합계·예산을 대조했다. 과거 이관 뒤 날짜·금액·자산이 정정된 행과 분류 기호 앞뒤의 기존 공백을 새 기기에서 확인했다. 미선택 내역을 바꿔도 전송된 JSON은 같았다. 같은 금액의 별개 구매, 선택 이관·되돌리기, 가구 복원 뒤 21,000원을 확인했다. f9290c3, docs/verification/f9290c3.json."
   },
   {
     "id": "release",
