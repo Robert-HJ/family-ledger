@@ -677,12 +677,11 @@
   {
     "id": "daily_ledger_visual_review",
     "title": "일별 거래가 바로 보이는 모바일·데스크톱 장부와 독립 기획·성능 점검",
-    "state": "active",
+    "state": "done",
     "needs": [
       "household_month_close"
     ],
     "branch": "design/ledger-daily-view",
-    "checkpoint": "/workspace/ledger-daily-view에서 첫 화면의 거래·입력·장부 선택을 점검하고 합성 장부로 열기 및 상세 응답을 측정한다.",
     "assignments": [
       {
         "role": "웹 디자인 및 구현",
@@ -700,6 +699,7 @@
         "reasoning": "medium"
       }
     ],
-    "acceptance": "390px 모바일과 데스크톱에서 거래 입력·장부 전환·월말 결산을 직접 확인한다. 월별 거래 수와 브라우저·서버 측정 조건을 기록하고 비공개 주소에서 조작을 확인한다."
+    "acceptance": "390px 모바일과 데스크톱에서 거래 입력·장부 전환·월말 결산을 직접 확인한다. 월별 거래 수와 브라우저·서버 측정 조건을 기록하고 비공개 주소에서 조작을 확인한다.",
+    "evidence": "가상 가구로 Chromium 모바일 390×844와 데스크톱 1440×900에서 거래 입력·검색·장부 범위·월말 대사를 독립 검토했다. 모바일 첫 거래 y=643→403, 완전 노출 2→5건. 별도 성능 담당이 선택한 한 달 68건과 2,100건을 측정했다. 웹 화면·수치 대조는 tests/browser/month_close_smoke.py, 반복 검사는 tools/measure_month_close.py, 측정 조건은 docs/operations.md에 있다."
   }
 ]

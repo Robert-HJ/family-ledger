@@ -244,13 +244,10 @@ async function enter(me) {
   shown("auth", false); shown("loading", false); shown("workspace", true); shown("main-nav", true); shown("logout", true); shown("tools-nav", true);
   showLedgerNav(true);
   $("kind-filter").value = ""; $("search").value = ""; setView("list"); message("notice", "");
-  if (openMonthClose && !scopeError) {
-    $("month-close").open = true;
-    $("month-close").querySelector("summary").focus();
-  }
+  if (openMonthClose && !scopeError) $("month-close").open = true;
   fetchCategories();
   fetchMembers().catch(() => {});
-  await loadMonth();
+  await loadMonth({focusClose: openMonthClose && !scopeError});
   if (scopeError && session === state.session) message("workspace-error", scopeError);
   if (session === state.session) await openLinkedPreset(session);
 }
@@ -480,16 +477,18 @@ async function loadAssetOverview(request, quiet) {
   }
 }
 
-async function loadMonth({quiet = false} = {}) {
+async function loadMonth({quiet = false, keepViews = false, focusClose = false} = {}) {
   const request = {id: ++state.fetchId, month: state.month};
   monthRequest = request;
   if (!quiet) {
     setPeriodLabel(); message("workspace-error", "");
-    state.entries = []; renderViews(true);
-    for (const key of ["out-total","in-total","transfer-total"]) text(key, "—");
+    if (!keepViews) {
+      state.entries = []; renderViews(true);
+      for (const key of ["out-total","in-total","transfer-total"]) text(key, "—");
+    }
     clearMonthClose("불러오는 중…");
   }
-  loadAssetOverview(request, quiet);
+  const overview = loadAssetOverview(request, quiet);
   if ($("month-close").open) loadMonthClose(request, quiet);
   try {
     const query = new URLSearchParams({month: request.month, category_paths: "true"});
@@ -516,8 +515,11 @@ async function loadMonth({quiet = false} = {}) {
       renderViews(true); text("entry-list","거래를 불러오지 못했습니다."); message("workspace-error", err.message);
     }
   } finally {
+    // On narrow screens balances and transactions both precede the deep-link target.
+    if (focusClose) await overview;
     if (monthRequest === request) monthRequest = null;
   }
+  if (focusClose && request.id === state.fetchId && state.section === "ledger" && location.hash === "#month-close") focusMonthClose();
 }
 function restoreLedgerFocus(previous) {
   if (!previous?.id || previous.isConnected || !state.me || state.section !== "ledger") return;
@@ -609,8 +611,10 @@ function entryRow(item, inMonthClose = false) {
     title !== item.merchant && item.merchant, route, item.author_name, payer, tags, item.original_entry_id && "연결 환불"
   ].filter(Boolean).join(" · "), "entry-meta");
   const amount = el("span", won(item.amount_krw), "entry-value");
+  const figure = el("span", undefined, "entry-figure");
   details.append(el("span", title, "entry-title"), meta);
-  row.append(kind, details, amount);
+  figure.append(amount, kind);
+  row.append(details, figure);
   if (canOpen) {
     const prefix = inMonthClose ? "month-close-" : "";
     row.id = `${prefix}ledger-entry-${item.id}`;
@@ -708,6 +712,18 @@ function clearMonthCloseLink() {
   url.hash = "";
   history.replaceState(null, "", url);
 }
+
+function focusMonthClose() {
+  const summary = $("month-close").querySelector("summary");
+  summary.focus({preventScroll: true});
+  summary.scrollIntoView({block: "start"});
+}
+
+window.addEventListener("hashchange", () => {
+  if (!state.me || state.section !== "ledger" || location.hash !== "#month-close") return;
+  $("month-close").open = true;
+  focusMonthClose();
+});
 
 $("month-close").addEventListener("toggle", () => {
   if (!$("month-close").open) clearMonthCloseLink();
@@ -826,7 +842,14 @@ function appendEntryGroups(root, entries, inMonthClose = false) {
   let lastDay, group;
   for (const item of entries) {
     if (lastDay !== item.transaction_date) {
-      lastDay = item.transaction_date; group = el("section",undefined,"day-group"); group.append(el("h3",dateTitle(lastDay))); root.append(group);
+      lastDay = item.transaction_date;
+      group = el("section", undefined, "day-group");
+      const date = el("time", dateTitle(lastDay));
+      date.dateTime = lastDay;
+      const heading = el("h3");
+      heading.append(date);
+      group.append(heading);
+      root.append(group);
     }
     group.append(entryRow(item, inMonthClose));
   }
@@ -1370,13 +1393,24 @@ $("entry-form").addEventListener("submit",async e=>{
   if (!snapshot) body.client_id = state.clientId;
   setSaving(true);
   try {
-    await api(snapshot ? "entries/" + encodeURIComponent(snapshot.id) : "entries",
+    const saved = await api(snapshot ? "entries/" + encodeURIComponent(snapshot.id) : "entries",
       {method: snapshot ? "PATCH" : "POST", body, ifMatch});
-    $("entry-dialog").close(); state.month=body.transaction_date.slice(0,7); clearFocus();
+    if (session !== state.session) return;
+    const month = body.transaction_date.slice(0,7);
+    const keepViews = state.view === "calendar" && state.month === month;
+    $("entry-dialog").close(); state.month = month; clearFocus();
     if (state.view === "calendar") state.filterDate = body.transaction_date;
     $("search").value=""; $("kind-filter").value="";
     message("notice", snapshot ? "거래를 수정했습니다." : state.refundSource ? "부분 환불을 기록했습니다." : "거래를 저장했습니다.");
-    await loadMonth();
+    await loadMonth({keepViews});
+    if (session === state.session && state.section === "ledger" && state.view === "calendar"
+        && state.filterDate === body.transaction_date) {
+      const row = $(`ledger-entry-${saved.id}`);
+      if (row) {
+        row.focus({preventScroll: true});
+        row.scrollIntoView({block: "nearest"});
+      }
+    }
   } catch (error) {
     if (session !== state.session) return;
     if (snapshot) reportEntryRequestError(error);

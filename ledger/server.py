@@ -195,12 +195,13 @@ def create_app(db_path=None, *, extra_routers=()):
             with db:
                 db.execute("BEGIN")
                 paths = report_category_paths(db, family)
-                return {
+                snapshot = {
                     "month": month,
                     "entries": month_entries(db, family, month, paths),
                     "assets": extensions.assets.asset_snapshot(db, family, cutoff),
                     "budgets": extensions.planning.budget_results(db, family, month),
                 }
+            return JSONResponse(snapshot)
 
     @app.get("/api/summary")
     def summary(month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)):

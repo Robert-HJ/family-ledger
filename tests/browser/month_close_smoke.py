@@ -222,12 +222,25 @@ def verify_snapshot(base, writer, page):
 
 
 def verify_deep_link(base, page):
+    delayed_assets = []
+    assets_pattern = "**/api/assets?as_of=2025-12-31"
+    page.route(assets_pattern, lambda route: delayed_assets.append(route), times=1)
     page.goto(base + "/?scope=shared&month=2025-12#month-close")
     expect(page.locator("#shared-scope")).to_have_attribute("aria-pressed", "true")
     close = page.locator("#month-close[open]")
     expect(close.get_by_role("button", name="식비", exact=True)).to_contain_text("사용 -5,000원")
-    page.get_by_text("월말 점검", exact=True).click()
+    expect(page.locator("#entry-list")).to_contain_text(REFUND)
+    expect(page.locator("#asset-overview-status")).to_have_text("잔액을 불러오는 중…")
+    assert len(delayed_assets) == 1
+    delayed_assets.pop().continue_()
+    expect(page.locator("#ledger-balances")).to_contain_text(BANK)
+    summary = page.locator("#month-close summary")
+    expect(summary).to_be_focused()
+    expect(summary).to_be_in_viewport(ratio=1)
+    expect(close.locator("#month-close-net")).to_be_in_viewport(ratio=1)
+    summary.click()
     expect(close).to_have_count(0)
+    expect(summary).to_be_in_viewport(ratio=1)
     expect(page).to_have_url(base + "/?month=2025-12")
     page.reload()
     expect(page.locator("#out-total")).to_have_text("-3,800원")
