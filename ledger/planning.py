@@ -185,13 +185,17 @@ def seed(db, family):
                     create_category(db, family, child, kind, parent)
 
 
-@router.get('/categories')
-def categories(user: User, db: Database):
-    family = user['household_id']
+def ensure_categories(db, family):
     if not db.execute('SELECT 1 FROM planning_categories WHERE household_id=? LIMIT 1', (family,)).fetchone():
         with db:
             db.execute('BEGIN IMMEDIATE')
             seed(db, family)
+
+
+@router.get('/categories')
+def categories(user: User, db: Database):
+    family = user['household_id']
+    ensure_categories(db, family)
     return [category_json(row) for row in db.execute(
         'SELECT * FROM planning_categories WHERE household_id=? ORDER BY kind,path', (family,))]
 
@@ -236,6 +240,22 @@ def change_category(key: str, payload: CategoryChange, user: User, db: Database)
         return category_json(get_category(db, family, key))
 
 
+def expense_category_aliases(db, family):
+    return db.execute("""
+        SELECT a.path,c.id,p.id AS parent_id,c.path AS current_path,
+               COALESCE(p.path,c.path) AS current_group
+        FROM planning_category_paths a
+        JOIN planning_categories c ON c.id=a.category_id AND c.household_id=a.household_id AND c.kind=a.kind
+        LEFT JOIN planning_categories p ON p.id=c.parent_id AND p.household_id=c.household_id AND p.kind=c.kind
+        WHERE a.household_id=? AND a.kind='expense'
+    """, (family,)).fetchall()
+
+
+def report_category_paths(db, family):
+    ensure_categories(db, family)
+    return {row['path']: (row['current_group'], row['current_path']) for row in expense_category_aliases(db, family)}
+
+
 def budget_results(db, family, month):
     rows = db.execute("""
         SELECT id,category_id,amount_krw FROM planning_budgets
@@ -243,11 +263,7 @@ def budget_results(db, family, month):
     """, (family, month)).fetchall()
     if not rows:
         return []
-    paths = db.execute("""
-        SELECT a.path,c.id,c.parent_id,c.path AS current_path
-        FROM planning_category_paths a JOIN planning_categories c ON c.id=a.category_id
-        WHERE a.household_id=? AND a.kind='expense'
-    """, (family,)).fetchall()
+    paths = expense_category_aliases(db, family)
     classified = {r['path']: (r['id'], r['parent_id']) for r in paths}
     labels = {r['id']: r['current_path'] for r in paths}
     spent = defaultdict(int)

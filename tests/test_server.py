@@ -4,6 +4,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -179,6 +181,84 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(self.owner.delete(url).is_success)
         self.assertEqual(self.owner.get("/api/entries?month=2026-11").json(), [])
         self.assertEqual(self.owner.post("/api/entries", json=self.entry()).status_code, 410)
+
+    def test_report_uses_budget_category_history_without_rewriting_transactions(self):
+        category_url = "/api/categories"
+        report_url = "/api/entries?month=2026-11"
+        original_root, original_child = "식비", "식비 > 장보기"
+        categories = self.owner.get(category_url).raise_for_status().json()
+        root = next(row for row in categories if row["path"] == original_root)
+        child = next(row for row in categories if row["path"] == original_child)
+        for path in (original_root, original_child):
+            self.owner.put("/api/budgets", json={"month": "2026-11", "category": path, "amount_krw": 50000}).raise_for_status()
+
+        def post(client, name, **fields):
+            return client.post("/api/entries", json=self.entry(client_id=name, **fields)).raise_for_status().json()
+
+        root_entry = post(self.owner, "root", category=original_root, amount_krw=7000)
+        purchase = post(self.owner, "purchase", category=original_child, amount_krw=35000)
+        refund = post(self.owner, "refund", kind="refund", original_entry_id=purchase["id"], amount_krw=10000)
+        unknown = post(self.owner, "unknown", category="식비 > 직접 기록", amount_krw=6000)
+        income = post(self.owner, "income", category=original_child, kind="income")
+        transfer = post(self.owner, "transfer", category=original_child, kind="transfer", counter_account="현금")
+        outsider = self.client()
+        self.new_user(outsider, "outsider")
+        other_root = next(row for row in outsider.get(category_url).json() if row["path"] == original_root)
+        outsider.patch(f"{category_url}/{other_root['id']}", json={"name": "다른 식비"}).raise_for_status()
+        foreign = post(outsider, "foreign", category=original_child, amount_krw=99000)
+        self.owner.patch(f"{category_url}/{root['id']}", json={"name": "먹거리"}).raise_for_status()
+        self.owner.patch(f"{category_url}/{child['id']}", json={"name": "시장", "archived": True}).raise_for_status()
+
+        entries = {row["id"]: row for row in self.owner.get(report_url + "&category_paths=true").raise_for_status().json()}
+        self.assertNotIn(foreign["id"], entries)
+        for original, group, category in ((root_entry, "먹거리", "먹거리"),
+                                          (purchase, "먹거리", "먹거리 > 시장"),
+                                          (refund, "먹거리", "먹거리 > 시장")):
+            projected = entries[original["id"]]
+            self.assertEqual(projected, original | {"report_group": group, "report_category": category})
+        for original in (unknown, income, transfer):
+            self.assertEqual(entries[original["id"]], original)
+        plain = self.owner.get(report_url).raise_for_status().json()
+        self.assertCountEqual(plain, [root_entry, purchase, refund, unknown, income, transfer])
+        other_report = outsider.get(report_url + "&category_paths=true").raise_for_status().json()
+        self.assertEqual(other_report, [foreign | {"report_group": "다른 식비", "report_category": "다른 식비 > 장보기"}])
+        budgets = self.owner.get("/api/budgets?month=2026-11").raise_for_status().json()
+        self.assertEqual({row["category"]: row["spent_krw"] for row in budgets}, {"먹거리": 32000, "먹거리 > 시장": 25000})
+
+    def test_report_paths_are_optional_in_a_core_only_app(self):
+        unavailable = ModuleNotFoundError(name="ledger.extensions")
+        with patch("ledger.server.importlib.import_module", side_effect=unavailable):
+            app = create_app(self.path.with_name("core-only.db"))
+        disabled_app = create_app(self.path.with_name("extensions-disabled.db"))
+        disabled_app.state.extension_init = None
+        for name, service in (("core-only", app), ("extensions-disabled", disabled_app)):
+            with self.subTest(service=name):
+                client = self.client(service)
+                self.new_user(client, name)
+                original = client.post("/api/entries", json=self.entry()).raise_for_status().json()
+                with_paths = client.get("/api/entries?month=2026-11&category_paths=true")
+                self.assertEqual(with_paths.raise_for_status().json(), [original])
+
+    def test_first_report_resolves_builtin_path_without_a_prior_category_request(self):
+        purchase = self.owner.post("/api/entries", json=self.entry(category="식비 > 장보기"))
+        original = purchase.raise_for_status().json()
+        with_paths = self.owner.get("/api/entries?month=2026-11&category_paths=true").raise_for_status().json()
+        self.assertEqual(with_paths, [original | {"report_group": "식비", "report_category": "식비 > 장보기"}])
+
+    def test_first_report_can_seed_together_with_category_catalog(self):
+        self.owner.post("/api/entries", json=self.entry(category="식비 > 장보기")).raise_for_status()
+        barrier = Barrier(2)
+
+        def first_request(path):
+            barrier.wait(timeout=5)
+            return self.owner.get(path).raise_for_status().json()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            catalog = executor.submit(first_request, "/api/categories")
+            report = executor.submit(first_request, "/api/entries?month=2026-11&category_paths=true")
+        expense_paths = [row["path"] for row in catalog.result() if row["kind"] == "expense"]
+        self.assertEqual(expense_paths.count("식비 > 장보기"), 1)
+        self.assertEqual(report.result()[0]["report_category"], "식비 > 장보기")
 
     def test_session_persistence_and_logout(self):
         self.owner.post("/api/entries", json=self.entry())

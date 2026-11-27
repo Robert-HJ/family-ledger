@@ -2,6 +2,7 @@
 from ledger import assets, exchange, planning
 
 routers = (assets.router, exchange.router, planning.router)
+report_category_paths = planning.report_category_paths
 
 
 def initialize(db):

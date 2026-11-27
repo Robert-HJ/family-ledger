@@ -114,6 +114,7 @@ def create_app(db_path=None, *, extra_routers=()):
             raise
         extensions = None
     app.state.extension_init = getattr(extensions, "initialize", None)
+    report_category_paths = getattr(extensions, "report_category_paths", None)
 
     @app.middleware("http")
     async def protect_browser_writes(request, call_next):
@@ -154,8 +155,17 @@ def create_app(db_path=None, *, extra_routers=()):
     app.include_router(auth_router)
 
     @app.get("/api/entries")
-    def entries(month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)):
-        return [entry_json(row) for row in month_rows(db, user["household_id"], month)]
+    def entries(
+        category_paths: bool = False, month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)
+    ):
+        household_id = user["household_id"]
+        records = [entry_json(row) for row in month_rows(db, household_id, month)]
+        if category_paths and report_category_paths is not None and app.state.extension_init is not None:
+            paths = report_category_paths(db, household_id)
+            for record in records:
+                if record["kind"] in ("expense", "refund") and (resolved := paths.get(record["category"])):
+                    record["report_group"], record["report_category"] = resolved
+        return records
 
     @app.get("/api/summary")
     def summary(month=Depends(selected_month), user=Depends(current_user), db=Depends(connection)):
