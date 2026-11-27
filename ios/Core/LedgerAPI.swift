@@ -128,6 +128,11 @@ final class LedgerAPI {
     func budgets(month: String) async throws -> [MonthBudget] {
         try decode(await data("budgets", query: [URLQueryItem(name: "month", value: month)]))
     }
+    func schedules() async throws -> [LedgerSchedule] { try decode(await data("schedules")) }
+    func postSchedule(_ confirmation: SchedulePostConfirmation) async throws -> SchedulePostResult {
+        let body = try LedgerJSON.encoder.encode(["through_count": confirmation.preview.throughCount])
+        return try decode(await data("schedules/\(confirmation.id)/post-through", method: "POST", body: body))
+    }
     func categories() async throws -> [LedgerCategoryOption] { try decode(await data("categories")) }
     func presets() async throws -> [EntryPreset] { try decode(await data("presets")) }
     func savePreset(_ preset: EntryPresetPayload) async throws -> EntryPreset {

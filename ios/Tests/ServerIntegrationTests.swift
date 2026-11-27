@@ -6,6 +6,68 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    func testNativeScheduleReplaysOnlyTheOriginalConfirmedBatch() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let member = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString
+        let password = "test-only-password"
+        let author = try await owner.register(email: "schedule-owner-\(suffix)@example.test", password: password,
+                                              name: "작성자", household: "공유 장부", invite: "")
+        let invite = try await owner.invite()
+        let viewer = try await member.register(email: "schedule-member-\(suffix)@example.test", password: password,
+                                               name: "가족", household: "", invite: invite)
+        let now = Date()
+        let start = LedgerCalendar.month(LedgerCalendar.shift(now, months: -121)) + "-01"
+        let last = LedgerCalendar.month(LedgerCalendar.shift(now, months: -2)) + "-01"
+        let currentMonth = LedgerCalendar.month(now)
+        try await writeFixture(owner, "schedules", method: "POST", body: [
+            "name": "생활비", "mode": "monthly", "kind": "expense", "amount_krw": 1250,
+            "start_date": start, "category": "생활용품", "account": "현금",
+        ])
+        let familySchedules = try await member.schedules()
+        let schedule = try XCTUnwrap(familySchedules.first)
+        XCTAssertEqual(schedule.postedCount, 0)
+        XCTAssertEqual(schedule.dueCount, 122)
+        XCTAssertNil(schedule.confirmation(for: viewer.id))
+        let original = try XCTUnwrap(schedule.confirmation(for: author.id))
+        XCTAssertEqual(original.preview.throughCount, 120)
+        XCTAssertEqual(original.preview.firstDate, start)
+        XCTAssertEqual(original.preview.lastDate, last)
+        XCTAssertEqual(original.preview.amountKrw, "150000")
+        let before = try await member.summary(month: String(last.prefix(7)))
+        XCTAssertEqual(before.netExpenseKrw, 0)
+
+        do {
+            _ = try await member.postSchedule(original)
+            XCTFail("Another family member posted the schedule.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 403)
+        }
+
+        let first = try await owner.postSchedule(original)
+        XCTAssertEqual(first.postedCount, 120)
+        XCTAssertEqual(first.amountKrwExact, "150000")
+        XCTAssertEqual(first.remainingDue, 2)
+        let advanced = try await owner.schedules()
+        let refreshed = try XCTUnwrap(advanced.first)
+        let next = try XCTUnwrap(refreshed.confirmation(for: author.id))
+        XCTAssertEqual(next.preview.throughCount, 122)
+        XCTAssertEqual(refreshed.postedCount, 120)
+
+        // A device that lost the first reply still holds the original confirmation.
+        let retry = try await owner.postSchedule(original)
+        XCTAssertEqual(retry.postedCount, 0)
+        XCTAssertEqual(retry.amountKrwExact, "0")
+        XCTAssertEqual(retry.remainingDue, 2)
+        let posted = try await member.entries(month: String(last.prefix(7)))
+        let postedSummary = try await member.summary(month: String(last.prefix(7)))
+        let stillPlanned = try await member.summary(month: currentMonth)
+        XCTAssertEqual(posted.map(\.transactionDate), [last])
+        XCTAssertEqual(postedSummary.netExpenseKrw, 1250)
+        XCTAssertEqual(stillPlanned.netExpenseKrw, 0)
+    }
+
     func testNativeAssetChoicesAreHouseholdScopedAndCustomDebitAffectsLinkedBank() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)

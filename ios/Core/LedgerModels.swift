@@ -161,6 +161,10 @@ enum LedgerAmount {
         return (amount < 0 ? "−" : "") + digits + "원"
     }
 
+    static func won(exact amount: String) -> String {
+        Int(amount).map(won) ?? (amount + "원")
+    }
+
     static func transaction(_ amount: Int, kind: TransactionKind) -> String {
         switch kind {
         case .expense: return "−" + won(amount)
@@ -201,6 +205,47 @@ struct Member: Decodable, Identifiable {
 
 struct MonthSummary: Decodable {
     let transactionCount, incomeKrw, netExpenseKrw, transfersKrw: Int
+}
+
+struct LedgerSchedule: Decodable, Identifiable {
+    enum Mode: String, Decodable {
+        case monthly, installment
+
+        var title: String { self == .monthly ? "매월 반복" : "할부" }
+    }
+
+    let id, authorId, name: String
+    let mode: Mode
+    let kind: TransactionKind
+    let account, counterAccount, category, startDate: String
+    let amountKrw, postedCount, dueCount: Int
+    let count, nextAmountKrw: Int?
+    let nextDate: String?
+    let active: Bool
+    let posting: SchedulePostingPreview?
+
+    func confirmation(for userId: String) -> SchedulePostConfirmation? {
+        guard authorId == userId, active, dueCount > 0, let posting else { return nil }
+        return SchedulePostConfirmation(id: id, name: name, preview: posting)
+    }
+}
+
+struct SchedulePostingPreview: Decodable {
+    let throughCount, count: Int
+    let firstDate, lastDate, amountKrw: String
+
+    var amountTitle: String { LedgerAmount.won(exact: amountKrw) }
+    var dateRange: String { firstDate == lastDate ? firstDate : firstDate + " ~ " + lastDate }
+}
+
+struct SchedulePostConfirmation: Identifiable {
+    let id, name: String
+    let preview: SchedulePostingPreview
+}
+
+struct SchedulePostResult: Decodable {
+    let postedCount, remainingDue: Int
+    let amountKrwExact: String
 }
 
 enum AssetKind: String, Decodable {

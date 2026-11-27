@@ -35,13 +35,14 @@ private enum LedgerDisplay: String, CaseIterable, Identifiable {
 }
 
 private enum LedgerDestination: Identifiable {
-    case assets, budgets, family
+    case assets, budgets, schedules, family
     case favorite(LedgerEntry)
 
     var id: String {
         switch self {
         case .assets: return "assets"
         case .budgets: return "budgets"
+        case .schedules: return "schedules"
         case .family: return "family"
         case .favorite(let entry): return "favorite-" + entry.id
         }
@@ -111,6 +112,9 @@ struct LedgerHomeView: View {
                     Button { destination = .budgets } label: {
                         Label("월 예산", systemImage: "chart.bar")
                     }
+                    Button { destination = .schedules } label: {
+                        Label("반복·할부", systemImage: "calendar.badge.clock")
+                    }
                     Button { destination = .family } label: {
                         Label("가족 및 계정", systemImage: "person.2")
                     }
@@ -158,6 +162,8 @@ struct LedgerHomeView: View {
                 LedgerAssetsView(client: client)
             case .budgets:
                 LedgerBudgetsView(client: client, month: period.month)
+            case .schedules:
+                LedgerSchedulesView(client: client, user: user) { Task { await refresh() } }
             case .family:
                 FamilyView(client: client, user: user)
             case .favorite(let entry):

@@ -145,6 +145,163 @@ struct LedgerBudgetsView: View {
     }
 }
 
+struct LedgerSchedulesView: View {
+    @Environment(\.dismiss) private var dismiss
+    let client: LedgerAPI
+    let user: LedgerUser
+    let onPosted: () -> Void
+    @State private var refreshKey = UUID()
+    @State private var confirmation: SchedulePostConfirmation?
+    @State private var result: SchedulePostResult?
+
+    var body: some View {
+        NavigationStack {
+            LedgerReadList(key: refreshKey.uuidString, fetch: client.schedules) {
+                if let result {
+                    Section {
+                        if result.postedCount == 0 {
+                            Text("확인한 범위는 이미 장부에 저장됐어요.")
+                        } else {
+                            Text("장부에 \(result.postedCount)건 저장했어요")
+                                .font(.headline)
+                            Text("저장 금액 \(LedgerAmount.won(exact: result.amountKrwExact))")
+                        }
+                        if result.remainingDue > 0 {
+                            Text("날짜가 지난 미저장 거래 \(result.remainingDue)건")
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                Text("예정 거래는 저장한 뒤 각 거래 날짜의 월 합계에 반영돼요. 일정 추가와 관리는 웹에서 할 수 있어요.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } rows: { schedules in
+                if schedules.isEmpty {
+                    Text("설정된 반복·할부 일정이 없어요.").foregroundStyle(.secondary)
+                }
+                ForEach(schedules) { schedule in
+                    Section {
+                        scheduleDetails(schedule)
+                        if let prepared = schedule.confirmation(for: user.id) {
+                            Button("저장 범위 확인") { confirmation = prepared }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("schedule.preview." + schedule.id)
+                        } else if schedule.dueCount > 0, schedule.authorId != user.id {
+                            Text("작성자가 장부에 저장할 수 있어요.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else if schedule.dueCount > 0 {
+                            Text("웹에서 장부에 저장할 수 있어요.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("반복·할부")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
+            }
+            .sheet(item: $confirmation) { prepared in
+                LedgerScheduleConfirmationView(client: client, confirmation: prepared) { posted in
+                    confirmation = nil
+                    result = posted
+                    refreshKey = UUID()
+                    onPosted()
+                }
+            }
+        }
+    }
+
+    private func scheduleDetails(_ schedule: LedgerSchedule) -> some View {
+        let account = schedule.counterAccount.isEmpty
+            ? schedule.account : schedule.account + " → " + schedule.counterAccount
+        let details = [schedule.mode.title, schedule.kind.label, schedule.category, account]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let configuredAmount = LedgerAmount.won(schedule.amountKrw)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(schedule.name).font(.headline)
+            Text(details).font(.subheadline).foregroundStyle(.secondary)
+            Text(schedule.mode == .installment ? "할부 총액 \(configuredAmount)" : "매월 \(configuredAmount)")
+            Text("시작일 \(schedule.startDate)")
+            if let count = schedule.count {
+                Text("장부에 저장됨 \(schedule.postedCount)회 / 전체 \(count)회")
+            } else {
+                Text("장부에 저장됨 \(schedule.postedCount)회")
+            }
+            if schedule.active {
+                if schedule.dueCount > 0 {
+                    Text("날짜가 지난 미저장 거래 \(schedule.dueCount)건")
+                }
+                if let date = schedule.nextDate, let amount = schedule.nextAmountKrw {
+                    Text("다음 예정 \(date) · \(LedgerAmount.won(amount))")
+                }
+            } else {
+                Text("일정 완료")
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct LedgerScheduleConfirmationView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: LedgerStore
+    let client: LedgerAPI
+    let confirmation: SchedulePostConfirmation
+    let onPosted: (SchedulePostResult) -> Void
+    @State private var saving = false
+    @State private var issue: String?
+    @State private var uncertain = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("장부에 저장할 거래") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(confirmation.name).font(.headline)
+                        Text("예정 \(confirmation.preview.count)건 · \(confirmation.preview.amountTitle)")
+                        Text(confirmation.preview.dateRange)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let issue { InlineIssue(message: issue) }
+                if saving { ProgressView("저장 중") }
+            }
+            .navigationTitle("저장 범위 확인")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("취소") { dismiss() }.disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(uncertain ? "같은 범위 다시 저장" : "장부에 저장") { Task { await post() } }
+                        .disabled(saving)
+                        .accessibilityIdentifier("schedule.confirm")
+                }
+            }
+        }
+        .interactiveDismissDisabled(saving)
+    }
+
+    @MainActor private func post() async {
+        guard !saving else { return }
+        saving = true
+        issue = nil
+        defer { saving = false }
+        do {
+            onPosted(try await client.postSchedule(confirmation))
+        } catch let failure as HTTPFailure where failure.status == 401 {
+            store.report(failure)
+        } catch let failure as HTTPFailure where (400..<500).contains(failure.status) {
+            issue = failure.localizedDescription
+        } catch {
+            uncertain = true
+            issue = "저장 결과를 확인하지 못했어요. 다시 저장을 누르면 지금 보이는 범위만 요청해요."
+        }
+    }
+}
+
 struct LedgerSavePresetView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: LedgerStore

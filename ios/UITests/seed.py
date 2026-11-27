@@ -42,6 +42,11 @@ def main():
         "kind": "expense", "amount_krw": 3000, "category": "식비",
         "account": "Fixture Card", "memo": "Fixture Family Grocery",
     })
+    write(owner, "schedules", {
+        "name": "Fixture Schedule", "mode": "installment", "start_date": first,
+        "count": 2, "kind": "expense", "amount_krw": 5001,
+        "category": "생활용품", "account": "Fixture Card", "memo": "Fixture Schedule Expense",
+    })
 
 
 if __name__ == "__main__":

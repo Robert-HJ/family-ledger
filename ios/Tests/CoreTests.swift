@@ -6,6 +6,24 @@ import XCTest
 @testable import LedgerCore
 
 final class CoreTests: XCTestCase {
+    func testScheduleDecodesLegacyRowsAndCapturesExactAuthorPreview() throws {
+        let row = #"{"id":"plan", "author_id":"writer", "name":"월말 이체", "mode":"monthly", "kind":"transfer", "amount_krw":8999999999999999, "category":"이체", "account":"현금", "counter_account":"통장", "start_date":"2016-01-31", "count":null, "posted_count":2, "due_count":121, "active":true, "next_date":"2016-03-31", "next_amount_krw":8999999999999999}"#
+        for extra in ["", #", "posting":null"#] {
+            let legacy = try LedgerJSON.decoder.decode(LedgerSchedule.self, from: Data((row.dropLast() + extra + "}").utf8))
+            XCTAssertEqual(legacy.dueCount, 121)
+            XCTAssertNil(legacy.confirmation(for: "writer"))
+        }
+        let posting = #", "posting":{"through_count":122, "count":120, "first_date":"2016-03-31", "last_date":"2026-02-28", "amount_krw":"1079999999999999880"}}"#
+        let schedule = try LedgerJSON.decoder.decode(LedgerSchedule.self, from: Data((row.dropLast() + posting).utf8))
+        XCTAssertNil(schedule.confirmation(for: "another-member"))
+        let confirmation = try XCTUnwrap(schedule.confirmation(for: "writer"))
+        XCTAssertEqual(confirmation.preview.throughCount, 122)
+        XCTAssertEqual(confirmation.preview.count, 120)
+        XCTAssertEqual(confirmation.preview.firstDate, "2016-03-31")
+        XCTAssertEqual(confirmation.preview.lastDate, "2026-02-28")
+        XCTAssertEqual(confirmation.preview.amountTitle, "1,079,999,999,999,999,880원")
+    }
+
     func testServerAddressAcceptsAnHTTPSOriginOnly() throws {
         XCTAssertEqual(try ServerAddress("house.example.org:443").url.absoluteString, "https://house.example.org:443")
         for unsafe in ["http://house.example.org", "https://user:pwd@house.example.org",
