@@ -51,6 +51,22 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
+    def test_month_close_preserves_large_card_and_budget_amounts_for_web_clients(self):
+        self.setup_asset("월말 카드", "credit_card").raise_for_status()
+        self.owner.put("/api/budgets", json={
+            "month": "2026-11", "category": "", "amount_krw": 1,
+        }).raise_for_status()
+        self.record("2026-11-01", "expense", "월말 카드", 9_000_000_000_000_000)
+        self.record("2026-11-02", "expense", "월말 카드", 8_000_000_000_000_003)
+        total = 17_000_000_000_000_003
+        card = self.assets("2026-11-30")["월말 카드"]
+        self.assertEqual(card["unpaid_krw"], total)
+        self.assertEqual(card["unpaid_krw_exact"], str(total))
+        self.assertEqual(card["balance_krw_exact"], str(-total))
+        budget, = self.owner.get("/api/budgets?month=2026-11").raise_for_status().json()
+        self.assertEqual(budget["spent_krw_exact"], str(total))
+        self.assertEqual(budget["remaining_krw_exact"], str(1 - total))
+
     def test_card_purchase_and_payment_apply_once_and_respect_cutoff(self):
         self.assertEqual(self.setup_asset("생활비", "bank", 200000).status_code, 200)
         self.assertEqual(self.setup_asset("가족카드", "credit_card", -9000).status_code, 200)

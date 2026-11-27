@@ -149,6 +149,32 @@ small, .muted { color: var(--muted); }
 #ledger-balances dt { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 #ledger-balances dd { font-weight: 730; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 #asset-overview-status { margin-top: 0; }
+.month-close { border-bottom: 1px solid var(--line); }
+.month-close > summary {
+  cursor: pointer; padding: 10px; min-height: 44px; font-size: 15px; font-weight: 700; color: var(--accent);
+}
+.month-close > summary:hover { background: var(--accent-soft); }
+#month-close-net { padding: 0 10px 8px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.month-close-groups {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; padding: 0 10px 10px;
+}
+.month-close-groups h2, #month-close-detail h2 { font-size: 15px; }
+.month-close-groups section { min-width: 0; }
+.month-close-note, .month-close-figure { color: var(--muted); font-size: 13px; }
+.month-close-note { padding-block: 2px; }
+.month-close-action {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px;
+  width: 100%; min-height: 44px; padding: 6px 8px; text-align: left; border-radius: 4px; overflow-wrap: anywhere;
+}
+.month-close-action::after { content: "›"; color: var(--accent); margin-left: auto; }
+.month-close-action:hover, .month-close-action[aria-expanded=true] { background: var(--accent-soft); }
+.month-close-figure { font-variant-numeric: tabular-nums; }
+#month-close-detail { padding: 8px 10px; border-top: 1px solid var(--line); }
+#month-close-entries { margin-top: 5px; }
+@media (max-width: 600px) {
+  .month-close-groups { grid-template-columns: minmax(0, 1fr); }
+  .month-close-groups section + section { border-top: 1px solid var(--rule); padding-top: 7px; }
+}
 .view-bar { min-height: 48px; border-bottom: 1px solid var(--line); margin-bottom: 11px; }
 .view-switch { display: flex; gap: 5px; }
 .view-switch button { min-width: 57px; min-height: 46px; padding: 7px 11px 5px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 650; }

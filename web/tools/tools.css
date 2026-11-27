@@ -63,6 +63,12 @@ td:nth-child(8) { max-width: 240px; white-space: normal; overflow-wrap: anywhere
 .item > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .item strong, .item small { display: block; }
 .item small { color: var(--muted); }
+.schedule-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.schedule-heading h2 { margin-bottom: 0; }
+#schedules-scope { color: var(--muted); font-size: 14px; }
+#schedules > p { margin: 6px 0 12px; font-size: 14px; }
+.schedule-status { margin-top: 5px; }
+.schedule-status strong { font-size: 14px; }
 #import-result { margin-top: 24px; }
 #import-batches { list-style: none; margin: 0; padding: 0; }
 #import-history-status:not(:empty), #import-feedback:not(:empty) { margin: 8px 0; }

@@ -1,7 +1,7 @@
 import {importFingerprint, previewWorkbook, readWorkbook} from "./local-xlsx.js";
 import {
   applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope,
-  ledgerScopeLabel, ledgerScopeVisibility, ledgerUrl, requestedLedgerScope, signalLedgerSessionChange, validLedgerMonth
+  ledgerScopeLabel, ledgerScopeVisibility, ledgerUrl, readLedgerAmounts, requestedLedgerScope, signalLedgerSessionChange, validLedgerMonth
 } from "/session.js";
 
 const $ = id => document.getElementById(id);
@@ -58,6 +58,7 @@ function clearSession() {
   }
   $("category-names").replaceChildren();
   $("household").textContent = "";
+  $("schedules-scope").textContent = "";
   $("ledger-back").href = "/";
   showSection();
 }
@@ -102,7 +103,7 @@ async function request(path, {method = "GET", data, accept = "application/json"}
 
 async function api(path, options) {
   const {response, profile} = await request(path, options);
-  const json = response.status === 204 ? null : await response.json().catch(() => null);
+  const json = response.status === 204 ? null : await readLedgerAmounts(response).catch(() => null);
   requireCurrentSession(profile);
   if (response.ok) return json;
   const error = new Error(typeof json?.detail === "string" ? json.detail : "요청을 처리하지 못했습니다. 다시 시도해 주세요.");
@@ -865,6 +866,27 @@ async function postSchedule(entry, posting) {
   return message;
 }
 
+function scheduleStatus(entry) {
+  const status = node("div", undefined, "schedule-status");
+  const next = entry.next_date
+    ? `다음 기록일 ${entry.next_date} · ${won(entry.next_amount_krw)}`
+    : "일정 완료";
+  status.append(node("strong", next));
+  if (entry.due_count) status.append(node("small", `기록 대기 ${entry.due_count}회`));
+
+  const history = entry.posted_history;
+  const savedCount = history?.count ?? entry.posted_count;
+  status.append(node("small", `장부에 저장됨 ${savedCount}회${entry.count ? ` / 전체 ${entry.count}회` : ""}`));
+  if (history?.latest) {
+    const {transaction_date, scheduled_date, amount_krw} = history.latest;
+    const scheduled = transaction_date === scheduled_date ? "" : ` (예정일 ${scheduled_date})`;
+    status.append(node("small", `최근 기록 ${transaction_date} · ${won(amount_krw)}${scheduled}`));
+  }
+  const deletedCount = entry.posted_count - savedCount;
+  if (deletedCount > 0) status.append(node("small", `장부에서 삭제됨 ${deletedCount}회`));
+  return status;
+}
+
 async function readTemplates(key) {
   const schedule = key === "schedules";
   await readList(key, key, results => {
@@ -872,13 +894,11 @@ async function readTemplates(key) {
       const actions = [];
       let hint = entryHint(entry);
       if (schedule) {
-        const progress = `${entry.posted_count}${entry.count ? `/${entry.count}` : ""}회 기록`;
-        const next = entry.next_date ? `다음 ${entry.next_date} ${won(entry.next_amount_krw)}` : "완료";
-        hint = `${hint} · ${progress} · ${next}`;
-        if (entry.due_count) hint += ` · 미기록 ${entry.due_count}회`;
         if (entry.posting && entry.author_id === state.me.id) {
           actions.push(action("도래한 거래 기록", () => postSchedule(entry, entry.posting)));
-        } else if (entry.due_count && entry.author_id === state.me.id && entry.posting === undefined) {
+        } else if (entry.due_count && entry.author_id !== state.me.id) {
+          hint += " · 작성자가 기록할 수 있습니다.";
+        } else if (entry.due_count && entry.posting === undefined) {
           hint += " · 서버를 업데이트하면 이 회차를 기록할 수 있습니다.";
         }
       } else {
@@ -894,7 +914,9 @@ async function readTemplates(key) {
           return schedule ? "일정을 중단했습니다." : "항목을 삭제했습니다.";
         }));
       }
-      return item(entry.name, hint, actions);
+      const row = item(entry.name, hint, actions);
+      if (schedule) row.firstElementChild.append(scheduleStatus(entry));
+      return row;
     });
     renderList(schedule ? "schedule-list" : "preset-list", entries, schedule ? "등록된 일정이 없습니다." : "자주 쓰는 거래가 없습니다.");
   });
@@ -1032,6 +1054,7 @@ try {
   const personal = scope === "personal";
   $("household").textContent = personal ? ledgerScopeLabel(scope) : state.me.household_name;
   $("ledger-back").href = ledgerUrl(scope);
+  $("schedules-scope").textContent = ledgerScopeLabel(scope);
   $("destination").textContent = personal ? "가져올 장부 · 내 장부" : `가져올 장부 · 공동 생활비 (${state.me.household_name})`;
   $("destination-visibility").textContent = ledgerScopeVisibility(scope);
   if (personal) $("export-note").textContent = "내 장부의 거래를 내려받습니다.";

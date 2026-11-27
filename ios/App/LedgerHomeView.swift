@@ -35,7 +35,7 @@ private enum LedgerDisplay: String, CaseIterable, Identifiable {
 }
 
 private enum LedgerDestination: Identifiable {
-    case assets, budgets, schedules, family
+    case assets, budgets, monthClose, schedules, family
     case favorite(LedgerEntry)
     case entryDetail(id: String)
 
@@ -43,6 +43,7 @@ private enum LedgerDestination: Identifiable {
         switch self {
         case .assets: return "assets"
         case .budgets: return "budgets"
+        case .monthClose: return "month-close"
         case .schedules: return "schedules"
         case .family: return "family"
         case .favorite(let entry): return "favorite-" + entry.id
@@ -174,6 +175,10 @@ struct LedgerHomeView: View {
                 LedgerAssetsView(client: client)
             case .budgets:
                 LedgerBudgetsView(client: client, month: period.month)
+            case .monthClose:
+                LedgerMonthCloseView(client: client, user: user, month: period.month) {
+                    Task { await refresh() }
+                }
             case .schedules:
                 LedgerSchedulesView(client: client, user: user) { Task { await refresh() } }
             case .family:
@@ -212,6 +217,12 @@ struct LedgerHomeView: View {
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("ledger.display")
                 monthTotals
+                Button { destination = .monthClose } label: {
+                    Label("월말 점검", systemImage: "checklist")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("ledger.month-close.open")
                 if display == .calendar {
                     Divider()
                     LedgerMonthCalendar(
@@ -666,7 +677,7 @@ private struct LedgerEntryDetails: View {
         NavigationStack {
             Form {
                 if let entry {
-                    entrySections(entry)
+                    LedgerEntryDetailSections(entry: entry)
                 } else {
                     Text("이 달에 표시되지 않는 거래예요.")
                 }
@@ -680,8 +691,12 @@ private struct LedgerEntryDetails: View {
             }
         }
     }
+}
 
-    @ViewBuilder private func entrySections(_ entry: LedgerEntry) -> some View {
+struct LedgerEntryDetailSections: View {
+    let entry: LedgerEntry
+
+    var body: some View {
         Section {
             detail("금액", value: LedgerAmount.transaction(entry.amountKrw, kind: entry.kind))
             detail("거래 유형", value: entry.kind.label)

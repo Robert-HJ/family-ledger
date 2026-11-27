@@ -196,7 +196,8 @@ final class ServerIntegrationTests: XCTestCase {
         let member = LedgerAPI(address: address, configuration: .ephemeral)
         let suffix = UUID().uuidString
         let password = "test-only-password"
-        let author = try await owner.register(email: "schedule-owner-\(suffix)@example.test", password: password,
+        let email = "schedule-owner-\(suffix)@example.test"
+        let author = try await owner.register(email: email, password: password,
                                               name: "작성자", household: "공유 장부", invite: "")
         let invite = try await owner.invite()
         let viewer = try await member.register(email: "schedule-member-\(suffix)@example.test", password: password,
@@ -212,6 +213,9 @@ final class ServerIntegrationTests: XCTestCase {
         let familySchedules = try await member.schedules()
         let schedule = try XCTUnwrap(familySchedules.first)
         XCTAssertEqual(schedule.postedCount, 0)
+        XCTAssertEqual(schedule.postedHistory?.count, 0)
+        XCTAssertNil(schedule.postedHistory?.latest)
+        XCTAssertEqual(schedule.nextDate, start)
         XCTAssertEqual(schedule.dueCount, 122)
         XCTAssertNil(schedule.confirmation(for: viewer.id))
         let original = try XCTUnwrap(schedule.confirmation(for: author.id))
@@ -222,22 +226,34 @@ final class ServerIntegrationTests: XCTestCase {
         let before = try await member.summary(month: String(last.prefix(7)))
         XCTAssertEqual(before.netExpenseKrw, 0)
 
+        let otherDevice = LedgerAPI(address: address, configuration: .ephemeral)
+        let signedIn = try await otherDevice.login(email: email, password: password)
+        let sharedOwner = owner.scoped(to: author)
+        let sharedMember = member.scoped(to: viewer)
+        let secondOwner = otherDevice.scoped(to: signedIn)
+        async let ownerAttempt = sharedOwner.postSchedule(original)
+        async let repeatAttempt = secondOwner.postSchedule(original)
         do {
-            _ = try await member.postSchedule(original)
+            _ = try await sharedMember.postSchedule(original)
             XCTFail("Another family member posted the schedule.")
         } catch let failure as HTTPFailure {
             XCTAssertEqual(failure.status, 403)
         }
 
-        let first = try await owner.postSchedule(original)
-        XCTAssertEqual(first.postedCount, 120)
-        XCTAssertEqual(first.amountKrwExact, "150000")
-        XCTAssertEqual(first.remainingDue, 2)
+        let results = try await [ownerAttempt, repeatAttempt].sorted { $0.postedCount < $1.postedCount }
+        XCTAssertEqual(results.map(\.postedCount), [0, 120])
+        XCTAssertEqual(results.map(\.amountKrwExact), ["0", "150000"])
+        XCTAssertEqual(results.map(\.remainingDue), [2, 2])
         let advanced = try await owner.schedules()
         let refreshed = try XCTUnwrap(advanced.first)
         let next = try XCTUnwrap(refreshed.confirmation(for: author.id))
         XCTAssertEqual(next.preview.throughCount, 122)
         XCTAssertEqual(refreshed.postedCount, 120)
+        let observed = try await member.schedules()
+        XCTAssertEqual(observed.first?.postedHistory?.count, 120)
+        XCTAssertEqual(observed.first?.postedHistory?.latest?.scheduledDate, last)
+        XCTAssertEqual(observed.first?.postedHistory?.latest?.transactionDate, last)
+        XCTAssertEqual(observed.first?.postedHistory?.latest?.amountKrw, 1250)
 
         // A device that lost the first reply still holds the original confirmation.
         let retry = try await owner.postSchedule(original)
@@ -250,6 +266,34 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(posted.map(\.transactionDate), [last])
         XCTAssertEqual(postedSummary.netExpenseKrw, 1250)
         XCTAssertEqual(stillPlanned.netExpenseKrw, 0)
+
+        let personalProfile = try await sharedOwner.switchLedger(to: .personal)
+        let personalOwner = owner.scoped(to: personalProfile)
+        let emptyPersonal = try await personalOwner.schedules()
+        XCTAssertTrue(emptyPersonal.isEmpty)
+        let personalDate = currentMonth + "-01"
+        try await writeFixture(personalOwner, "schedules", method: "POST", body: [
+            "name": "개인 할부", "mode": "installment", "kind": "expense", "amount_krw": 700,
+            "start_date": personalDate, "count": 1, "category": "생활용품", "account": "현금",
+        ])
+        let planned = try await personalOwner.schedules()
+        let personal = try XCTUnwrap(planned.first)
+        XCTAssertEqual(personal.savedCount, 0)
+        XCTAssertEqual(personal.nextDate, personalDate)
+        let personalConfirmation = try XCTUnwrap(personal.confirmation(for: author.id))
+        _ = try await personalOwner.postSchedule(personalConfirmation)
+        let personalSchedules = try await personalOwner.schedules()
+        let completed = try XCTUnwrap(personalSchedules.first)
+        XCTAssertFalse(completed.active)
+        XCTAssertNil(completed.nextDate)
+        XCTAssertEqual(completed.savedCount, 1)
+        XCTAssertEqual(completed.postedHistory?.latest?.transactionDate, personalDate)
+        let sharedSchedules = try await member.schedules()
+        XCTAssertEqual(sharedSchedules.map(\.id), [schedule.id])
+        let personalSummary = try await personalOwner.summary(month: currentMonth)
+        let sharedSummary = try await member.summary(month: currentMonth)
+        XCTAssertEqual(personalSummary.netExpenseKrw, 700)
+        XCTAssertEqual(sharedSummary.netExpenseKrw, 0)
     }
 
     func testNativeAssetChoicesAreHouseholdScopedAndCustomDebitAffectsLinkedBank() async throws {
@@ -347,8 +391,12 @@ final class ServerIntegrationTests: XCTestCase {
         let summary = try await owner.summary(month: month)
         XCTAssertEqual(categories.reduce(0) { $0 + $1.netExpenseKrw }, Decimal(summary.netExpenseKrw))
         let budgets = try await owner.budgets(month: month)
-        XCTAssertEqual(budgets.first { $0.category == "먹거리" }.map { Decimal($0.spentKrw) }, food.netExpenseKrw)
-        XCTAssertEqual(budgets.first { $0.category == "먹거리 > 시장" }.map { Decimal($0.spentKrw) }, market.netExpenseKrw)
+        XCTAssertEqual(budgets.first { $0.category == "먹거리" }?.spentKrw, food.netExpenseKrw)
+        XCTAssertEqual(budgets.first { $0.category == "먹거리 > 시장" }?.spentKrw, market.netExpenseKrw)
+        let close = try await owner.monthClose(month: month, cutoff: day)
+        let foodBudget = try XCTUnwrap(close.budgets.first { $0.category == "먹거리" })
+        XCTAssertEqual(close.budgetSpending(for: foodBudget).netExpenseKrw, 36_000)
+        XCTAssertTrue(close.uncategorized.entries.isEmpty)
     }
 
     @MainActor
@@ -617,20 +665,20 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(cardRefunds.netExpenseKrw, Decimal(december.netExpenseKrw))
     }
 
-    func testNativeClientReadsHouseholdAssetsBudgetsAndReusesPreset() async throws {
+    func testNativeClientReadsHouseholdAssetsMonthCloseAndBudgetsAndReusesPreset() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)
         let member = LedgerAPI(address: address, configuration: .ephemeral)
         let outsider = LedgerAPI(address: address, configuration: .ephemeral)
         let suffix = UUID().uuidString
         let password = "test-only-password"
-        _ = try await owner.register(email: "owner-\(suffix)@example.test", password: password,
-                                     name: "하나", household: "가족 장부", invite: "")
+        let ownerProfile = try await owner.register(email: "owner-\(suffix)@example.test", password: password,
+                                                    name: "혁준", household: "가족 장부", invite: "")
         let invite = try await owner.invite()
-        _ = try await member.register(email: "member-\(suffix)@example.test", password: password,
-                                      name: "두리", household: "", invite: invite)
-        _ = try await outsider.register(email: "outsider-\(suffix)@example.test", password: password,
-                                        name: "보람", household: "별도 장부", invite: "")
+        let memberProfile = try await member.register(email: "member-\(suffix)@example.test", password: password,
+                                                      name: "소진", household: "", invite: invite)
+        let outsiderProfile = try await outsider.register(email: "outsider-\(suffix)@example.test", password: password,
+                                                          name: "보람", household: "별도 장부", invite: "")
 
         try await writeFixture(owner, "assets", method: "PUT",
                                body: ["name": "생활비 통장", "kind": "bank", "opening_balance_krw": 100_000])
@@ -678,6 +726,109 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertTrue(distantAssets.assets.isEmpty)
         XCTAssertTrue(distantBudgets.isEmpty)
         XCTAssertTrue(distantPresets.isEmpty)
+
+        let rider = LedgerAPI(address: address, configuration: .ephemeral)
+        let riderInvite = try await owner.invite()
+        let riderProfile = try await rider.register(email: "close-rider-\(suffix)@example.test", password: password,
+                                                    name: "세 번째", household: .join(invite: riderInvite))
+        try await verifyMonthClose(owner: owner.scoped(to: ownerProfile), shopper: member.scoped(to: memberProfile),
+                                   rider: rider.scoped(to: riderProfile), outsider: outsider.scoped(to: outsiderProfile))
+    }
+
+    private func verifyMonthClose(owner ownerShared: LedgerAPI, shopper shopperShared: LedgerAPI,
+                                  rider riderShared: LedgerAPI, outsider: LedgerAPI) async throws {
+        let bank = "공동 통장"
+        let card = "월말 공동 카드"
+        let november = "2025-11", december = "2025-12"
+        let midmonth = try XCTUnwrap(LedgerCalendar.parseDay(november + "-15"))
+        let lastDay = try XCTUnwrap(LedgerCalendar.parseDay(november + "-30"))
+        let refundDay = try XCTUnwrap(LedgerCalendar.parseDay(december + "-02"))
+        try await writeFixture(ownerShared, "assets", method: "PUT",
+                               body: ["name": bank, "kind": "bank", "opening_balance_krw": 200_000])
+        try await writeFixture(ownerShared, "assets", method: "PUT",
+                               body: ["name": card, "kind": "credit_card", "opening_balance_krw": 0])
+        for month in [november, december] {
+            for category in ["", "식비", "식비 > 장보기"] {
+                try await writeFixture(ownerShared, "budgets", method: "PUT",
+                                       body: ["month": month, "category": category, "amount_krw": 30_000])
+            }
+        }
+        var shopping = EntryDraft(date: lastDay)
+        shopping.account = card
+        shopping.category = "식비 > 장보기"
+        shopping.amountText = "35000"
+        try await shopperShared.save(shopping)
+        var travel = EntryDraft(date: midmonth)
+        travel.account = card
+        travel.category = "미분류"
+        travel.amountText = "5000"
+        try await riderShared.save(travel)
+        var payment = EntryDraft(date: lastDay)
+        payment.kind = .cardPayment
+        payment.account = bank
+        payment.counterAccount = card
+        payment.amountText = "40000"
+        try await ownerShared.save(payment)
+
+        let beforePayment = try await ownerShared.monthClose(month: november, cutoff: midmonth)
+        XCTAssertEqual(beforePayment.cards.first { $0.name == card }?.unpaidKrw, 5_000)
+        XCTAssertEqual(beforePayment.cardEntries(named: card).map(\.amountKrw), [5_000])
+
+        let close = try await ownerShared.monthClose(month: november, cutoff: lastDay)
+        XCTAssertEqual(close.summary.netExpenseKrw, 40_000)
+        XCTAssertEqual(close.cards.first { $0.name == card }?.unpaidKrw, 0)
+        XCTAssertEqual(close.cards.first { $0.name == "공동 카드" }?.unpaidKrw, 10_000)
+        XCTAssertTrue(close.cardEntries(named: "공동 카드").isEmpty)
+        XCTAssertEqual(close.assets.assets.first { $0.name == bank }?.balanceKrw, 160_000)
+        XCTAssertEqual(close.cardEntries(named: card).count, 3)
+        XCTAssertEqual(Set(close.cardEntries(named: card).map(\.kind)), [.expense, .cardPayment])
+        XCTAssertEqual(close.uncategorized.entries.map(\.amountKrw), [5_000])
+        XCTAssertEqual(close.uncategorized.netExpenseKrw, 5_000)
+        XCTAssertEqual(close.budgets.first { $0.category.isEmpty }?.spentKrw, 40_000)
+        let parent = try XCTUnwrap(close.budgets.first { $0.category == "식비" })
+        let child = try XCTUnwrap(close.budgets.first { $0.category == "식비 > 장보기" })
+        XCTAssertEqual(parent.remainingKrw, -5_000)
+        XCTAssertEqual(close.budgetSpending(for: parent).entries.map(\.amountKrw), [35_000])
+        let original = try XCTUnwrap(close.budgetSpending(for: child).entries.first)
+        XCTAssertEqual(original.amountKrw, 35_000)
+
+        var refund = EntryDraft(refunding: original, date: refundDay)
+        refund.amountText = "5000"
+        try await riderShared.save(refund)
+        let decemberClose = try await shopperShared.monthClose(month: december, cutoff: refundDay)
+        let decemberFood = try XCTUnwrap(decemberClose.budgets.first { $0.category == "식비" })
+        XCTAssertEqual(decemberClose.summary.netExpenseKrw, -5_000)
+        XCTAssertEqual(decemberFood.spentKrw, -5_000)
+        XCTAssertEqual(decemberFood.remainingKrw, 35_000)
+        let refundSpending = decemberClose.budgetSpending(for: decemberFood)
+        XCTAssertEqual(refundSpending.netExpenseKrw, -5_000)
+        XCTAssertEqual(refundSpending.entries.map(\.originalEntryId), [original.id])
+        let novemberAfterRefund = try await shopperShared.monthClose(month: november, cutoff: lastDay)
+        XCTAssertEqual(novemberAfterRefund.summary.netExpenseKrw, 40_000)
+        XCTAssertEqual(novemberAfterRefund.cards.first { $0.name == card }?.unpaidKrw, 0)
+
+        let privateProfile = try await ownerShared.switchLedger(to: .personal)
+        let privateClient = ownerShared.scoped(to: privateProfile)
+        var personal = EntryDraft(date: lastDay)
+        personal.account = "개인 통장"
+        personal.amountText = "12300"
+        personal.category = "미분류"
+        try await privateClient.save(personal)
+        let privateClose = try await privateClient.monthClose(month: november, cutoff: lastDay)
+        let stillShared = try await shopperShared.monthClose(month: november, cutoff: lastDay)
+        let distant = try await outsider.monthClose(month: november, cutoff: lastDay)
+        XCTAssertEqual(privateClose.uncategorized.netExpenseKrw, 12_300)
+        XCTAssertTrue(privateClose.cards.isEmpty)
+        XCTAssertEqual(stillShared.uncategorized.entries.map(\.account), [card])
+        XCTAssertTrue(distant.uncategorized.entries.isEmpty)
+        XCTAssertTrue(distant.cards.isEmpty)
+        XCTAssertTrue(distant.budgets.isEmpty)
+        do {
+            _ = try await ownerShared.monthClose(month: november, cutoff: lastDay)
+            XCTFail("A stale close request crossed the active ledger boundary.")
+        } catch let failure as HTTPFailure {
+            XCTAssertTrue(failure.ledgerContextChanged)
+        }
     }
 
     func testNativeEntryChangesRequireTheOpenedRevision() async throws {

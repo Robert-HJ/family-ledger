@@ -91,6 +91,30 @@
           <p class="scope-visibility" id="asset-overview-status" role="status"></p>
           <dl id="ledger-balances" hidden></dl>
         </section>
+        <details id="month-close" class="month-close">
+          <summary>월말 점검</summary>
+          <p id="month-close-net" role="status" hidden></p>
+          <div class="month-close-groups">
+            <section aria-labelledby="month-close-category-heading">
+              <h2 id="month-close-category-heading">미분류 거래</h2>
+              <div id="month-close-uncategorized"></div>
+            </section>
+            <section aria-labelledby="month-close-card-heading">
+              <h2 id="month-close-card-heading">신용카드 미납액</h2>
+              <p id="month-close-cutoff" class="month-close-note"></p>
+              <div id="month-close-cards"></div>
+            </section>
+            <section aria-labelledby="month-close-budget-heading">
+              <h2 id="month-close-budget-heading">예산 차이</h2>
+              <div id="month-close-budgets"></div>
+            </section>
+          </div>
+          <section id="month-close-detail" aria-labelledby="month-close-detail-title" hidden>
+            <h2 id="month-close-detail-title" tabindex="-1"></h2>
+            <p id="month-close-detail-note" class="month-close-note" hidden></p>
+            <div id="month-close-entries"></div>
+          </section>
+        </details>
         <div class="view-bar">
           <div class="view-switch" role="group" aria-label="장부 보기">
             <button data-view="list" aria-pressed="true">일별</button>

@@ -181,6 +181,7 @@ final class LedgerUITests: XCTestCase {
         tap(app.buttons["반복·할부"], using: app)
         assertText("Fixture Schedule", in: app)
         assertText("장부에 저장됨 0회", in: app)
+        assertText("다음 기록일", in: app)
         tap(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "schedule.preview.")).firstMatch,
             using: app)
         assertText("2,501원", in: app)
@@ -191,6 +192,8 @@ final class LedgerUITests: XCTestCase {
             using: app)
         tap(app.buttons["schedule.confirm"], using: app)
         assertText("장부에 1건 저장했어요", in: app)
+        assertText("최근 기록", in: app)
+        assertText("장부에 저장됨 1회", in: app)
         tap(app.buttons["닫기"], using: app)
         waitForValue("39,001원", on: netExpense)
 

@@ -131,7 +131,7 @@ struct LedgerBudgetsView: View {
                 ForEach(budgets) { budget in
                     VStack(alignment: .leading, spacing: 7) {
                         Text(budget.title).font(.headline)
-                        LedgerMoneyRow(label: "한도", value: budget.amountKrw)
+                        LedgerMoneyRow(label: "한도", value: Decimal(budget.amountKrw))
                         LedgerMoneyRow(label: "사용액", value: budget.spentKrw)
                         LedgerMoneyRow(label: "남은 금액", value: budget.remainingKrw, accent: budget.remainingKrw < 0)
                     }
@@ -175,9 +175,11 @@ struct LedgerSchedulesView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                Text("예정 거래는 저장한 뒤 각 거래 날짜의 월 합계에 반영돼요. 일정 추가와 관리는 웹에서 할 수 있어요.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text((user.ledgerScope ?? .shared).title).font(.headline)
+                    Text("장부에 기록한 거래만 해당 거래일의 월 합계에 들어가요. 일정 추가와 관리는 웹에서 할 수 있어요.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
             } rows: { schedules in
                 if schedules.isEmpty {
                     Text("설정된 반복·할부 일정이 없어요.").foregroundStyle(.secondary)
@@ -225,21 +227,27 @@ struct LedgerSchedulesView: View {
             Text(schedule.name).font(.headline)
             Text(details).font(.subheadline).foregroundStyle(.secondary)
             Text(schedule.mode == .installment ? "할부 총액 \(configuredAmount)" : "매월 \(configuredAmount)")
-            Text("시작일 \(schedule.startDate)")
-            if let count = schedule.count {
-                Text("장부에 저장됨 \(schedule.postedCount)회 / 전체 \(count)회")
-            } else {
-                Text("장부에 저장됨 \(schedule.postedCount)회")
+            if let date = schedule.nextDate, let amount = schedule.nextAmountKrw {
+                Text("다음 기록일 \(date) · \(LedgerAmount.won(amount))").fontWeight(.semibold)
+            } else if !schedule.active {
+                Text("일정 완료").fontWeight(.semibold)
             }
-            if schedule.active {
-                if schedule.dueCount > 0 {
-                    Text("날짜가 지난 미저장 거래 \(schedule.dueCount)건")
-                }
-                if let date = schedule.nextDate, let amount = schedule.nextAmountKrw {
-                    Text("다음 예정 \(date) · \(LedgerAmount.won(amount))")
-                }
+            if schedule.dueCount > 0 {
+                Text("기록 대기 \(schedule.dueCount)회").foregroundStyle(.secondary)
+            }
+            if let count = schedule.count {
+                Text("장부에 저장됨 \(schedule.savedCount)회 / 전체 \(count)회")
             } else {
-                Text("일정 완료")
+                Text("장부에 저장됨 \(schedule.savedCount)회")
+            }
+            if let latest = schedule.postedHistory?.latest {
+                Text("최근 기록 \(latest.transactionDate) · \(LedgerAmount.won(latest.amountKrw))")
+                if latest.scheduledDate != latest.transactionDate {
+                    Text("예정일 \(latest.scheduledDate)").foregroundStyle(.secondary)
+                }
+            }
+            if schedule.deletedCount > 0 {
+                Text("장부에서 삭제됨 \(schedule.deletedCount)회").foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)
@@ -428,9 +436,9 @@ struct LedgerPresetPicker: View {
     }
 }
 
-private struct LedgerMoneyRow: View {
+struct LedgerMoneyRow: View {
     let label: String
-    let value: Int
+    let value: Decimal
     var accent = false
 
     var body: some View {

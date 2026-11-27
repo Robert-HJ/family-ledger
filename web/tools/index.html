@@ -49,7 +49,12 @@
   </section>
   <section id="budgets" hidden><h2>월 예산</h2><label>조회할 월<input id="budget-month" type="month" required></label><div id="budget-list"></div>
     <form id="budget-form"><h3>예산 설정</h3><div class="grid"><label>지출 분류<input name="category" list="category-names" maxlength="100" placeholder="비워 두면 가구 전체"></label><label>한도(원)<input name="amount_krw" type="number" min="1" max="9000000000000000" step="1" required></label></div><button>예산 저장</button></form></section>
-  <section id="schedules" hidden><h2>반복·할부</h2><div id="schedule-list"></div><form id="schedule-form"><h3>일정 추가</h3><div class="grid"><label>일정 이름<input name="name" maxlength="40" required></label><label>방식<select name="mode"><option value="monthly">매월 반복</option><option value="installment">할부</option></select></label><label>처음 기록할 날짜<input name="start_date" type="date" min="1900-01-01" max="2200-12-31" required></label><label>횟수<input name="count" type="number" min="1" max="120" placeholder="월 반복은 선택"></label></div><div class="entry-fields grid"></div><button>일정 저장</button></form></section>
+  <section id="schedules" hidden>
+    <div class="schedule-heading"><h2>반복·할부</h2><span id="schedules-scope"></span></div>
+    <p>장부에 기록한 거래만 해당 거래일의 월 합계에 들어갑니다.</p>
+    <div id="schedule-list"></div>
+    <form id="schedule-form"><h3>일정 추가</h3><div class="grid"><label>일정 이름<input name="name" maxlength="40" required></label><label>방식<select name="mode"><option value="monthly">매월 반복</option><option value="installment">할부</option></select></label><label>처음 기록할 날짜<input name="start_date" type="date" min="1900-01-01" max="2200-12-31" required></label><label>횟수<input name="count" type="number" min="1" max="120" placeholder="월 반복은 선택"></label></div><div class="entry-fields grid"></div><button>일정 저장</button></form>
+  </section>
   <section id="presets" hidden><h2>자주 쓰는 거래</h2><div id="preset-list"></div><form id="preset-form"><h3>새 항목</h3><label>이름<input name="name" maxlength="40" required></label><div class="entry-fields grid"></div><button>항목 저장</button></form></section>
   <section id="categories" hidden><h2>분류 관리</h2><div id="category-list"></div><form id="category-form"><h3>분류 추가</h3><div class="grid"><label>종류<select name="kind"><option value="expense">지출</option><option value="income">수입</option></select></label><label>상위 분류<select name="parent_id"></select></label><label>이름<input name="name" maxlength="40" required></label></div><button>분류 추가</button></form></section>
   <section id="account" hidden>

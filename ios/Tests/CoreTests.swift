@@ -435,6 +435,23 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(directOnly.detailPaths.isEmpty)
     }
 
+    func testMonthCloseUncategorizedNetsLegacyRefundsAndExcludesLabelledTransactions() throws {
+        let rows = try LedgerJSON.decoder.decode([LedgerEntry].self, from: Data(#"""
+        [
+          {"id":"blank","transaction_date":"2026-12-01","kind":"expense","amount_krw":9000,"category":"","account":"카드","author_id":"a","author_name":"하나"},
+          {"id":"named","transaction_date":"2026-12-01","kind":"expense","amount_krw":7000,"category":"미분류","account":"카드","author_id":"a","author_name":"하나"},
+          {"id":"refund","transaction_date":"2026-12-02","kind":"refund","amount_krw":4000,"category":"","account":"카드","author_id":"a","author_name":"하나","original_entry_id":"blank"},
+          {"id":"custom","transaction_date":"2026-12-01","kind":"expense","amount_krw":2000,"category":"직접 입력","account":"카드","author_id":"a","author_name":"하나"},
+          {"id":"income","transaction_date":"2026-12-01","kind":"income","amount_krw":8000,"category":"미분류","account":"현금","author_id":"a","author_name":"하나"}
+        ]
+        """#.utf8))
+        let month = LedgerMonthSnapshot(month: "2026-12", entries: rows)
+        let assets = AssetSnapshot(asOf: "2026-12-02", assets: [])
+        let close = LedgerMonthClose(month: month, assets: assets, budgets: [])
+        XCTAssertEqual(close.uncategorized.entries.map(\.id), ["blank", "named", "refund"])
+        XCTAssertEqual(close.uncategorized.netExpenseKrw, 12_000)
+    }
+
     func testCategorySuggestionsUseOnlyActiveCategoriesAppropriateToTheDraft() throws {
         let json = #"[{"id":"p","kind":"expense","path":"식비","archived":false},{"id":"c","kind":"expense","path":"식비 > 장보기","archived":false},{"id":"old","kind":"expense","path":"식비 > 과거","archived":true},{"id":"income","kind":"income","path":"급여","archived":false}]"#
         let categories = try LedgerJSON.decoder.decode([LedgerCategoryOption].self, from: Data(json.utf8))
@@ -445,6 +462,18 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(LedgerCategoryOption.activeDefault("식비", in: categories, for: .expense), "식비")
         XCTAssertEqual(LedgerCategoryOption.activeDefault("식비 > 과거", in: categories, for: .expense), "")
         XCTAssertEqual(LedgerCategoryOption.activeDefault("식비", in: categories, for: .income), "")
+    }
+
+    func testMonthCloseTotalsBeyondMachineIntegerRangeKeepExactWon() throws {
+        let card = Data(#"{"name":"카드","kind":"credit_card","balance_krw":-17000000000000003001,"balance_krw_exact":"-17000000000000003001","unpaid_krw":17000000000000003001,"unpaid_krw_exact":"17000000000000003001"}"#.utf8)
+        let budget = Data(#"{"id":"b","month":"2026-11","category":"","amount_krw":20,"spent_krw":17000000000000003001,"spent_krw_exact":"17000000000000003001","remaining_krw":-17000000000000002981,"remaining_krw_exact":"-17000000000000002981"}"#.utf8)
+        let asset = try LedgerJSON.decoder.decode(AssetBalance.self, from: card)
+        let envelope = try LedgerJSON.decoder.decode(MonthBudget.self, from: budget)
+        let expected = try XCTUnwrap(Decimal(string: "17000000000000003001"))
+        XCTAssertEqual(asset.balanceKrw, -expected)
+        XCTAssertEqual(asset.unpaidKrw, expected)
+        XCTAssertEqual(envelope.spentKrw, expected)
+        XCTAssertEqual(envelope.remainingKrw, 20 - expected)
     }
 
     func testAssetSnapshotPreservesCutoffBankBalanceCardUnpaidAndUnknownKind() throws {

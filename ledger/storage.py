@@ -201,6 +201,15 @@ def public_entry(db, household_id, entry_id, *, include_debit_bank=False):
     return entry_json(row, include_debit_bank=include_debit_bank)
 
 
+def with_exact_won(record):
+    """Keep numeric API fields and add decimal text when a JS Number could lose won."""
+    exact = {
+        f"{key}_exact": str(value) for key, value in record.items()
+        if key.endswith("_krw") and value is not None and abs(value) > (1 << 53) - 1
+    }
+    return {**record, **exact}
+
+
 def entry_json(row, *, include_debit_bank=False):
     entry = dict(row)
     entry["tags"] = json.loads(entry["tags"])
