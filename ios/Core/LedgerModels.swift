@@ -196,8 +196,21 @@ enum TransactionKind: String, CaseIterable, Codable, Identifiable {
     var movesFunds: Bool { self == .transfer || self == .cardPayment }
 }
 
+enum LedgerScope: String, Decodable, CaseIterable, Identifiable {
+    case shared, personal
+
+    var id: Self { self }
+    var title: String { self == .shared ? "공유 장부" : "개인 장부" }
+}
+
 struct LedgerUser: Decodable, Identifiable {
     let id, name, email, householdId, householdName, role: String
+    var ledgerScope: LedgerScope? = nil
+    var sharedAvailable: Bool? = nil
+
+    func sessionScope(server: URL) -> LedgerSessionScope {
+        LedgerSessionScope(server: server, userId: id, householdId: householdId)
+    }
 }
 
 struct LedgerSessionScope: Hashable {

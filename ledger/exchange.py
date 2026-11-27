@@ -16,7 +16,7 @@ from openpyxl.cell import WriteOnlyCell
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .auth import current_user
+from .auth import current_user, write_user
 from .monthly import Entry, monthly_totals
 from .storage import PUBLIC_ENTRY, EntryFields, connection, entry_request_hash, insert_entry
 
@@ -173,7 +173,7 @@ def validate_prior_categories(prior_categories, fields_by_row):
             raise HTTPException(422, '선택한 거래의 이전 분류를 확인하세요.')
 
 
-def prepare_preview(payload, user, db):
+def prepare_preview(payload, user, db, request):
     household = user['household_id']
     fields_by_row = {str(row.row): row.model_dump(mode='json', exclude={'row'}) for row in payload.rows}
     if len(fields_by_row) != len(payload.rows):
@@ -188,7 +188,7 @@ def prepare_preview(payload, user, db):
     now = int(time.time())
     results = []
     with db:
-        db.execute('BEGIN IMMEDIATE')
+        write_user(request, user, db)
         imported = imported_rows(db, household, payload.source)
         if not imported and not payload.separate and payload.source != fingerprint(fields_by_row):
             raise HTTPException(422, '선택한 거래와 가져오기 지문이 일치하지 않습니다.')
@@ -205,8 +205,8 @@ def prepare_preview(payload, user, db):
             results.append(dict(row=int(number), status=status, message=message))
         db.execute('DELETE FROM exchange_previews WHERE expires_at<=?', (now,))
         db.execute("""DELETE FROM exchange_previews WHERE id IN
-          (SELECT id FROM exchange_previews WHERE user_id=? ORDER BY rowid DESC LIMIT -1 OFFSET 3)""",
-          (user['id'],))
+          (SELECT id FROM exchange_previews WHERE user_id=? AND household_id=? ORDER BY rowid DESC LIMIT -1 OFFSET 3)""",
+          (user['id'], household))
         db.execute('INSERT INTO exchange_previews VALUES (?,?,?,?,?,?)', (
             preview_id, household, user['id'], payload.source,
             json.dumps(fields_by_row, ensure_ascii=False), now + PREVIEW_TTL))
@@ -224,7 +224,7 @@ async def preview(request: Request, db=Depends(connection), user=Depends(current
         payload = ImportPreview.model_validate_json(content)
     except ValidationError:
         raise HTTPException(422, '선택한 거래의 날짜, 종류, 자산과 금액을 확인하세요.') from None
-    return await run_in_threadpool(prepare_preview, payload, user, db)
+    return await run_in_threadpool(prepare_preview, payload, user, db, request)
 
 
 class Selection(BaseModel):
@@ -262,14 +262,13 @@ def save_batch_receipts(db, batch_id=None):
 
 
 @router.post('/commit')
-def commit(payload: Selection, user=Depends(current_user), db=Depends(connection)):
+def commit(payload: Selection, user=Depends(write_user), db=Depends(connection)):
     numbers = sorted(set(payload.rows))
     if len(numbers) != len(payload.rows):
         raise HTTPException(422, '선택한 행 번호가 중복됩니다.')
     signature = fingerprint(numbers)
     scope = (payload.preview_id,user['household_id'],user['id'])
     with db:
-        db.execute('BEGIN IMMEDIATE')
         prior = db.execute("""SELECT * FROM exchange_batches
             WHERE preview_id=? AND household_id=? AND user_id=?""", scope).fetchone()
         if prior:
@@ -339,9 +338,8 @@ def batches(after: str | None = Query(None, pattern='^[a-f0-9]{32}$'),
 
 
 @router.post('/undo/{batch_id}')
-def undo(batch_id: str, user=Depends(current_user), db=Depends(connection)):
+def undo(batch_id: str, user=Depends(write_user), db=Depends(connection)):
     with db:
-        db.execute('BEGIN IMMEDIATE')
         batch = db.execute('SELECT * FROM exchange_batches WHERE id=? AND household_id=? AND user_id=?',
                            (batch_id,user['household_id'],user['id'])).fetchone()
         if not batch:

@@ -1,6 +1,6 @@
 """Check previously upgraded databases before any table can be recreated."""
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 HOUSEHOLD_ARCHIVE_ID = int.from_bytes(b"FLHB", "big")
 
 
@@ -15,6 +15,8 @@ def check_versioned_tables(db, version):
     }
     if version >= 5:
         required_tables.add("exchange_batch_receipts")
+    if version >= 6:
+        required_tables.update({"personal_ledgers", "personal_sessions"})
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     if required_tables - tables:
         missing = ", ".join(sorted(required_tables - tables))
@@ -39,3 +41,7 @@ def check_versioned_tables(db, version):
         receipts = {row[1] for row in db.execute("PRAGMA table_info(exchange_batch_receipts)")}
         if not {"batch_id", "first_date", "last_date", "recorded_at"} <= receipts:
             raise ValueError(f"DB 버전 {version}의 엑셀 가져오기 기록이 불완전합니다. 정상 백업을 확인하세요.")
+    if version >= 6:
+        for table, fields in (("personal_ledgers", {"user_id", "household_id"}), ("personal_sessions", {"digest"})):
+            if not fields <= {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                raise ValueError(f"DB 버전 {version}의 개인 장부 정보가 불완전합니다 ({table}). 정상 백업을 확인하세요.")

@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 
-from ledger.auth import current_user
+from ledger.auth import current_user, write_user
 from ledger.auth import router as auth_router
 from ledger.monthly import Entry, MonthlyTotals, monthly_totals
 from ledger.storage import (
@@ -184,7 +184,7 @@ def create_app(db_path=None, *, extra_routers=()):
         return asdict(totals.get(month, MonthlyTotals()))
 
     @app.post("/api/entries", status_code=201)
-    def add_entry(payload: NewEntry, user=Depends(current_user), db=Depends(connection)):
+    def add_entry(payload: NewEntry, user=Depends(write_user), db=Depends(connection)):
         fields = payload.model_dump(mode="json", exclude={"client_id"})
         with db:
             return insert_entry(db, user, payload.client_id, fields)
@@ -193,16 +193,13 @@ def create_app(db_path=None, *, extra_routers=()):
     def get_entry(entry_id: str, user=Depends(current_user), db=Depends(connection)):
         return public_entry(db, user["household_id"], entry_id)
 
-    @app.patch("/api/entries/{entry_id}", dependencies=[Depends(current_user)])
+    @app.patch("/api/entries/{entry_id}")
     def patch_entry(
-        entry_id: str, payload: EntryChanges, request: Request,
+        entry_id: str, payload: EntryChanges, user=Depends(write_user),
         if_match: Annotated[list[str] | None, Header()] = None, db=Depends(connection),
     ):
         changes = payload.model_dump(exclude_unset=True)
         with db:
-            db.execute("BEGIN IMMEDIATE")
-            # The session may have been revoked while this request waited for the write lock.
-            user = current_user(request, db)
             current = entry_to_change(db, user, entry_id, if_match)
             if not changes:
                 raise HTTPException(422, "변경할 값을 입력하세요.")
@@ -224,14 +221,12 @@ def create_app(db_path=None, *, extra_routers=()):
             save_entry_details(db, entry_id, user["id"], updated)
             return public_entry(db, user["household_id"], entry_id)
 
-    @app.delete("/api/entries/{entry_id}", status_code=204, dependencies=[Depends(current_user)])
+    @app.delete("/api/entries/{entry_id}", status_code=204)
     def delete_entry(
-        entry_id: str, request: Request,
+        entry_id: str, user=Depends(write_user),
         if_match: Annotated[list[str] | None, Header()] = None, db=Depends(connection),
     ):
         with db:
-            db.execute("BEGIN IMMEDIATE")
-            user = current_user(request, db)
             entry_to_change(db, user, entry_id, if_match)
             db.execute(
                 "UPDATE entries SET deleted=1 WHERE id=? AND household_id=? AND author_id=?",

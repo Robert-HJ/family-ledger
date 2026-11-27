@@ -35,6 +35,7 @@ struct EntryEditor: View {
     @State private var assetOptions: LedgerAssetOptions?
     @State private var memberIssue: String?
     @State private var pendingEntry = PendingEntry.none
+    @State private var legacyDraft: EntryDraft?
     @State private var choosingPreset = false
     @State private var deleteConfirmed = false
     @State private var discardConfirmed = false
@@ -64,6 +65,9 @@ struct EntryEditor: View {
                             : "대기 중인 입력을 읽을 수 없어요. 거래 목록에서 저장 여부를 확인해 주세요.")
                         Button("대기 중인 입력 지우기", role: .destructive) { discardConfirmed = true }
                     }
+                }
+                if let legacyDraft {
+                    legacyDraftNotice(legacyDraft)
                 }
                 if linkedRefund {
                     Section("원거래") {
@@ -239,8 +243,8 @@ struct EntryEditor: View {
     }
 
     private func handleEntryFailure(_ error: Error) -> Bool {
+        if store.handleSessionFailure(error, from: client) { return true }
         guard let failure = error as? HTTPFailure else { return false }
-        if failure.status == 401 { store.report(failure); return true }
         guard entry != nil else { return false }
         switch failure.status {
         case 404: conflict = .deleted
@@ -258,6 +262,7 @@ struct EntryEditor: View {
             defer { busy = false }
             do {
                 let latest = try await client.entry(id: entry.id)
+                guard store.isActive(client) else { return }
                 guard latest.revisionETag != nil else {
                     self.conflict = .missingRevision
                     return
@@ -311,9 +316,15 @@ struct EntryEditor: View {
     }
 
     @MainActor private func loadCategories() async {
-        guard !linkedRefund, let registered = try? await client.categories(), !Task.isCancelled else { return }
-        categories = registered
-        validateAutomaticCategory()
+        guard !linkedRefund else { return }
+        do {
+            let registered = try await client.categories()
+            guard store.isActive(client), !Task.isCancelled else { return }
+            categories = registered
+            validateAutomaticCategory()
+        } catch {
+            if !Task.isCancelled { _ = store.handleSessionFailure(error, from: client) }
+        }
     }
 
     @ViewBuilder private func accountPicker(_ label: String, id: String, selection: Binding<String>,
@@ -333,8 +344,14 @@ struct EntryEditor: View {
     }
 
     @MainActor private func loadAssetOptions() async {
-        guard !linkedRefund, let options = try? await client.assetOptions(), !Task.isCancelled else { return }
-        assetOptions = options
+        guard !linkedRefund else { return }
+        do {
+            let options = try await client.assetOptions()
+            guard store.isActive(client), !Task.isCancelled else { return }
+            assetOptions = options
+        } catch {
+            if !Task.isCancelled { _ = store.handleSessionFailure(error, from: client) }
+        }
     }
 
     private var payerPicker: some View {
@@ -355,23 +372,32 @@ struct EntryEditor: View {
     @MainActor private func loadMembers() async {
         memberIssue = nil
         do {
-            members = try await client.members()
-        } catch let failure as HTTPFailure where failure.status == 401 {
-            store.report(failure)
+            let registered = try await client.members()
+            guard store.isActive(client), !Task.isCancelled else { return }
+            members = registered
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled { memberIssue = error.localizedDescription }
+            if !Task.isCancelled && !store.handleSessionFailure(error, from: client) {
+                memberIssue = error.localizedDescription
+            }
         }
     }
 
-    private func file() throws -> URL { try DraftCache.location(server: client.address.url, userId: user.id) }
+    private func file() throws -> URL {
+        try DraftCache.location(server: client.address.url, userId: user.id,
+                                householdId: user.ledgerScope == nil ? nil : user.householdId)
+    }
     private func clearDraft() throws {
         let url = try file()
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         pendingEntry = .none
     }
     private func recoverDraft() {
-        guard entry == nil else { return }
+        guard entry == nil, store.isActive(client) else { return }
+        if user.ledgerScope != nil {
+            legacyDraft = try? LedgerJSON.decoder.decode(EntryDraft.self, from: Data(contentsOf:
+                DraftCache.location(server: client.address.url, userId: user.id)))
+        }
         do {
             let url = try file()
             guard FileManager.default.fileExists(atPath: url.path) else { return }
@@ -380,8 +406,28 @@ struct EntryEditor: View {
             pendingEntry = .retryable
         } catch { pendingEntry = .unreadable }
     }
+
+    private func legacyDraftNotice(_ previous: EntryDraft) -> some View {
+        Section {
+            DisclosureGroup("이전 버전의 대기 입력 보기") {
+                Text("기존 거래 목록에서 저장 여부와 사용할 장부를 확인한 뒤 필요한 경우 직접 입력하세요.")
+                LabeledContent("날짜", value: LedgerCalendar.day(previous.date))
+                LabeledContent("종류", value: previous.kind.label)
+                LabeledContent("금액", value: previous.amountText)
+                LabeledContent("자산", value: previous.account)
+                if !previous.counterAccount.isEmpty { LabeledContent("입금 자산", value: previous.counterAccount) }
+                if !previous.category.isEmpty { LabeledContent("분류", value: previous.category) }
+                if let merchant = previous.merchant, !merchant.isEmpty { LabeledContent("거래처", value: merchant) }
+                if !previous.memo.isEmpty { LabeledContent("메모", value: previous.memo) }
+                if !previous.displayTags.isEmpty { LabeledContent("태그", value: previous.displayTags) }
+                if previous.originalEntryId != nil { Text("원거래에 연결된 부분 환불") }
+            }
+            .textSelection(.enabled)
+        }
+    }
+
     private func save() {
-        guard !busy, conflict == nil, pendingEntry != .unreadable else { return }
+        guard !busy, conflict == nil, pendingEntry != .unreadable, store.isActive(client) else { return }
         let wasPending = pending
         do {
             _ = try draft.payload(forUpdate: entry != nil)
@@ -396,6 +442,7 @@ struct EntryEditor: View {
             defer { busy = false }
             do {
                 try await client.save(draft, editing: entry)
+                guard store.isActive(client) else { return }
                 if entry == nil { try clearDraft() }
                 dismiss(); onSaved(draft.date)
             } catch {
@@ -412,12 +459,17 @@ struct EntryEditor: View {
         }
     }
     private func remove() {
-        guard let entry, !busy, conflict == nil else { return }
+        guard let entry, !busy, conflict == nil, store.isActive(client) else { return }
         amountFocused = false
         busy = true; issue = nil
         Task { @MainActor in
             defer { busy = false }
-            do { try await client.delete(entry: entry); dismiss(); onSaved(nil) }
+            do {
+                try await client.delete(entry: entry)
+                guard store.isActive(client) else { return }
+                dismiss()
+                onSaved(nil)
+            }
             catch {
                 if !handleEntryFailure(error) { issue = error.localizedDescription }
             }

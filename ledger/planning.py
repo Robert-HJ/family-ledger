@@ -12,11 +12,12 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from ledger.auth import current_user
+from ledger.auth import current_user, write_user
 from ledger.storage import Amount, EntryFields, Kind, Label, Note, Tags, connection, insert_entry
 
 router = APIRouter(prefix='/api')
-User = Annotated[sqlite3.Row, Depends(current_user)]
+User = Annotated[dict, Depends(current_user)]
+WriteUser = Annotated[dict, Depends(write_user)]
 Database = Annotated[sqlite3.Connection, Depends(connection)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -206,22 +207,20 @@ def categories(user: User, db: Database):
 
 
 @router.post('/categories', status_code=201)
-def add_category(payload: CategoryInput, user: User, db: Database):
+def add_category(payload: CategoryInput, user: WriteUser, db: Database):
     owner(user)
     family = user['household_id']
     with db:
-        db.execute('BEGIN IMMEDIATE')
         seed(db, family)
         parent = get_category(db, family, payload.parent_id) if payload.parent_id else None
         return category_json(create_category(db, family, payload.name, payload.kind, parent))
 
 
 @router.patch('/categories/{key}')
-def change_category(key: str, payload: CategoryChange, user: User, db: Database):
+def change_category(key: str, payload: CategoryChange, user: WriteUser, db: Database):
     owner(user)
     family = user['household_id']
     with db:
-        db.execute('BEGIN IMMEDIATE')
         item = get_category(db, family, key)
         if payload.name is None and payload.archived is None:
             raise HTTPException(422, '변경할 이름 또는 보관 상태를 입력하세요.')
@@ -296,11 +295,10 @@ def budgets(month: Month, user: User, db: Database):
 
 
 @router.put('/budgets')
-def save_budget(payload: BudgetInput, user: User, db: Database):
+def save_budget(payload: BudgetInput, user: WriteUser, db: Database):
     owner(user)
     family = user['household_id']
     with db:
-        db.execute('BEGIN IMMEDIATE')
         seed(db, family)
         category_id, name = '', ''
         if payload.category:
@@ -319,7 +317,7 @@ def save_budget(payload: BudgetInput, user: User, db: Database):
 
 
 @router.delete('/budgets/{key}', status_code=204)
-def delete_budget(key: str, user: User, db: Database):
+def delete_budget(key: str, user: WriteUser, db: Database):
     owner(user)
     with db:
         deleted = db.execute('DELETE FROM planning_budgets WHERE id=? AND household_id=?',
@@ -384,7 +382,6 @@ def save_template(db, user, payload, mode):
     serialized = json.dumps(data, ensure_ascii=False, sort_keys=True)
     client_id = payload.client_id or uuid4().hex
     with db:
-        db.execute('BEGIN IMMEDIATE')
         db.execute("""
             INSERT INTO planning_templates(id,household_id,author_id,client_id,data,mode)
             VALUES(?,?,?,?,?,?) ON CONFLICT(household_id,author_id,client_id) DO NOTHING
@@ -420,7 +417,6 @@ def authored_template(db, user, key, preset):
 
 def remove_template(db, user, key, preset):
     with db:
-        db.execute('BEGIN IMMEDIATE')
         authored_template(db, user, key, preset)
         db.execute('UPDATE planning_templates SET removed=1 WHERE id=?', (key,))
     return Response(status_code=204)
@@ -432,12 +428,12 @@ def presets(user: User, db: Database):
 
 
 @router.post('/presets', status_code=201)
-def add_preset(payload: PresetInput, user: User, db: Database):
+def add_preset(payload: PresetInput, user: WriteUser, db: Database):
     return save_template(db, user, payload, 'preset')
 
 
 @router.delete('/presets/{key}', status_code=204)
-def delete_preset(key: str, user: User, db: Database):
+def delete_preset(key: str, user: WriteUser, db: Database):
     return remove_template(db, user, key, True)
 
 
@@ -447,30 +443,28 @@ def schedules(user: User, db: Database):
 
 
 @router.post('/schedules', status_code=201)
-def add_schedule(payload: ScheduleInput, user: User, db: Database):
+def add_schedule(payload: ScheduleInput, user: WriteUser, db: Database):
     return save_template(db, user, payload, payload.mode)
 
 
 @router.delete('/schedules/{key}', status_code=204)
-def stop_schedule(key: str, user: User, db: Database):
+def stop_schedule(key: str, user: WriteUser, db: Database):
     return remove_template(db, user, key, False)
 
 
 @router.post('/schedules/{key}/post-due')
-def post_due(key: str, user: User, db: Database):
+def post_due(key: str, user: WriteUser, db: Database):
     return post_schedule(key, user, db)
 
 
 @router.post('/schedules/{key}/post-through')
-def post_through(key: str, payload: SchedulePostingInput, user: User, db: Database):
+def post_through(key: str, payload: SchedulePostingInput, user: WriteUser, db: Database):
     result = post_schedule(key, user, db, payload.through_count)
     return result | {'amount_krw_exact': str(result['amount_krw'])}
 
 
 def post_schedule(key, user, db, through_count=None):
     with db:
-        # Serialize two devices before reading the next unposted installment.
-        db.execute('BEGIN IMMEDIATE')
         template = template_json(authored_template(db, user, key, False))
         start = date.fromisoformat(template['start_date'])
         before = template['posted_count']

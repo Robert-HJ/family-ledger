@@ -1,5 +1,42 @@
 const sessionSignal = "family-ledger.session-change";
 
+export function ledgerScope(profile) {
+  return profile?.ledger_scope === "personal" ? "personal" : "shared";
+}
+
+export function requestedLedgerScope() {
+  const scope = new URLSearchParams(location.search).get("scope");
+  return ["personal", "shared"].includes(scope) ? scope : null;
+}
+
+export function ledgerScopeLabel(scope) {
+  return scope === "personal" ? "내 장부" : "공동 생활비";
+}
+
+export function ledgerScopeVisibility(scope) {
+  return scope === "personal" ? "나만 볼 수 있어요." : "가족 구성원 모두 볼 수 있어요.";
+}
+
+export function validLedgerMonth(month) {
+  return /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month ?? "");
+}
+
+export function ledgerUrl(scope, {month, preset} = {}) {
+  const params = new URLSearchParams({scope});
+  if (month) params.set("month", month);
+  if (preset) params.set("preset", preset);
+  return "/?" + params;
+}
+
+export async function readLedgerAmounts(response) {
+  return JSON.parse(await response.text(), (_key, value, context) => {
+    if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source) {
+      return BigInt(context.source);
+    }
+    return value;
+  });
+}
+
 export function ledgerContext(profile) {
   return typeof profile?.id === "string" && profile.id && typeof profile.household_id === "string" && profile.household_id
     ? `${profile.id}/${profile.household_id}` : "";

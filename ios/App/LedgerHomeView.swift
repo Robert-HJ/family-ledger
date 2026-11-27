@@ -120,7 +120,11 @@ struct LedgerHomeView: View {
                         Label("반복·할부", systemImage: "calendar.badge.clock")
                     }
                     Button { destination = .family } label: {
-                        Label("가족 및 계정", systemImage: "person.2")
+                        if user.ledgerScope == .personal {
+                            Label("계정", systemImage: "person.crop.circle")
+                        } else {
+                            Label("가족 및 계정", systemImage: "person.2")
+                        }
                     }
                 } label: {
                     Image(systemName: "line.3.horizontal").frame(minWidth: 44, minHeight: 44)
@@ -177,10 +181,10 @@ struct LedgerHomeView: View {
             case .entryDetail(let id):
                 LedgerEntryDetails(entryID: id, scope: loadScope, loaded: $loaded)
             case .favorite(let entry):
-                let scope = LedgerSessionScope(server: client.address.url, userId: user.id, householdId: user.householdId)
+                let scope = user.sessionScope(server: client.address.url)
                 let suggestedName = favoriteSaves.pendingName(for: entry, scope: scope)
                     ?? String(entry.title.unicodeScalars.prefix(40))
-                LedgerSavePresetView(name: suggestedName) { name in
+                LedgerSavePresetView(client: client, scope: user.ledgerScope, name: suggestedName) { name in
                     _ = try await favoriteSaves.save(entry: entry, name: name, scope: scope, submit: client.savePreset)
                 }
             }
@@ -190,6 +194,15 @@ struct LedgerHomeView: View {
     private var ledgerHeader: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
+                if let scope = user.ledgerScope {
+                    if user.sharedAvailable == false {
+                        Label(scope.title, systemImage: "person")
+                            .font(.headline)
+                            .frame(minHeight: 44)
+                    } else {
+                        ledgerSelector(scope)
+                    }
+                }
                 monthSelector
                 Picker("장부 보기", selection: $display) {
                     ForEach(LedgerDisplay.allCases) { value in Text(value.rawValue).tag(value) }
@@ -220,6 +233,33 @@ struct LedgerHomeView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.ledgerPaper)
         }
+    }
+
+    private func ledgerSelector(_ current: LedgerScope) -> some View {
+        Menu {
+            ForEach(LedgerScope.allCases) { scope in
+                Button {
+                    Task { await store.switchLedger(to: scope, from: client) }
+                } label: {
+                    if scope == current {
+                        Label(scope.title, systemImage: "checkmark")
+                    } else {
+                        Text(scope.title)
+                    }
+                }
+                .accessibilityIdentifier("ledger.scope." + scope.rawValue)
+            }
+        } label: {
+            HStack {
+                Image(systemName: current == .personal ? "person" : "person.2")
+                Text(current.title).font(.headline)
+                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }
+            .frame(minHeight: 44)
+        }
+        .accessibilityLabel("장부 선택")
+        .accessibilityValue(current.title)
+        .accessibilityIdentifier("ledger.scope")
     }
 
     private var monthSelector: some View {
@@ -592,7 +632,7 @@ struct LedgerHomeView: View {
     }
 
     @MainActor private var storeLoadScope: LedgerMonthLoadScope? {
-        guard let client = store.client, let user = store.user else { return nil }
+        guard let client = store.client, let user = store.user, store.isActive(client) else { return nil }
         return LedgerMonthLoadScope(client: client, user: user, month: period.key)
     }
 
@@ -606,8 +646,7 @@ struct LedgerHomeView: View {
             loaded = (scope, result)
         } catch {
             guard !Task.isCancelled, monthRefresh.accepts(request, current: storeLoadScope) else { return }
-            if let failure = error as? HTTPFailure, failure.status == 401 { store.report(failure) }
-            else { failed = (scope, error.localizedDescription) }
+            if !store.handleSessionFailure(error, from: client) { failed = (scope, error.localizedDescription) }
         }
     }
 }

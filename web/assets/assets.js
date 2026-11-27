@@ -1,4 +1,6 @@
-import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged} from "/session.js";
+import {
+  applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope, ledgerScopeLabel, readLedgerAmounts
+} from "/session.js";
 
 const byId = id => document.getElementById(id);
 const kinds = { cash: "현금", bank: "은행 계좌", savings: "저축", credit_card: "신용카드", debit_card: "체크카드" };
@@ -51,12 +53,7 @@ async function api(path, options = {}) {
     restartSession();
     requireCurrentSession(subject);
   }
-  const result = JSON.parse(await response.text(), (_key, value, context) => {
-    if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source) {
-      return BigInt(context.source);
-    }
-    return value;
-  });
+  const result = await readLedgerAmounts(response);
   requireCurrentSession(subject);
   if (!response.ok) {
     const error = new Error(result.detail || "요청을 처리하지 못했습니다.");
@@ -248,9 +245,10 @@ async function initialize() {
   try {
     profile = await api("/api/me");
     isOwner = profile.role === "owner";
-    byId("household").textContent = profile.household_name;
+    byId("household").textContent = ledgerScope(profile) === "personal" ? ledgerScopeLabel("personal") : profile.household_name;
     byId("add-asset").hidden = !isOwner;
-    await loadBalances(null);
+    const date = new URLSearchParams(location.search).get("as_of");
+    await loadBalances(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date ?? "") ? date : null);
   } catch (error) {
     showError(error);
   }

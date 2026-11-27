@@ -6,6 +6,106 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    func testNativePersonalLedgerSwitchIsPrivateAndRejectsStaleRequests() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let member = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString
+        let password = "test-only-password"
+        let ownerEmail = "ledger-owner-\(suffix)@example.test"
+        let ownerShared = try await owner.register(email: ownerEmail, password: password,
+                                                   name: "작성자", household: .create(name: "가족 장부"))
+        let sharedOwnerClient = owner.scoped(to: ownerShared)
+        let invite = try await sharedOwnerClient.invite()
+        let memberShared = try await member.register(email: "ledger-member-\(suffix)@example.test", password: password,
+                                                     name: "가족", household: .join(invite: invite))
+        let sharedMemberClient = member.scoped(to: memberShared)
+        XCTAssertEqual(ownerShared.ledgerScope, .shared)
+        XCTAssertEqual(memberShared.householdId, ownerShared.householdId)
+
+        let month = "2026-11"
+        let date = try XCTUnwrap(LedgerCalendar.parseDay(month + "-30"))
+        var shared = EntryDraft(date: date)
+        shared.amountText = "3500"
+        shared.account = "현금"
+        shared.memo = "공유 장보기"
+        try await sharedOwnerClient.save(shared)
+
+        let ownerPersonal = try await sharedOwnerClient.switchLedger(to: .personal)
+        let personalOwnerClient = owner.scoped(to: ownerPersonal)
+        XCTAssertEqual(ownerPersonal.ledgerScope, .personal)
+        XCTAssertEqual(ownerPersonal.id, ownerShared.id)
+        XCTAssertNotEqual(ownerPersonal.householdId, ownerShared.householdId)
+        let personalMembers = try await personalOwnerClient.members()
+        XCTAssertEqual(personalMembers.map(\.id), [ownerShared.id])
+
+        var staleDraft = EntryDraft(date: date)
+        staleDraft.amountText = "9000"
+        staleDraft.account = "현금"
+        staleDraft.memo = "전환 전에 작성한 거래"
+        do {
+            try await sharedOwnerClient.save(staleDraft)
+            XCTFail("A request pinned to the shared ledger wrote into the newly active personal ledger.")
+        } catch let failure as HTTPFailure {
+            XCTAssertTrue(failure.ledgerContextChanged)
+        }
+        do {
+            _ = try await sharedOwnerClient.monthSnapshot(month: month)
+            XCTFail("A request pinned to the shared ledger read the newly active personal ledger.")
+        } catch let failure as HTTPFailure {
+            XCTAssertTrue(failure.ledgerContextChanged)
+        }
+        let restoredProfile = try await sharedOwnerClient.me()
+        XCTAssertEqual(restoredProfile.householdId, ownerPersonal.householdId)
+
+        var personal = EntryDraft(date: date)
+        personal.amountText = "1200"
+        personal.account = "현금"
+        personal.memo = "개인 기록"
+        try await personalOwnerClient.save(personal)
+        let personalSnapshot = try await personalOwnerClient.monthSnapshot(month: month)
+        let memberSharedSnapshot = try await sharedMemberClient.monthSnapshot(month: month)
+        XCTAssertEqual(personalSnapshot.entries.map(\.memo), ["개인 기록"])
+        XCTAssertEqual(personalSnapshot.summary.netExpenseKrw, 1_200)
+        XCTAssertEqual(memberSharedSnapshot.entries.map(\.memo), ["공유 장보기"])
+        XCTAssertEqual(memberSharedSnapshot.summary.netExpenseKrw, 3_500)
+
+        let memberPersonal = try await sharedMemberClient.switchLedger(to: .personal)
+        XCTAssertNotEqual(memberPersonal.householdId, ownerPersonal.householdId)
+        let personalMemberClient = member.scoped(to: memberPersonal)
+        let memberPersonalSnapshot = try await personalMemberClient.monthSnapshot(month: month)
+        XCTAssertTrue(memberPersonalSnapshot.entries.isEmpty)
+        var memberPrivateDraft = EntryDraft(date: date)
+        memberPrivateDraft.amountText = "2400"
+        memberPrivateDraft.account = "현금"
+        memberPrivateDraft.memo = "가족 구성원의 개인 기록"
+        try await personalMemberClient.save(memberPrivateDraft)
+        let ownerBack = try await personalOwnerClient.switchLedger(to: .shared)
+        XCTAssertEqual(ownerBack.householdId, ownerShared.householdId)
+        let ownerSharedSnapshot = try await owner.scoped(to: ownerBack).monthSnapshot(month: month)
+        XCTAssertEqual(ownerSharedSnapshot.entries.map(\.memo), ["공유 장보기"])
+        let memberBack = try await personalMemberClient.switchLedger(to: .shared)
+        XCTAssertEqual(memberBack.householdId, ownerShared.householdId)
+        XCTAssertEqual(memberBack.role, "member")
+
+        let selectedPersonalAgain = try await owner.scoped(to: ownerBack).switchLedger(to: .personal)
+        XCTAssertEqual(selectedPersonalAgain.householdId, ownerPersonal.householdId)
+        let freshLoginClient = LedgerAPI(address: address, configuration: .ephemeral)
+        let freshLogin = try await freshLoginClient.login(email: ownerEmail, password: password)
+        XCTAssertEqual(freshLogin.ledgerScope, .shared)
+        XCTAssertEqual(freshLogin.householdId, ownerShared.householdId)
+
+        let departure = try await member.scoped(to: memberBack).leaveHousehold(password: password)
+        XCTAssertEqual(departure, .completed)
+        let afterDeparture = try await member.login(email: memberShared.email, password: password)
+        XCTAssertEqual(afterDeparture.ledgerScope, .personal)
+        XCTAssertEqual(afterDeparture.sharedAvailable, false)
+        XCTAssertEqual(afterDeparture.householdId, memberPersonal.householdId)
+        let retained = try await member.scoped(to: afterDeparture).monthSnapshot(month: month)
+        XCTAssertEqual(retained.entries.map(\.memo), ["가족 구성원의 개인 기록"])
+        XCTAssertEqual(retained.summary.netExpenseKrw, 2_400)
+    }
+
     func testNativeMonthlySnapshotStaysConsistentAcrossAFamilyCorrectionAndMonthMove() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)

@@ -125,6 +125,11 @@ def copy_ledger(source, destination, *, restore=False):
 def check_household_archive(db, household_id):
     if db.execute("SELECT id FROM households").fetchall() != [(household_id,)]:
         raise ValueError("백업 파일의 가구가 지정한 가구와 일치하지 않습니다.")
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 6:
+        if db.execute("SELECT 1 FROM personal_ledgers LIMIT 1").fetchone() or db.execute(
+            "SELECT 1 FROM personal_sessions LIMIT 1"
+        ).fetchone():
+            raise ValueError("가구 백업 파일에 개인 장부 정보가 있습니다.")
     for table in EPHEMERAL_TABLES:
         if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
             raise ValueError(f"가구 백업 파일에 임시 기록이 있습니다 ({table}).")
@@ -173,6 +178,10 @@ def copy_household(source, destination, household_id, *, restore=False):
             raise ValueError("원본으로 사용할 데이터베이스 또는 가구 백업 파일의 종류가 올바르지 않습니다.")
         if not src.execute("SELECT 1 FROM households WHERE id=?", (household_id,)).fetchone():
             raise ValueError("지정한 가구를 찾을 수 없습니다.")
+        if src.execute("PRAGMA user_version").fetchone()[0] >= 6 and src.execute(
+            "SELECT 1 FROM personal_ledgers WHERE household_id=?", (household_id,)
+        ).fetchone():
+            raise ValueError("개인 장부를 보존하려면 전체 백업과 복원 명령을 사용하세요.")
         if restore:
             check_household_archive(src, household_id)
         tables = {row[0] for row in src.execute("SELECT name FROM sqlite_schema WHERE type='table'")}

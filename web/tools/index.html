@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>장부 관리 · 가족 가계부</title><link rel="stylesheet" href="/tools/tools.css"><script type="module" src="/tools/tools.js"></script></head>
 <body>
-<header><div class="wrap top"><a class="back" href="/">← 가계부</a><div class="top-actions"><span id="household"></span><a id="assets-link" href="/assets/" hidden>자산</a></div></div></header>
+<header><div class="wrap top"><a class="back" id="ledger-back" href="/">← 가계부</a><div class="top-actions"><span id="household"></span><a id="assets-link" href="/assets/" hidden>자산</a></div></div></header>
 <main class="wrap">
   <h1>장부 관리</h1>
   <nav id="tabs" aria-label="장부 관리">
@@ -10,7 +10,8 @@
   <div id="notice" role="status" aria-live="polite"></div>
   <section id="exchange" hidden>
     <h2>엑셀 가져오기</h2>
-    <p>파일은 이 브라우저에서 읽습니다. 공유를 확인하면 연결한 열의 선택 행만 서버로 보내 가족 장부에 기록합니다.</p>
+    <div class="import-destination"><strong id="destination"></strong><p id="destination-visibility"></p></div>
+    <p>파일은 이 브라우저에서 읽습니다. 가져오기를 확인하면 선택한 행에서 연결한 열만 서버로 보냅니다.</p>
     <form id="preview-form"><label>엑셀 파일<input name="file" type="file" accept=".xlsx" required></label><small>파일 4MB 이하 · 시트당 거래 3,000행, 64열 이하</small><br><button>미리보기</button></form>
     <div id="preview" hidden>
       <form id="mapping-form"><div class="grid">
@@ -36,6 +37,7 @@
     <div id="import-result" role="region" aria-labelledby="import-history-title">
       <h2 id="import-history-title">엑셀 가져오기 기록</h2>
       <div id="import-feedback" role="status"></div>
+      <div id="import-months" class="row" hidden></div>
       <div id="import-history-status" role="status"></div>
       <ul id="import-batches" role="list"></ul>
       <div class="row">
@@ -43,7 +45,7 @@
         <button id="import-history-more" class="secondary" type="button" hidden>이전 기록 더 보기</button>
       </div>
     </div>
-    <h2>장부 내보내기</h2><p>엑셀은 열별 대사에 사용하세요. 가구원과 환불 연결까지 복원하려면 운영 백업을 사용하세요.</p><div class="row"><button class="chip" data-export="xlsx" type="button">엑셀 다운로드</button><button class="chip" data-export="csv" type="button">CSV 다운로드</button></div>
+    <h2>장부 내보내기</h2><p id="export-note">엑셀은 열별 대사에 사용하세요. 가구원과 환불 연결까지 복원하려면 운영 백업을 사용하세요.</p><div class="row"><button class="chip" data-export="xlsx" type="button">엑셀 다운로드</button><button class="chip" data-export="csv" type="button">CSV 다운로드</button></div>
   </section>
   <section id="budgets" hidden><h2>월 예산</h2><label>조회할 월<input id="budget-month" type="month" required></label><div id="budget-list"></div>
     <form id="budget-form"><h3>예산 설정</h3><div class="grid"><label>지출 분류<input name="category" list="category-names" maxlength="100" placeholder="비워 두면 가구 전체"></label><label>한도(원)<input name="amount_krw" type="number" min="1" max="9000000000000000" step="1" required></label></div><button>예산 저장</button></form></section>
@@ -51,7 +53,7 @@
   <section id="presets" hidden><h2>자주 쓰는 거래</h2><div id="preset-list"></div><form id="preset-form"><h3>새 항목</h3><label>이름<input name="name" maxlength="40" required></label><div class="entry-fields grid"></div><button>항목 저장</button></form></section>
   <section id="categories" hidden><h2>분류 관리</h2><div id="category-list"></div><form id="category-form"><h3>분류 추가</h3><div class="grid"><label>종류<select name="kind"><option value="expense">지출</option><option value="income">수입</option></select></label><label>상위 분류<select name="parent_id"></select></label><label>이름<input name="name" maxlength="40" required></label></div><button>분류 추가</button></form></section>
   <section id="account" hidden>
-    <h2>계정·가족</h2><div id="members-list"></div>
+    <h2 id="account-heading">계정·가족</h2><div id="members-list"></div>
     <form id="code-form"><h3>개인 복구 코드 발급</h3><p>발급한 코드는 안전한 곳에 보관하세요. 재발급하면 이전 코드가 만료됩니다.</p><label>현재 비밀번호<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label><button>복구 코드 발급</button><output id="new-code"></output></form>
     <p id="owner-leave-info" hidden>가구 관리자는 가구에서 나갈 수 없습니다. 가족 장부에 관리자가 필요합니다.</p>
     <form id="leave-form" hidden>

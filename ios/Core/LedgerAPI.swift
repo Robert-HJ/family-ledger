@@ -6,6 +6,7 @@ import FoundationNetworking
 struct HTTPFailure: LocalizedError {
     let status: Int
     let message: String
+    let ledgerContextChanged: Bool
     var errorDescription: String? { message }
 }
 
@@ -34,11 +35,10 @@ private final class RedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked
     }
 }
 
-final class LedgerAPI {
-    let address: ServerAddress
+private final class LedgerTransport {
     let session: URLSession
-    init(address: ServerAddress, configuration: URLSessionConfiguration = .default) {
-        self.address = address
+
+    init(configuration: URLSessionConfiguration) {
         configuration.httpCookieAcceptPolicy = .always
         configuration.httpShouldSetCookies = true
         configuration.urlCache = nil
@@ -47,9 +47,30 @@ final class LedgerAPI {
         session = URLSession(configuration: configuration, delegate: RedirectPolicy(), delegateQueue: nil)
     }
     deinit { session.invalidateAndCancel() }
+}
+
+final class LedgerAPI {
+    let address: ServerAddress
+    private let transport: LedgerTransport
+    private let context: LedgerSessionScope?
+    var session: URLSession { transport.session }
+
+    convenience init(address: ServerAddress, configuration: URLSessionConfiguration = .default) {
+        self.init(address: address, transport: LedgerTransport(configuration: configuration), context: nil)
+    }
+
+    private init(address: ServerAddress, transport: LedgerTransport, context: LedgerSessionScope?) {
+        self.address = address
+        self.transport = transport
+        self.context = context
+    }
+
+    func scoped(to user: LedgerUser) -> LedgerAPI {
+        LedgerAPI(address: address, transport: transport, context: user.sessionScope(server: address.url))
+    }
 
     private func data(_ path: String, method: String = "GET", body: Data? = nil, ifMatch: String? = nil,
-                      query: [URLQueryItem] = []) async throws -> Data {
+                      query: [URLQueryItem] = [], includeContext: Bool = true) async throws -> Data {
         let url = address.url.appendingPathComponent("api").appendingPathComponent(path)
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
@@ -57,6 +78,9 @@ final class LedgerAPI {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
+        if includeContext, let context {
+            request.setValue("\(context.userId)/\(context.householdId)", forHTTPHeaderField: "X-Ledger-Context")
+        }
         if method != "GET" {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(address.url.absoluteString, forHTTPHeaderField: "Origin")
@@ -67,7 +91,9 @@ final class LedgerAPI {
         guard (200..<300).contains(response.statusCode) else {
             let detail = (try? JSONSerialization.jsonObject(with: result)) as? [String: Any]
             let fallback = response.statusCode == 401 ? "로그인이 필요합니다." : "요청을 처리하지 못했습니다 (\(response.statusCode))."
-            throw HTTPFailure(status: response.statusCode, message: detail?["detail"] as? String ?? fallback)
+            throw HTTPFailure(status: response.statusCode, message: detail?["detail"] as? String ?? fallback,
+                              ledgerContextChanged: response.statusCode == 409
+                                  && response.value(forHTTPHeaderField: "X-Ledger-Context-Changed") == "1")
         }
         #if canImport(FoundationNetworking)
         // Linux URLSession can leave its cookie storage empty after a successful Set-Cookie response.
@@ -86,10 +112,21 @@ final class LedgerAPI {
         return result
     }
     private func decode<T: Decodable>(_ payload: Data) throws -> T { try LedgerJSON.decoder.decode(T.self, from: payload) }
-    func me() async throws -> LedgerUser { try decode(await data("me")) }
+    func me() async throws -> LedgerUser { try decode(await data("me", includeContext: false)) }
+
+    func switchLedger(to scope: LedgerScope) async throws -> LedgerUser {
+        guard let context else { throw LedgerMessage("현재 장부를 먼저 확인해 주세요.") }
+        let body = try LedgerJSON.encoder.encode(["scope": scope.rawValue])
+        let profile: LedgerUser = try decode(await data("me/ledger", method: "POST", body: body))
+        guard profile.id == context.userId, profile.ledgerScope == scope, !profile.householdId.isEmpty else {
+            throw LedgerMessage("전환한 장부를 확인할 수 없습니다.")
+        }
+        return profile
+    }
+
     func login(email: String, password: String) async throws -> LedgerUser {
         let body = try LedgerJSON.encoder.encode(["email": email, "password": password])
-        let payload = try await data("auth/login", method: "POST", body: body)
+        let payload = try await data("auth/login", method: "POST", body: body, includeContext: false)
         guard let profile: LedgerUser = try? decode(payload), isUsableAuthProfile(profile, email: email) else {
             throw LedgerMessage("로그인 응답을 확인하지 못했습니다. 다시 시도해 주세요.")
         }
@@ -117,7 +154,7 @@ final class LedgerAPI {
         let payload = try LedgerJSON.encoder.encode(body)
         let profile: LedgerUser
         do {
-            profile = try decode(await data("auth/register", method: "POST", body: payload))
+            profile = try decode(await data("auth/register", method: "POST", body: payload, includeContext: false))
         } catch let failure as HTTPFailure where (400..<500).contains(failure.status) {
             throw failure
         } catch {

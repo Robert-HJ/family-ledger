@@ -14,7 +14,7 @@ const MEMO_LIMIT = 1000;
 const INVALID_FIELD = "수식 또는 오류 셀을 값으로 변환한 뒤 다시 시도하세요.";
 const CATEGORY_REVIEW = "대분류와 소분류가 한 경로를 가리키는지 확인하세요.";
 const TRANSFER_REVIEW = "같은 날짜·금액의 입금·출금 행에 서로의 자산 또는 같은 이체 식별자가 필요합니다.";
-const MONEY_MANAGER_TRANSFER_REVIEW = "같은 날짜의 입금·출금 행에서 서로의 자산, 원화 금액, 화폐, 원래 금액을 확인하세요.";
+const MONEY_MANAGER_TRANSFER_REVIEW = "입금·출금 행의 날짜와 시각, 서로의 자산, 원화 금액, 화폐, 원래 금액을 확인하세요.";
 const types = {
   income: "income", 수입: "income", expense: "expense", 지출: "expense",
   refund: "refund", 환불: "refund", transfer: "transfer", 이체: "transfer",
@@ -122,7 +122,7 @@ function richText(parent) {
   }).join("");
 }
 
-function cellValue(cell, strings, keepNumericText) {
+function cellValue(cell, strings, keepNumericText, keepDateSerial) {
   const type = cell.getAttribute("t") ?? "n";
   if (first(cell, "f") || type === "e") return INVALID_CELL;
   if (type === "inlineStr") return richText(first(cell, "is"));
@@ -134,7 +134,10 @@ function cellValue(cell, strings, keepNumericText) {
   }
   if (type === "b") return value === "1";
   if (type === "d") return {isoDate: value};
-  if (type === "n" && !keepNumericText) return Number(value);
+  if (type === "n") {
+    if (keepDateSerial) return {dateSerial: value};
+    if (!keepNumericText) return Number(value);
+  }
   return value;
 }
 
@@ -171,7 +174,8 @@ function sheetRows(sheet, strings) {
       if (column > MAX_COLS) throw new Error(SHEET_LIMIT);
       if (cellRow !== number || column <= lastCol) throw new Error(BROKEN_WORKBOOK);
       lastCol = column;
-      cells[column - 1] = cellValue(cell, strings, moneyManager && column - 1 === nativeAmountColumn);
+      cells[column - 1] = cellValue(cell, strings, moneyManager && column - 1 === nativeAmountColumn,
+        moneyManager && column === 1);
     }
     if (number === 1) moneyManager = hasMoneyManagerHeaders(cells);
     if (cells.some(value => value !== null && value !== "")) rows.set(number, cells);
@@ -237,6 +241,7 @@ export async function readWorkbook(file, requestedSheet) {
 }
 
 function dateValue(value, date1904) {
+  if (value?.dateSerial !== undefined) value = Number(value.dateSerial);
   let iso = typeof value === "string" ? value.trim().replaceAll(/[./]/g, "-") : value?.isoDate?.slice(0, 10);
   if (typeof value === "number" && Number.isFinite(value)) {
     const milliseconds = Math.round(value * 86_400_000);
@@ -249,6 +254,18 @@ function dateValue(value, date1904) {
   if (!iso || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
   const instant = new Date(iso + "T00:00:00Z");
   return Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+function exactSourceTime(value) {
+  // A date-only value or midnight serial supplies no evidence to break a tie.
+  // Compare digits before the calendar conversion can round nearby times together.
+  const serial = /^(\d+)\.(\d+)$/.exec(value?.dateSerial ?? "");
+  const serialFraction = serial?.[2].replace(/0+$/, "");
+  if (serialFraction) return {encoding: "serial", value: `${Number(serial[1])}.${serialFraction}`};
+  const iso = /^\d{4}-\d{2}-\d{2}T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d+))?$/.exec(value?.isoDate ?? "");
+  if (!iso) return null;
+  const isoFraction = (iso[2] ?? "").replace(/0+$/, "");
+  return iso[1] !== "00:00:00" || isoFraction ? {encoding: "iso", value: `${iso[1]}.${isoFraction}`} : null;
 }
 
 function joinedCategory(parent, child) {
@@ -352,16 +369,31 @@ function samePrincipal(left, right) {
   return left && right && left.currency === right.currency && left.amount === right.amount;
 }
 
-function reconcileTransfers(groups, rows, moneyManager) {
+function transferCredit(outgoing, credits, debits, matchTime) {
+  const candidates = credits.filter(incoming => compatibleLegs(outgoing, incoming));
+  const [only] = candidates;
+  if (candidates.length === 1 && debits.filter(other => compatibleLegs(other, only)).length === 1) return only;
+  const time = outgoing.leg.sourceTime;
+  if (!matchTime || !time) return null;
+  const incomparable = ({leg}) => leg.sourceTime?.encoding !== time.encoding;
+  if (candidates.some(incomparable)) return null;
+  const matchesTime = ({leg}) => leg.sourceTime.value === time.value;
+  const sameTime = candidates.filter(matchesTime);
+  if (sameTime.length !== 1) return null;
+  const [incoming] = sameTime;
+  const reverse = debits.filter(other => compatibleLegs(other, incoming));
+  if (reverse.some(incomparable) || reverse.filter(matchesTime).length !== 1) return null;
+  return incoming;
+}
+
+function reconcileTransfers(groups, rows, moneyManager, matchTime) {
   for (const {income, expense} of groups.values()) {
     const debits = expense.filter(({leg}) => leg);
     const credits = income.filter(({leg}) => leg);
     const paired = new Set();
     for (const outgoing of debits) {
-      const counterparts = credits.filter(incoming => compatibleLegs(outgoing, incoming));
-      if (counterparts.length !== 1) continue;
-      const [incoming] = counterparts;
-      if (debits.filter(other => compatibleLegs(other, incoming)).length !== 1) continue;
+      const incoming = transferCredit(outgoing, credits, debits, matchTime);
+      if (!incoming) continue;
       if (moneyManager && !samePrincipal(outgoing.leg.principal, incoming.leg.principal)) continue;
       const from = outgoing.entry;
       const to = incoming.entry;
@@ -417,7 +449,7 @@ function addBlockedMoneyManagerLeg(groups, cells, positions, transaction_date, r
   } catch { /* The row lacks the fields needed to identify a counterpart. */ }
 }
 
-function previewRows(workbook, positions, kindMode, moneyManager = false) {
+function previewRows(workbook, positions, kindMode, moneyManager, matchTime = false) {
   const rows = new Map();
   const groups = new Map();
   const transferReview = moneyManager ? MONEY_MANAGER_TRANSFER_REVIEW : TRANSFER_REVIEW;
@@ -428,7 +460,10 @@ function previewRows(workbook, positions, kindMode, moneyManager = false) {
       const {entry: fields, leg, typedMarker} = normalize(cells, positions, transaction_date, kindMode, moneyManager);
       const entry = {row: number, ...fields};
       rows.set(number, {...entry, status: leg ? "transfer-review" : "ready", message: leg ? transferReview : ""});
-      if (leg && moneyManager) leg.principal = supportedPrincipal(cells);
+      if (leg && moneyManager) {
+        leg.principal = supportedPrincipal(cells);
+        if (matchTime) leg.sourceTime = exactSourceTime(cells[positions.transaction_date]);
+      }
       const direction = leg?.direction ?? (kindMode !== "type" || typedMarker ? entry.kind : null);
       addTransferCandidate(groups, entry, leg, typedMarker, direction);
     } catch (error) {
@@ -436,7 +471,7 @@ function previewRows(workbook, positions, kindMode, moneyManager = false) {
       if (moneyManager) addBlockedMoneyManagerLeg(groups, cells, positions, transaction_date, number);
     }
   }
-  reconcileTransfers(groups, rows, moneyManager);
+  reconcileTransfers(groups, rows, moneyManager, matchTime);
   return [...rows.values()];
 }
 
@@ -470,13 +505,13 @@ export async function previewWorkbook(workbook, custom = {}, kindMode = "type") 
   if (missing.length) return result;
   // For Money Manager, the second "자산" heading is the balance. indexOf selects the first.
   const positions = Object.fromEntries(Object.entries(mapping).map(([key, column]) => [key, headers.indexOf(column)]));
-  result.rows = previewRows(workbook, positions, kindMode, moneyManager);
+  result.rows = previewRows(workbook, positions, kindMode, moneyManager, moneyManager);
   const normalized = readyRows(result.rows);
   if (normalized.length) result.legacySource = await importFingerprint(normalized);
   const {subcategory, ...priorPositions} = positions;
-  if (!fixedFormat && subcategory !== undefined) {
-    // Reproduce the former projection, including its transfer reconciliation.
-    const rows = readyRows(previewRows(workbook, priorPositions, kindMode));
+  if (fixedFormat || subcategory !== undefined) {
+    // Keep older imports recognizable after adding a matching rule or category mapping.
+    const rows = readyRows(previewRows(workbook, fixedFormat ? positions : priorPositions, kindMode, moneyManager));
     if (rows.length) {
       const source = await importFingerprint(rows);
       if (source !== result.legacySource) result.priorProjection = {source, rows};

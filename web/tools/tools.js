@@ -1,5 +1,8 @@
 import {importFingerprint, previewWorkbook, readWorkbook} from "./local-xlsx.js";
-import {applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, signalLedgerSessionChange} from "/session.js";
+import {
+  applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope,
+  ledgerScopeLabel, ledgerScopeVisibility, ledgerUrl, requestedLedgerScope, signalLedgerSessionChange, validLedgerMonth
+} from "/session.js";
 
 const $ = id => document.getElementById(id);
 const tabs = [...$("tabs").querySelectorAll("a")];
@@ -20,6 +23,7 @@ const isTransfer = kind => kind === "transfer" || kind === "card_payment";
 const state = {me: null, ready: false, active: "", categories: [], workbook: null, preview: null, exchangeBusy: false};
 let importHistory = {batches: [], next: null, loading: false};
 let restarting = false;
+let switchingScope = false;
 const rowChecks = () => [...$("preview-rows").querySelectorAll("input:not([disabled])")];
 const selectedRows = () => rowChecks().filter(input => input.checked).map(input => Number(input.value));
 const refreshTokens = new Map();
@@ -43,7 +47,7 @@ function clearSession() {
   refreshTokens.clear();
   clearPreview();
   $("new-code").textContent = "";
-  for (const id of ["import-batches", "import-feedback", "import-history-status", "budget-list",
+  for (const id of ["import-batches", "import-feedback", "import-months", "import-history-status", "budget-list",
     "schedule-list", "preset-list", "category-list", "members-list"]) {
     $(id).replaceChildren();
   }
@@ -54,6 +58,7 @@ function clearSession() {
   }
   $("category-names").replaceChildren();
   $("household").textContent = "";
+  $("ledger-back").href = "/";
   showSection();
 }
 
@@ -107,7 +112,7 @@ async function api(path, options) {
 
 async function checkSession() {
   const expected = ledgerContext(state.me);
-  if (!expected || restarting) return;
+  if (!expected || restarting || switchingScope) return;
   try {
     if (ledgerContext(await api("me")) !== expected) restartSession();
   } catch { /* A transient connection error does not discard the current draft. */ }
@@ -229,7 +234,8 @@ function updateSelection() {
   }
   const result = [...totals.entries()].sort().map(([month, total]) => node("p",
     `${month} · ${importTotalsText(total)}`));
-  $("selection-summary").replaceChildren(node("p", `공유할 거래 ${selected.size}건`), ...result);
+  const destination = ledgerScopeLabel(ledgerScope(state.me));
+  $("selection-summary").replaceChildren(node("p", `${destination}에 가져올 거래 ${selected.size}건`), ...result);
 }
 
 async function exchangeOperation(task) {
@@ -343,6 +349,19 @@ function importMessage(id, message = "", error = false) {
   status.classList.toggle("error", error);
 }
 
+function importedMonthLink(date) {
+  const month = date.slice(0, 7);
+  const [year, number] = month.split("-");
+  const link = node("a", `${year}년 ${Number(number)}월 장부 보기`, "chip");
+  link.href = ledgerUrl(ledgerScope(state.me), {month});
+  return link;
+}
+
+function showImportedMonth(date) {
+  $("import-months").replaceChildren(...(date ? [importedMonthLink(date)] : []));
+  $("import-months").hidden = !date;
+}
+
 function updateImportHistoryControls() {
   const busy = importHistory.loading || state.exchangeBusy;
   $("import-history-refresh").disabled = busy;
@@ -400,12 +419,15 @@ function renderImportHistory() {
       const result = await changeImport("undo/" + encodeURIComponent(batch.batch_id), undefined, "되돌리기", "removed");
       if (!result) return;
       batch.undone = true;
+      showImportedMonth();
       renderImportHistory();
       importMessage("import-feedback", result.removed ? `${result.removed}건을 되돌렸습니다.` : "가져오기가 이미 되돌려졌습니다.");
     }));
     const title = batch.undone ? `가져온 ${batch.added}건 · 되돌림` : `${batch.added}건을 가져왔습니다.`;
     const skipped = batch.skipped ? `이미 가져온 ${batch.skipped}건 건너뜀` : "";
-    return item(title, [details, skipped].filter(Boolean).join(" · "), batch.undone ? [] : [undo], "li");
+    const importedDate = batch.last_date || batch.first_date;
+    const link = importedDate && importedMonthLink(importedDate);
+    return item(title, [details, skipped].filter(Boolean).join(" · "), batch.undone ? [] : [link, undo].filter(Boolean), "li");
   }));
 }
 
@@ -585,10 +607,13 @@ $("commit-import").addEventListener("click", () => {
     addImportAmount(totals, row);
   }
   const dates = firstDate === lastDate ? firstDate : `${firstDate} ~ ${lastDate}`;
-  if (!window.confirm([`대상 가족 장부 · ${profile.household_name}`, `선택한 거래 · ${dates} · ${rows.length}건`,
+  const scope = ledgerScope(profile);
+  const destination = scope === "personal" ? ledgerScopeLabel(scope) : `${ledgerScopeLabel(scope)} · ${profile.household_name}`;
+  if (!window.confirm([destination, ledgerScopeVisibility(scope), `선택한 거래 · ${dates} · ${rows.length}건`,
     importTotalsText(totals), "이 거래를 서버에 보내 장부에 가져올까요?"].join("\n"))) return;
   run([$("commit-import")], () => exchangeOperation(async () => {
     importMessage("import-feedback");
+    showImportedMonth();
     const selection = await importFingerprint(rows);
     const prior = await priorSelection(priorProjection, rows);
     requireCurrentSession(profile);
@@ -621,6 +646,7 @@ $("commit-import").addEventListener("click", () => {
     requireCurrentSession(profile);
     if (batch.added && !importHistory.batches.some(item => item.batch_id === batch.batch_id)) {
       importMessage("import-feedback", `${batch.added}건을 가져왔습니다.`);
+      if (!batch.skipped) showImportedMonth(lastDate);
     }
   })).finally(updateSelection);
 });
@@ -695,7 +721,8 @@ onSubmit("category-form", async (form, data) => {
   return "분류를 추가했습니다.";
 });
 
-$("budget-month").value = today.slice(0, 7);
+const budgetMonth = new URLSearchParams(location.search).get("month");
+$("budget-month").value = validLedgerMonth(budgetMonth) ? budgetMonth : today.slice(0, 7);
 async function readBudgets() {
   const month = $("budget-month").value;
   if (!month) {
@@ -814,7 +841,7 @@ function entryHint(entry) {
 async function postSchedule(entry, posting) {
   const range = posting.first_date === posting.last_date ? posting.first_date : `${posting.first_date} ~ ${posting.last_date}`;
   const total = won(BigInt(posting.amount_krw));
-  if (!window.confirm(`${entry.name}\n${range} · ${posting.count}회 · 합계 ${total}\n가족 장부에 기록할까요?`)) return;
+  if (!window.confirm(`${entry.name}\n${range} · ${posting.count}회 · 합계 ${total}\n${ledgerScopeLabel(ledgerScope(state.me))}에 기록할까요?`)) return;
   let result;
   try {
     result = await api(`schedules/${entry.id}/post-through`, {
@@ -856,7 +883,7 @@ async function readTemplates(key) {
         }
       } else {
         const link = node("a", "이 거래 입력", "chip");
-        link.href = `/?${new URLSearchParams({preset: entry.id})}`;
+        link.href = ledgerUrl(ledgerScope(state.me), {preset: entry.id});
         actions.push(link);
       }
       if (entry.author_id === state.me.id && (!schedule || entry.active)) {
@@ -941,6 +968,8 @@ const loads = {
 };
 
 function showSection() {
+  const scope = ledgerScope(state.me);
+  const personal = scope === "personal";
   const fragment = location.hash.slice(1);
   const requested = sections.includes(fragment) ? fragment : "exchange";
   if (state.active === "account" && requested !== "account") {
@@ -954,16 +983,19 @@ function showSection() {
   $("assets-link").hidden = !state.me;
   for (const id of sections) $(id).hidden = !(state.active === id && (state.me || id === "recover"));
   for (const link of tabs) {
+    if (link.hash === "#account") link.textContent = personal ? "계정" : "계정·가족";
     if (state.active === link.hash.slice(1)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   for (const id of ["budget-form", "category-form"]) $(id).hidden = state.me?.role !== "owner";
-  $("leave-form").hidden = state.me?.role !== "member";
-  $("owner-leave-info").hidden = state.me?.role !== "owner";
+  $("account-heading").textContent = personal ? "계정" : "계정·가족";
+  $("members-list").hidden = personal;
+  $("leave-form").hidden = personal || state.me?.role !== "member";
+  $("owner-leave-info").hidden = personal || state.me?.role !== "owner";
   if (!state.ready) return;
   showNotice();
   if (!state.me && requested !== "recover") showNotice("장부 도구를 사용하려면 가계부에서 로그인해 주세요.");
-  if (state.me && loads[requested]) {
+  if (state.me && loads[requested] && !(personal && requested === "account")) {
     loads[requested]().catch(error => { if (requested === state.active) showNotice(error.message, true); });
   }
 }
@@ -983,9 +1015,29 @@ window.addEventListener("pagehide", () => {
 showSection();
 try {
   state.me = await api("me");
-  $("household").textContent = state.me.household_name;
+  const requested = requestedLedgerScope();
+  if (requested && requested !== ledgerScope(state.me)) {
+    const userId = state.me.id;
+    switchingScope = true;
+    try {
+      const profile = await api("me/ledger", {method: "POST", data: {scope: requested}});
+      if (!ledgerContext(profile) || profile.id !== userId || profile.ledger_scope !== requested) {
+        throw new Error("장부 전환을 확인하지 못했습니다. 다시 시도해 주세요.");
+      }
+      state.me = profile;
+      signalLedgerSessionChange();
+    } finally { switchingScope = false; }
+  }
+  const scope = ledgerScope(state.me);
+  const personal = scope === "personal";
+  $("household").textContent = personal ? ledgerScopeLabel(scope) : state.me.household_name;
+  $("ledger-back").href = ledgerUrl(scope);
+  $("destination").textContent = personal ? "가져올 장부 · 내 장부" : `가져올 장부 · 공동 생활비 (${state.me.household_name})`;
+  $("destination-visibility").textContent = ledgerScopeVisibility(scope);
+  if (personal) $("export-note").textContent = "내 장부의 거래를 내려받습니다.";
 } catch (error) {
   if (error.status !== 401) {
+    clearSession();
     state.ready = true;
     showSection();
     showNotice(error.message, true);

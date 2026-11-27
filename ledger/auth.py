@@ -4,7 +4,7 @@ import hmac
 import secrets
 import time
 from hashlib import scrypt, sha256
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-from ledger.storage import PUBLIC_USER, connection
+from ledger.storage import connection
 
 router = APIRouter(prefix="/api")
 COOKIE = "family_session"
@@ -104,30 +104,63 @@ def check_password(password, stored):
     return hmac.compare_digest(candidate, bytes.fromhex(derived))
 
 
-def current_user(request: Request, db=Depends(connection)):
-    token = request.cookies.get(COOKIE)
-    row = None
-    if token:
-        row = db.execute(
-            PUBLIC_USER
-            + """
-          JOIN sessions s ON s.user_id=u.id WHERE s.digest=? AND s.expires_at>?
-            AND NOT EXISTS (SELECT 1 FROM revoked_members r WHERE r.user_id=u.id)
-        """,
-            (digest(token), int(time.time())),
-        ).fetchone()
+class LedgerSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["shared", "personal"]
+
+
+def session_profile(db, session_digest):
+    row = db.execute("""
+        SELECT u.id,u.name,u.email,h.id AS household_id,h.name AS household_name,
+               CASE WHEN ps.digest IS NULL THEN u.role ELSE 'owner' END AS role,
+               CASE WHEN ps.digest IS NULL THEN 'shared' ELSE 'personal' END AS ledger_scope,
+               r.user_id IS NULL AS shared_available
+        FROM sessions s JOIN users u ON u.id=s.user_id
+        LEFT JOIN revoked_members r ON r.user_id=u.id
+        LEFT JOIN personal_sessions ps ON ps.digest=s.digest
+        LEFT JOIN personal_ledgers p ON p.user_id=u.id
+        JOIN households h ON h.id=CASE WHEN ps.digest IS NULL THEN u.household_id ELSE p.household_id END
+        WHERE s.digest=? AND s.expires_at>?
+          AND (r.user_id IS NULL OR ps.digest IS NOT NULL)
+    """, (session_digest, int(time.time()))).fetchone()
     if row is None:
         raise HTTPException(401, "로그인이 필요합니다.")
+    return dict(row, shared_available=bool(row["shared_available"]))
+
+
+def context_changed():
+    return HTTPException(
+        409, "로그인 정보나 선택한 장부가 변경되었습니다. 현재 장부를 확인해 주세요.",
+        headers={CONTEXT_CHANGED_HEADER: "1"},
+    )
+
+
+def current_user(request: Request, db=Depends(connection)):
+    token = request.cookies.get(COOKIE)
+    if not token:
+        raise HTTPException(401, "로그인이 필요합니다.")
+    user = session_profile(db, digest(token))
     expected = request.headers.get(CONTEXT_HEADER)
-    if expected is not None and expected != f"{row['id']}/{row['household_id']}":
-        raise HTTPException(
-            409, "로그인 정보가 변경되었습니다. 현재 계정을 확인해 주세요.",
-            headers={CONTEXT_CHANGED_HEADER: "1"},
-        )
-    return row
+    if expected is not None and expected != f"{user['id']}/{user['household_id']}":
+        raise context_changed()
+    return user
 
 
-def start_session(db, request, response, user_id):
+def write_user(request: Request, user=Depends(current_user), db=Depends(connection)):
+    """Authorize the ledger inside the same transaction as the mutation."""
+    db.execute("BEGIN IMMEDIATE")
+    latest = current_user(request, db)
+    if latest["household_id"] != user["household_id"]:
+        raise context_changed()
+    return latest
+
+
+def require_shared(user):
+    if user["ledger_scope"] != "shared":
+        raise HTTPException(403, "가구 구성원 관리는 공동 장부에서 이용하세요.")
+
+
+def start_session(db, request, response, user_id, *, personal=False):
     now = int(time.time())
     old = request.cookies.get(COOKIE)
     if old:
@@ -138,6 +171,8 @@ def start_session(db, request, response, user_id):
         "INSERT INTO sessions(digest,user_id,expires_at) VALUES(?,?,?)",
         (digest(token), user_id, now + SESSION_AGE),
     )
+    if personal:
+        db.execute("INSERT INTO personal_sessions(digest) VALUES(?)", (digest(token),))
     response.set_cookie(
         COOKIE,
         token,
@@ -147,7 +182,7 @@ def start_session(db, request, response, user_id):
         max_age=SESSION_AGE,
         path="/",
     )
-    return dict(db.execute(PUBLIC_USER + " WHERE u.id=?", (user_id,)).fetchone())
+    return session_profile(db, digest(token))
 
 
 def limit_auth_requests(db, request, action, maximum, seconds):
@@ -178,7 +213,9 @@ def register(payload: Signup, request: Request, response: Response, db=Depends(c
         existing = db.execute("SELECT * FROM users WHERE email=?", (payload.email,)).fetchone()
         if invite_digest:
             invite = db.execute(
-                "SELECT household_id FROM invites WHERE digest=? AND accepted_by IS NULL AND expires_at>?",
+                """SELECT household_id FROM invites
+                WHERE digest=? AND accepted_by IS NULL AND expires_at>?
+                  AND household_id NOT IN (SELECT household_id FROM personal_ledgers)""",
                 (invite_digest, int(time.time())),
             ).fetchone()
             if invite is None:
@@ -206,6 +243,9 @@ def register(payload: Signup, request: Request, response: Response, db=Depends(c
             ):
                 raise HTTPException(409, "이 이메일로 등록할 수 없습니다.")
             user_id = existing["id"]
+            # Credentials issued during revocation cannot regain shared access.
+            db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            db.execute("DELETE FROM recovery_codes WHERE user_id=?", (user_id,))
             db.execute("DELETE FROM revoked_members WHERE user_id=?", (user_id,))
         else:
             db.execute(
@@ -225,7 +265,7 @@ def register(payload: Signup, request: Request, response: Response, db=Depends(c
 def login(payload: Credentials, request: Request, response: Response, db=Depends(connection)):
     limit_auth_requests(db, request, "login", 60, 600)
     row = db.execute(
-        "SELECT id,password_hash FROM users WHERE email=? AND id NOT IN (SELECT user_id FROM revoked_members)",
+        "SELECT id,password_hash FROM users WHERE email=?",
         (payload.email,),
     ).fetchone()
     placeholder = "scrypt1$" + "00" * 16 + "$" + "00" * 32
@@ -234,12 +274,15 @@ def login(payload: Credentials, request: Request, response: Response, db=Depends
         raise HTTPException(401, "이메일 또는 비밀번호를 확인해 주세요.")
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if not db.execute(
-            "SELECT 1 FROM users WHERE id=? AND password_hash=? AND id NOT IN (SELECT user_id FROM revoked_members)",
-            (row["id"], row["password_hash"]),
-        ).fetchone():
-            raise HTTPException(401, "다시 로그인해 주세요.")
-        return start_session(db, request, response, row["id"])
+        access = db.execute("""
+            SELECT r.user_id IS NOT NULL AS private_only
+            FROM users u LEFT JOIN revoked_members r ON r.user_id=u.id
+            LEFT JOIN personal_ledgers p ON p.user_id=u.id
+            WHERE u.id=? AND u.password_hash=? AND (r.user_id IS NULL OR p.user_id IS NOT NULL)
+        """, (row["id"], row["password_hash"])).fetchone()
+        if access is None:
+            raise HTTPException(401, "이메일 또는 비밀번호를 확인해 주세요.")
+        return start_session(db, request, response, row["id"], personal=access["private_only"])
 
 
 @router.post("/auth/recovery-code")
@@ -248,11 +291,8 @@ def issue_recovery_code(
 ):
     limit_auth_requests(db, request, "recovery-code", 20, 600)
     with db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            "SELECT password_hash FROM users WHERE id=? AND id NOT IN (SELECT user_id FROM revoked_members)",
-            (user["id"],),
-        ).fetchone()
+        write_user(request, user, db)
+        row = db.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
         if not row or not check_password(payload.password, row["password_hash"]):
             raise HTTPException(403, "현재 비밀번호를 확인해 주세요.")
         code = secrets.token_urlsafe(32)
@@ -291,6 +331,7 @@ def logout(request: Request, response: Response, db=Depends(connection)):
     token = request.cookies.get(COOKIE)
     if token:
         with db:
+            db.execute("BEGIN IMMEDIATE")
             if CONTEXT_HEADER in request.headers:
                 current_user(request, db)
             db.execute("DELETE FROM sessions WHERE digest=?", (digest(token),))
@@ -308,6 +349,25 @@ def me(user=Depends(current_user)):
     return dict(user)
 
 
+@router.post("/me/ledger")
+def select_ledger(payload: LedgerSelection, request: Request, user=Depends(write_user), db=Depends(connection)):
+    if CONTEXT_HEADER not in request.headers:
+        raise HTTPException(428, "현재 장부를 확인한 뒤 전환해 주세요.")
+    session_digest = digest(request.cookies[COOKIE])
+    with db:
+        if payload.scope == "personal":
+            if not db.execute("SELECT 1 FROM personal_ledgers WHERE user_id=?", (user["id"],)).fetchone():
+                private_id = uuid4().hex
+                db.execute("INSERT INTO households(id,name) VALUES(?,?)", (private_id, "개인 장부"))
+                db.execute("INSERT INTO personal_ledgers(user_id,household_id) VALUES(?,?)", (user["id"], private_id))
+            db.execute("INSERT OR IGNORE INTO personal_sessions(digest) VALUES(?)", (session_digest,))
+        else:
+            if not user["shared_available"]:
+                raise HTTPException(403, "공동 장부에 접근하려면 가구에 다시 초대받아 주세요.")
+            db.execute("DELETE FROM personal_sessions WHERE digest=?", (session_digest,))
+        return session_profile(db, session_digest)
+
+
 def revoke_member(db, user_id):
     db.execute(
         "INSERT INTO revoked_members(user_id,revoked_at) VALUES(?,?)", (user_id, int(time.time()))
@@ -322,12 +382,13 @@ def leave_household(
     response: Response,
     db=Depends(connection),
 ):
-    current_user(request, db)
+    require_shared(current_user(request, db))
     limit_auth_requests(db, request, "leave", 20, 600)
     with db:
         db.execute("BEGIN IMMEDIATE")
         # A password reset or a concurrent revocation may have ended this session.
         member = current_user(request, db)
+        require_shared(member)
         if member["role"] == "owner":
             raise HTTPException(409, "가구 관리자는 가구에서 나갈 수 없습니다. 가족 장부에 관리자가 필요합니다.")
         row = db.execute("SELECT password_hash FROM users WHERE id=?", (member["id"],)).fetchone()
@@ -339,14 +400,14 @@ def leave_household(
 
 
 @router.post("/invites", status_code=201)
-def invite(user=Depends(current_user), db=Depends(connection)):
+def invite(user=Depends(write_user), db=Depends(connection)):
+    require_shared(user)
     if user["role"] != "owner":
         raise HTTPException(403, "가구 관리자만 초대할 수 있습니다.")
     code = secrets.token_urlsafe(18)
     invite_digest = digest(code)
     household_id = user["household_id"]
     with db:
-        db.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expires_at = now + 3 * 24 * 60 * 60
         db.execute("""DELETE FROM invite_rejoin_grants WHERE invite_digest IN
@@ -366,6 +427,8 @@ def invite(user=Depends(current_user), db=Depends(connection)):
 
 @router.get("/members")
 def members(user=Depends(current_user), db=Depends(connection)):
+    if user["ledger_scope"] == "personal":
+        return [{key: user[key] for key in ("id", "name", "role")}]
     rows = db.execute(
         "SELECT id,name,role FROM users WHERE household_id=? AND id NOT IN (SELECT user_id FROM revoked_members) ORDER BY name,id",
         (user["household_id"],),
@@ -374,11 +437,11 @@ def members(user=Depends(current_user), db=Depends(connection)):
 
 
 @router.delete("/members/{member_id}", status_code=204)
-def remove_member(member_id: str, user=Depends(current_user), db=Depends(connection)):
+def remove_member(member_id: str, user=Depends(write_user), db=Depends(connection)):
+    require_shared(user)
     if user["role"] != "owner":
         raise HTTPException(403, "가구 관리자만 구성원의 접근을 해제할 수 있습니다.")
     with db:
-        db.execute("BEGIN IMMEDIATE")
         member = db.execute(
             "SELECT role FROM users WHERE id=? AND household_id=? AND id NOT IN (SELECT user_id FROM revoked_members)",
             (member_id, user["household_id"]),

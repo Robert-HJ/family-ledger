@@ -42,6 +42,9 @@ button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 section { background: var(--surface); border-block: 1px solid var(--line); padding: clamp(12px, 3vw, 25px); }
 section > h2:not(:first-child) { margin-top: 24px; }
+.import-destination { padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 5px; background: var(--soft); overflow-wrap: anywhere; }
+.import-destination p { margin: 2px 0 0; font-size: 14px; }
+#import-months { margin: 10px 0; }
 form { margin: 14px 0; padding: 14px; background: var(--soft); border-radius: 5px; }
 form > button { margin-top: 10px; }
 .grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
