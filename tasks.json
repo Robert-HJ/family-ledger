@@ -235,13 +235,13 @@
   {
     "id": "entry_asset_selection",
     "title": "가족이 등록한 자산을 거래 입력과 이체에서 선택",
-    "state": "active",
+    "state": "done",
     "needs": [
       "debit_link",
       "category_rollup"
     ],
     "acceptance": "가구가 등록한 통장·카드를 웹·iPhone 입력에서 고른다. 체크카드 지출 35,000원과 환불 5,000원이 100,000원 통장에 한 번씩 반영되고 이체는 서로 다른 자산을 선택한다. 다른 가구의 자산은 보이지 않으며 기존에 직접 입력한 결제수단은 보존된다.",
-    "checkpoint": "iPhone의 거래 입력에는 두 자산 모두 텍스트 필드만 있었고 웹의 이체는 출금 자산도 입금 후보로 제시했다. ios/App/EntryEditor.swift, ios/Core, web/app.js와 tests/browser/debit_card_smoke.py에서 서버의 GET /api/assets/options와 연결해 선택·수정·환불·잔액을 검증한다."
+    "evidence": "88c2154 새 체크아웃에서 Chromium 8개, Swift 30개(서버 7개), Python 106개 통과. 가구 체크카드 결제·환불로 100,000→65,000→70,000원 확인. 웹 이체 20,000원은 월 지출을 바꾸지 않았고 출금·도착 잔액은 50,000원과 110,000원이었다. 직접 입력, 지연 응답 및 같은 탭 재로그인을 대조했다. 두 탭 사이 계정 교체는 web_session_context에서 추적한다."
   },
   {
     "id": "web_session_context",
