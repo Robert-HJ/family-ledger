@@ -14,17 +14,14 @@ jobs:
           python-version: '3.12'
       - name: Install test dependencies
         run: python -m pip install -r requirements-test.txt playwright
-      - name: Check ledger, recovery and queue
-        run: |
-          python -m unittest discover -s tests -v
-          python tests/upgrade_smoke.py
-          python tools/queue.py
-      - name: Exercise the web app in Chromium
-        run: |
-          python -m playwright install --with-deps chromium
-          python tests/browser/web_smoke.py
-          python tests/browser/entry_details_smoke.py
-          python tests/browser/membership_smoke.py
-          python tests/browser/excel_formats_smoke.py
-          python tests/browser/preset_reuse_smoke.py
-          python tests/browser/three_member_ledger_smoke.py
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Verify the Linux candidate
+        run: python tools/verify_candidate.py --report "$RUNNER_TEMP/candidate-verification.json"
+      - name: Upload candidate verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-verification
+          path: ${{ runner.temp }}/candidate-verification.json
+          retention-days: 7
