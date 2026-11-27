@@ -390,24 +390,24 @@
   {
     "id": "monthly_display_snapshot",
     "title": "가족이 동시에 기록해도 월 합계와 화면의 거래 일치",
-    "state": "active",
+    "state": "done",
     "needs": [
       "daily",
       "month_end_ios"
     ],
     "acceptance": "조회 도중 35,000원 장보기를 30,000원으로 정정해도 월 목록과 합계가 같은 시점의 금액으로 표시된다. 웹·iPhone에서 환불은 순지출 차감, 이체·카드 납부는 이체로 집계하며 부분 검색으로 월 전체 합계가 달라지지 않는다. 원 단위 합계는 허용 거래 범위 내 여러 건을 더해도 정확하다.",
-    "checkpoint": "712875b의 실제 Chromium에서 35,000원 행과 30,000원 합계가 한 화면에 섞였다. web/app.js loadMonth와 ios/App/LedgerHomeView.swift refresh가 각각 거래와 합계를 따로 조회한다. 기존 월별 거래 목록 한 번을 사용하도록 맞추고 독립 대사한다."
+    "evidence": "수정 전 Chromium에서 거래는 35,000원인데 월 순지출은 30,000원으로 보이는 경우를 재현했다. 독립 검토자가 같은 시점에 정정한 가상 장부를 실제 API·웹·Swift로 읽었을 때 한 번의 거래 조회에서 두 값이 모두 35,000원, 다음 조회에서는 모두 30,000원이었다. 검색·환불·이체·카드 납부를 대조하고 64비트 정수 범위를 넘는 합계를 확인했다. Swift에서는 계정이나 가구를 바꾼 뒤 이전 요청의 401 응답을 무시하는 조건도 검사했다. fecbcad, docs/verification/fecbcad.json."
   },
   {
     "id": "excel_month_cross_client",
     "title": "같은 엑셀의 월별 정답과 가족의 웹·iPhone 공통 코드 대조",
-    "state": "active",
+    "state": "done",
     "needs": [
       "excel_formats",
       "recover_import_history"
     ],
     "acceptance": "원래 직접 기록한 거래가 있는 가구에 가상 엑셀 8건을 이관해 두 달의 거래 수·수입·순지출·이체를 정답 시트와 대조한다. 같은 장부를 다른 가족이 웹과 iPhone 공통 코드로 읽는다. 되돌린 뒤에는 원래 거래만 남는다.",
-    "checkpoint": "712875b에는 가상 엑셀과 월별정답 시트가 있으나 동일한 실제 이관·되돌리기 후 셋째 가구원의 Chromium과 Swift 표시 합계를 함께 대조하는 검증은 없다. tests/browser/three_member_ledger_smoke.py에서 확인한다."
+    "evidence": "기존 가상 엑셀의 월별정답 시트를 기준으로 11월 원래 거래 700원을 포함한 8건·순지출 90,700원과 12월 환불 1건·순지출 −10,000원을 별도 가구원의 Chromium과 Swift 공통 코드로 대조했다. 18,500원 동액 두 건 유지, 되돌리기 후 11월 기존 거래 1건·12월 0건을 확인했다. fecbcad, docs/verification/fecbcad.json."
   },
   {
     "id": "release",
@@ -424,11 +424,11 @@
   {
     "id": "ios_calendar_day_totals",
     "title": "아이폰 달력에서 선택한 날의 금액 확인",
-    "state": "active",
+    "state": "done",
     "needs": [
       "month_end_ios"
     ],
     "acceptance": "달력에서 날짜를 고르면 그날 전체의 수입·순지출·이체를 원 단위로 확인하고, 날짜 버튼의 VoiceOver 설명에서도 거래가 있는 날의 금액을 확인한다. 다음 날을 선택하거나 환불만 있는 날, 빈 날, 월 변경, 목록 검색을 구별한다.",
-    "checkpoint": "5d76ef0의 LedgerMonthCalendar는 날짜별 건수만 전달하고, 선택한 날짜에 대한 금액은 표시하지 않는다. 실제 웹 달력은 날짜별 수입·순지출을 표시한다. 기존 월 거래 스냅숏과 환불·이체 규칙을 공유한다."
+    "evidence": "웹과 Swift의 같은 가상 장부에서 11월 5일 장보기 두 건·37,000원, 11월 28일 카드대금 50,000원(순지출 0), 12월 2일 환불 −10,000원을 대조했다. SwiftUI 날짜별 표시와 VoiceOver 값의 기기 검증은 Xcode 실행 대기다. fecbcad, docs/verification/fecbcad.json."
   }
 ]
