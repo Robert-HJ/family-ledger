@@ -454,7 +454,8 @@
       "web_deploy",
       "ios",
       "ios_install",
-      "ios_family_entry_detail"
+      "ios_family_entry_detail",
+      "peer_detail_refresh"
     ],
     "acceptance": "검증한 운영 주소·iPhone 설치 및 업데이트, 월 대사와 복원 자료를 인계한다. 각각의 실제 구현·검증 상태를 구분한다."
   },
@@ -544,5 +545,29 @@
       }
     ],
     "evidence": "648197e의 iPhone 읽기 화면과 가상 가족 간 API 응답을 별도로 대조했다. 다른 가족이 결제한 3,000원의 작성자·결제자, 기록 시각과 세부 항목을 확인했다. Swift 실서버 검사에서 정정 뒤에도 최초 기록 시각이 같았고 다른 가구의 직접 조회는 404였다. Swift 43개와 Chromium 가족 조회 시나리오를 통과했다. XCUITest에 가족 조회와 작성자 편집을 등록했다. Apple SDK에서의 실제 화면 검증은 ios에서 이어간다."
+  },
+  {
+    "id": "peer_detail_refresh",
+    "title": "다시 연 웹 탭과 iPhone에서 읽고 있던 가족 거래 갱신",
+    "state": "active",
+    "needs": [
+      "ios_family_entry_detail",
+      "monthly_display_snapshot"
+    ],
+    "branch": "work/refresh-open-family-entry",
+    "acceptance": "작성자가 다른 기기에서 고친 금액과 결제 정보가 복귀한 가족의 읽기 화면과 월 장부에 함께 반영된다. 거래가 그 달에서 사라지면 예전 거래로 환불이나 즐겨찾기를 시작할 수 없다. 작성 중인 수정·환불·신규 입력은 보존한다.",
+    "checkpoint": "168814d의 web/app.js loadMonth와 iPhone LedgerHomeView의 entryDetail은 목록만 다시 불러오면 선택 당시 값을 계속 보여 준다. 두 가상 계정으로 실제 브라우저에서 재현하고 iPhone 월 조회의 적용 시점과 대조한다.",
+    "assignments": [
+      {
+        "role": "웹 탭 복귀·읽기 화면과 Chromium 재현",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "iPhone 복귀·월 조회 및 화면 시나리오",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ]
   }
 ]
