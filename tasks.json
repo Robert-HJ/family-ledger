@@ -726,16 +726,35 @@
   {
     "id": "shared_contribution",
     "title": "개인 통장에서 공동 생활비를 한 번에 보내고 두 잔액 대사",
-    "state": "ready",
+    "state": "active",
     "needs": [
       "family_month_product_audit"
     ],
-    "acceptance": "본인이 금액과 공동에 보일 정보를 확인해 분담금을 기록한다. 개인 50만원·공동 0원에서 30만원 납입 후 각각 20만원·30만원, 수입·지출 변화 0원을 확인한다. 재시도·정정·취소, 월 경계, 탈퇴와 복원, 합계·내보내기·두 화면에서 개인 정보 비공개를 검증한다."
+    "acceptance": "본인이 금액과 공동에 보일 정보를 확인해 분담금을 기록한다. 개인 50만원·공동 0원에서 30만원 납입 후 각각 20만원·30만원, 수입·지출 변화 0원을 확인한다. 재시도·정정·취소, 월 경계, 탈퇴와 복원, 합계·내보내기·두 화면에서 개인 정보 비공개를 검증한다.",
+    "branch": "design/carbon-family-ledger",
+    "checkpoint": "ledger/contributions.py, web/assets/contributions.js, ios/와 tests/test_contributions.py에서 개인 50만원·공동 0원 시나리오를 검증한다.",
+    "assignments": [
+      {
+        "role": "개인·공동 분담금 서버 및 복구",
+        "model": "gpt-6.2-astra",
+        "reasoning": "high"
+      },
+      {
+        "role": "iPhone 화면·서버 연동",
+        "model": "gpt-6.2-sol",
+        "reasoning": "high"
+      },
+      {
+        "role": "분담금 웹 입력·정정·취소",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ]
   },
   {
     "id": "opening_balance_reconciliation",
     "title": "엑셀 이관 범위와 계좌의 시작·마감 잔액 대사",
-    "state": "ready",
+    "state": "active",
     "needs": [
       "family_month_product_audit"
     ],
@@ -750,18 +769,43 @@
         "role": "웹 기준일 잔액 대조와 사용 흐름 검증",
         "model": "gpt-6.2-sol",
         "reasoning": "medium"
+      },
+      {
+        "role": "엑셀 이관 전 계좌별 미리보기",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "iPhone 화면·서버 연동",
+        "model": "gpt-6.2-sol",
+        "reasoning": "high"
       }
     ],
-    "checkpoint": "웹 엑셀 가져오기에서 자산 대조 화면에 진입해 선택한 날짜의 실제 은행·저축·현금 잔액과 원장의 정확한 차이를 본다. 10월 지출 5만원을 이관하고, 관리자가 직접 기초잔액을 55만원으로 고친 뒤 전후 55만원·50만원을 Chromium에서 확인했다. tests/browser/asset_reconciliation_smoke.py. 남은 범위는 이관 확정 전 계좌별 예상 잔액·기간 대조와 iPhone 흐름이다."
+    "checkpoint": "web/tools/import-balances.js, ledger/assets.py 및 iPhone 기준일 대조의 정확성·장부 전환을 검사한다.",
+    "branch": "design/carbon-family-ledger"
   },
   {
     "id": "manual_card_statement",
     "title": "카드 청구서와 이번 납부액·다음 회차를 월말에 수동 대조",
-    "state": "ready",
+    "state": "active",
     "needs": [
       "family_month_product_audit"
     ],
-    "acceptance": "직접 입력한 청구서로 이번 청구 7만원과 다음 회차 4만원을 구분한다. 7만원 납부 뒤 총미납 4만원, 추가 지출 0원이다. 할부 3회·부분 환불을 포함해 이미 집계한 구매와 회차를 이중 계상하지 않으며 웹과 iPhone에서 원거래를 대조한다."
+    "acceptance": "직접 입력한 청구서로 이번 청구 7만원과 다음 회차 4만원을 구분한다. 7만원 납부 뒤 총미납 4만원, 추가 지출 0원이다. 할부 3회·부분 환불을 포함해 이미 집계한 구매와 회차를 이중 계상하지 않으며 웹과 iPhone에서 원거래를 대조한다.",
+    "branch": "design/carbon-family-ledger",
+    "checkpoint": "ledger/statements.py와 자산 화면에서 청구 기준일, 7만원 납부와 다음 회차 4만원, 환불을 대조한다.",
+    "assignments": [
+      {
+        "role": "수동 청구 대사 서버·웹",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "iPhone 화면·서버 연동",
+        "model": "gpt-6.2-sol",
+        "reasoning": "high"
+      }
+    ]
   },
   {
     "id": "household_user_scenarios",
@@ -811,5 +855,23 @@
     ],
     "acceptance": "저장된 환불에서 권한 있는 지출 날짜·제목·금액을 조회하고, 웹에서는 이전 달의 원거래를 연다. 불러오기 실패는 재시도할 수 있고 장부 변경 후 늦은 응답은 노출되지 않는다.",
     "evidence": "tests/browser/household_month_journey_smoke.py. 세 가족의 11월 지출 48,000원·카드 납부 30,000원·미납 18,000원, 12월 환불 6,000원 뒤 미납 12,000원. 독립 Chromium 재실행 통과. Swift HTTP 연동에서 월 경계·가구와 개인 장부 권한 확인. 실제 iPhone 시트 조작은 기기 검증으로 남겼다."
+  },
+  {
+    "id": "carbon_web_design",
+    "title": "외부 디자인 시스템으로 웹 장부·자산·도구 정리",
+    "state": "active",
+    "branch": "design/carbon-family-ledger",
+    "needs": [
+      "daily_ledger_visual_review"
+    ],
+    "assignments": [
+      {
+        "role": "웹 화면 구현",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "checkpoint": "IBM Carbon 색상·간격·아이콘을 로컬 정적 파일로 반영하고 작은 화면과 데스크톱의 장부, 자산 및 도구 페이지를 검증한다.",
+    "acceptance": "출처와 권리를 기록하고 비공개 웹 체험판에서 같은 소스를 제공한다. 390px와 데스크톱에서 거래 일자·금액, 입력과 탭 접근성을 확인한다."
   }
 ]
