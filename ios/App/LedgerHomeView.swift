@@ -37,6 +37,7 @@ private enum LedgerDisplay: String, CaseIterable, Identifiable {
 private enum LedgerDestination: Identifiable {
     case assets, budgets, schedules, family
     case favorite(LedgerEntry)
+    case entryDetail(LedgerEntry)
 
     var id: String {
         switch self {
@@ -45,6 +46,7 @@ private enum LedgerDestination: Identifiable {
         case .schedules: return "schedules"
         case .family: return "family"
         case .favorite(let entry): return "favorite-" + entry.id
+        case .entryDetail(let entry): return "entry-detail-" + entry.id
         }
     }
 }
@@ -172,6 +174,8 @@ struct LedgerHomeView: View {
                 LedgerSchedulesView(client: client, user: user) { Task { await refresh() } }
             case .family:
                 FamilyView(client: client, user: user)
+            case .entryDetail(let entry):
+                LedgerEntryDetails(entry: entry)
             case .favorite(let entry):
                 let scope = LedgerSessionScope(server: client.address.url, userId: user.id, householdId: user.householdId)
                 let suggestedName = favoriteSaves.pendingName(for: entry, scope: scope)
@@ -478,7 +482,21 @@ struct LedgerHomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("거래를 수정합니다.")
             } else {
-                row(entry)
+                Button {
+                    destination = .entryDetail(entry)
+                } label: {
+                    HStack(spacing: 8) {
+                        row(entry)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("거래 내역을 확인합니다.")
+                .accessibilityIdentifier("ledger.entry.detail")
             }
 
             if canSaveFavorite || entry.kind == .expense {
@@ -591,6 +609,67 @@ struct LedgerHomeView: View {
             if let failure = error as? HTTPFailure, failure.status == 401 { store.report(failure) }
             else { failed = (scope, error.localizedDescription) }
         }
+    }
+}
+
+private struct LedgerEntryDetails: View {
+    @Environment(\.dismiss) private var dismiss
+    let entry: LedgerEntry
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    detail("금액", value: LedgerAmount.transaction(entry.amountKrw, kind: entry.kind))
+                    detail("거래 유형", value: entry.kind.label)
+                    detail("날짜", value: entry.transactionDate)
+                    detail("기록 시각", value: entry.recordedAtTitle ?? "알 수 없음")
+                }
+                Section {
+                    detail("작성자", value: entry.authorName)
+                    detail("결제자", value: entry.payerName ?? entry.authorName)
+                    detail(entry.kind.movesFunds ? "출금 자산" : "결제수단·자산", value: entry.account)
+                    if entry.kind.movesFunds, let account = entry.counterAccount, !account.isEmpty {
+                        detail("입금 자산", value: account)
+                    }
+                    if !entry.category.isEmpty {
+                        detail("분류", value: entry.category)
+                    }
+                }
+                if entry.originalEntryId != nil {
+                    Section("원거래") { Text("연결된 지출") }
+                }
+                Section {
+                    if let merchant = entry.merchant, !merchant.isEmpty {
+                        detail("거래처", value: merchant)
+                    }
+                    if let memo = entry.memo, !memo.isEmpty {
+                        detail("메모", value: memo)
+                    }
+                    if let tags = entry.tags, !tags.isEmpty {
+                        detail("태그", value: tags.map { "#" + $0 }.joined(separator: " "))
+                    }
+                }
+            }
+            .navigationTitle("거래 보기")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func detail(_ title: String, value: String) -> some View {
+        LabeledContent {
+            Text(value).fixedSize(horizontal: false, vertical: true)
+        } label: {
+            Text(title)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(value))
     }
 }
 

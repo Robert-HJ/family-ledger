@@ -23,7 +23,7 @@ def write(client, path, payload, method="POST"):
 def main():
     owner = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
     peer = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
-    write(owner, "auth/register", {
+    owner_user = write(owner, "auth/register", {
         "email": "owner@ledger-ui.example", "password": "fixture-ui-password",
         "name": "Fixture Owner", "household_name": "Fixture Household",
     })
@@ -40,7 +40,8 @@ def main():
     write(peer, "entries", {
         "client_id": "ui-fixture-family-expense", "transaction_date": first,
         "kind": "expense", "amount_krw": 3000, "category": "식비",
-        "account": "Fixture Card", "memo": "Fixture Family Grocery",
+        "account": "Fixture Card", "merchant": "Fixture Family Grocery",
+        "memo": "Fixture Grocery Memo", "payer_id": owner_user["id"], "tags": ["weekly"],
     })
     write(owner, "schedules", {
         "name": "Fixture Schedule", "mode": "installment", "start_date": first,
