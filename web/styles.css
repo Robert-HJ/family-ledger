@@ -177,8 +177,13 @@ button.entry-row:focus-visible { position: relative; outline-offset: -2px; }
 .day-button.today time { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .day-button small { width: 100%; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #category-area h2 { margin: 16px 0 10px; }
-.category-row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px 10px; background: var(--surface); border-bottom: 1px solid var(--line); text-align: left; align-items: center; gap: 6px; }
-.category-row span { overflow-wrap: anywhere; }
+.category-row, .category-leaf { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 44px; text-align: left; align-items: center; gap: 6px; }
+.category-row { padding: 12px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.category-row span, .category-leaf span { overflow-wrap: anywhere; }
+.category-breakdown { padding-inline: 18px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.category-leaf { padding-block: 7px; padding-inline: 10px 0; color: var(--muted); font-size: 14px; }
+.category-leaf + .category-leaf { border-top: 1px solid var(--rule); }
+.category-leaf:hover { color: var(--accent); }
 .category-row progress { grid-column: 1/-1; width: 100%; height: 4px; border: 0; accent-color: var(--accent); border-radius: 2px; }
 .category-row progress::-webkit-progress-bar { background: var(--soft); border-radius: 2px; }
 .category-row progress::-webkit-progress-value { background: var(--accent); border-radius: 2px; }
