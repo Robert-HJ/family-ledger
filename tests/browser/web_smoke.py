@@ -3,6 +3,7 @@
 import os
 from csv import DictReader
 import json
+import re
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -156,6 +157,9 @@ def submit_exchange(page, *, confirm=True):
 def verify_exchange(page, phone):
     verify_spreadsheet_calendar(page, phone)
     expect(page.locator("#import-history-refresh")).to_be_enabled()
+    expect(page.get_by_label("엑셀 파일")).to_have_accessible_description(re.compile(
+        r"자산별로 가장 오래된 거래 직전의 잔액.*현재 잔액.*거래가 중복 반영"
+    ))
     requests = []
     def observe_request(request):
         requests.append(request)
@@ -165,10 +169,23 @@ def verify_exchange(page, phone):
     different_hidden = exchange_workbook(9876, "LOCAL_ONLY_UNSELECTED_B")
     rows = open_exchange_workbook(page, original)
     assert not requests, [(req.method, req.url) for req in requests]
+    expect(page.get_by_role("group", name="가져올 기간")).to_have_accessible_description(re.compile(
+        r"더 오래된 거래.*새로운 첫 거래 직전.*기초잔액"
+    ))
     page.locator("#select-ready").click()
     rows.nth(1).get_by_role("checkbox").press("Space")
     expect(page.locator("#selection-summary")).to_contain_text("순지출 2,000원")
-    submit_exchange(page, confirm=False)
+    confirmations = []
+
+    def decline_import(dialog):
+        confirmations.append(dialog.message)
+        dialog.dismiss()
+
+    page.once("dialog", decline_import)
+    page.locator("#commit-import").click()
+    assert len(confirmations) == 1 and re.search(
+        r"더 오래된 거래.*새로운 첫 거래 직전.*기초잔액", confirmations[0]
+    ), confirmations
     expect(page.locator("#preview")).to_be_visible()
     assert not requests, [(req.method, req.url) for req in requests]
     submit_exchange(page)
@@ -359,6 +376,18 @@ def verify_accounts(page, phone):
     expect(phone.locator("#auth-submit")).to_be_visible()
 
 
+def verify_opening_balance_guidance(page, base):
+    page.goto(base + "/assets/")
+    page.get_by_role("button", name="자산 추가").click()
+    page.get_by_label("자산 종류").select_option("bank")
+    opening = page.get_by_label("기초잔액 (원)")
+    expect(opening).to_be_visible()
+    expect(opening).to_have_accessible_description(re.compile(
+        r"이 자산의 가장 오래된 거래 직전의 잔액.*현재 잔액.*거래가 중복 반영.*더 오래된 거래.*기초잔액"
+    ))
+    page.get_by_role("button", name="취소").click()
+
+
 def seed_category_detail(page, base):
     def add(client_id, date, kind, amount, **details):
         response = page.request.post(base + "/api/entries", data={
@@ -517,6 +546,7 @@ def verify(base):
             verify_exchange(page, phone)
             verify_planning(page, phone)
             verify_accounts(page, phone)
+            verify_opening_balance_guidance(page, base)
             assert not errors, errors
         finally:
             browser.close()

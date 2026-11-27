@@ -51,8 +51,8 @@
       <div id="opening-field">
         <label for="opening">기초잔액 (원)</label>
         <input id="opening" name="opening_balance_krw" type="number" step="1" required
-               min="-9000000000000000" max="9000000000000000">
-        <p class="hint">첫 기록 직전 잔액을 입력하세요. 카드 미납액이나 마이너스 잔액은 음수로 입력하세요.</p>
+               min="-9000000000000000" max="9000000000000000" aria-describedby="opening-hint">
+        <p class="hint" id="opening-hint">이 자산의 가장 오래된 거래 직전의 잔액을 입력하세요. 현재 잔액을 그대로 입력하면 거래가 중복 반영될 수 있습니다. 더 오래된 거래를 추가하면 기초잔액을 다시 맞추세요. 카드 미납액과 마이너스 잔액은 음수로 입력하세요.</p>
       </div>
       <div id="linked-bank-field" hidden>
         <label for="linked-bank">연결 은행 계좌</label>
