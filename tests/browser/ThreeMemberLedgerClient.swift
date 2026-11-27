@@ -25,6 +25,19 @@ struct ThreeMemberLedgerClient {
         let income, expense, transfers: Decimal
         let count: Int
         let transactions: [Transaction]
+        let days: [String: DayTotals]
+    }
+
+    struct DayTotals: Encodable {
+        let count: Int
+        let income, expense, transfers: Decimal
+
+        init(_ totals: LedgerTotals) {
+            count = totals.transactionCount
+            income = totals.incomeKrw
+            expense = totals.netExpenseKrw
+            transfers = totals.transfersKrw
+        }
     }
 
     static func main() async throws {
@@ -57,7 +70,8 @@ struct ThreeMemberLedgerClient {
             let totals = snapshot.summary
             try emit(Month(income: totals.incomeKrw, expense: totals.netExpenseKrw,
                            transfers: totals.transfersKrw, count: totals.transactionCount,
-                           transactions: snapshot.entries.map(Transaction.init)))
+                           transactions: snapshot.entries.map(Transaction.init),
+                           days: snapshot.dayTotals.mapValues(DayTotals.init)))
         case ("assets", 5):
             guard let date = LedgerCalendar.parseDay(args[4]) else { throw LedgerMessage("Invalid asset date.") }
             let snapshot = try await client.assets(asOf: date)

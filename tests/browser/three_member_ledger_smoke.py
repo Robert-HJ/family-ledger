@@ -87,21 +87,39 @@ def verify_imported_months(base, owner, observer, native):
             count, income, expense, transfers
         ), displayed
         assert len(displayed["transactions"]) == count
-        return displayed["transactions"]
+        return displayed
 
     for key, count, income, expense, transfers in answers:
         has_original = key == original_month
-        rows = reconcile(key, count + int(has_original), income,
-                         expense + (original_amount if has_original else 0), transfers)
+        displayed = reconcile(key, count + int(has_original), income,
+                              expense + (original_amount if has_original else 0), transfers)
+        observer.get_by_role("button", name="달력", exact=True).click()
         if has_original:
-            assert [row["amount"] for row in rows if row["memo"] == "예시마트"] == [18500, 18500]
+            purchases = [row for row in displayed["transactions"] if row["memo"] == "예시마트"]
+            assert [row["amount"] for row in purchases] == [18500, 18500]
+            day = "2026-11-05"
+            expected_amount, expected_count = 37000, 2
+            assert displayed["days"]["2026-11-28"] == dict(count=1, income=0, expense=0, transfers=50000)
+            observer.locator("#ledger-day-2026-11-28").click()
+            expect(observer.locator("#entry-list .entry-row")).to_have_count(1)
+            expect(observer.locator("#entry-list .card_payment .entry-value")).to_have_text("50,000원")
+        else:
+            day = "2026-12-02"
+            expected_amount, expected_count = -10000, 1
+        assert displayed["days"][day] == dict(count=expected_count, income=0, expense=expected_amount, transfers=0)
+        day_button = observer.locator("#ledger-day-" + day)
+        expect(day_button.locator(".expense")).to_have_text(f"{expected_amount:,}")
+        day_button.click()
+        expect(observer.locator("#entry-list .entry-row")).to_have_count(expected_count)
+        observer.get_by_role("button", name="일별", exact=True).click()
 
     owner.once("dialog", lambda dialog: dialog.accept())
     batch.get_by_role("button", name="가져오기 되돌리기").click()
     expect(batch).to_contain_text("되돌림")
     remaining = reconcile(original_month, 1, 0, original_amount, 0)
-    assert [row["memo"] for row in remaining] == ["직접 기록한 간식"]
-    reconcile("2026-12", 0, 0, 0, 0)
+    assert [row["memo"] for row in remaining["transactions"]] == ["직접 기록한 간식"]
+    assert set(remaining["days"]) == {original_day}
+    assert reconcile("2026-12", 0, 0, 0, 0)["days"] == {}
 
 
 def verify_three_member_flow(base, browser, swift_client):
