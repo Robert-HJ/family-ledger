@@ -57,10 +57,8 @@ struct LedgerHomeView: View {
     let user: LedgerUser
     @State private var period = LedgerPeriod()
     @State private var display = LedgerDisplay.daily
-    @State private var entries: [LedgerEntry] = []
-    @State private var summary: MonthSummary?
+    @State private var snapshot: LedgerMonthSnapshot?
     @State private var loadError: String?
-    @State private var loadedMonth = ""
     @State private var requestID = UUID()
     @State private var editing: EntrySelection?
     @State private var destination: LedgerDestination?
@@ -72,8 +70,9 @@ struct LedgerHomeView: View {
     @State private var favoriteSaves = PendingFavoriteSaves()
 
     private var selectedDay: Date? { display == .calendar ? period.selectedDay : nil }
-    private var monthEntries: [LedgerEntry] { loadedMonth == period.key ? entries : [] }
-    private var monthSummary: MonthSummary? { loadedMonth == period.key ? summary : nil }
+    private var activeSnapshot: LedgerMonthSnapshot? { snapshot?.month == period.key ? snapshot : nil }
+    private var monthEntries: [LedgerEntry] { activeSnapshot?.entries ?? [] }
+    private var monthSummary: LedgerMonthTotals? { activeSnapshot?.summary }
     private var visibleEntries: [LedgerEntry] {
         let date = selectedDay.map(LedgerCalendar.day)
         return monthEntries.filter { entry in
@@ -89,7 +88,7 @@ struct LedgerHomeView: View {
             if let loadError {
                 InlineIssue(message: loadError)
                 Button("다시 불러오기") { Task { await refresh() } }
-            } else if loadedMonth != period.key {
+            } else if activeSnapshot == nil {
                 ProgressView("거래를 불러오는 중")
             } else if display == .category {
                 categoryReport
@@ -251,7 +250,7 @@ struct LedgerHomeView: View {
         .accessibilityLabel("월 합계")
     }
 
-    private func total(_ label: String, id: String, value: Int?, color: Color, measureUnconstrained: Bool = false) -> some View {
+    private func total(_ label: String, id: String, value: Decimal?, color: Color, measureUnconstrained: Bool = false) -> some View {
         let amount = value.map(LedgerAmount.won) ?? "—"
         return VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.caption).foregroundStyle(.secondary)
@@ -357,7 +356,7 @@ struct LedgerHomeView: View {
         }
     }
 
-    private func categoryControls(_ category: LedgerExpenseCategory, subtotal: Int) -> some View {
+    private func categoryControls(_ category: LedgerExpenseCategory, subtotal: Decimal) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Button { clearCategory() } label: {
                 Label("모든 분류", systemImage: "chevron.left")
@@ -553,14 +552,10 @@ struct LedgerHomeView: View {
         requestID = request
         loadError = nil
         do {
-            async let fetchedEntries = client.entries(month: key, categoryPaths: true)
-            async let fetchedSummary = client.summary(month: key)
-            let results = try await (fetchedEntries, fetchedSummary)
+            let result = try await client.monthSnapshot(month: key)
             guard request == requestID, period.key == key, !Task.isCancelled else { return }
-            reconcileCategorySelection(with: results.0)
-            entries = results.0
-            summary = results.1
-            loadedMonth = key
+            reconcileCategorySelection(with: result.entries)
+            snapshot = result
         } catch {
             guard request == requestID, period.key == key, !Task.isCancelled else { return }
             if let failure = error as? HTTPFailure, failure.status == 401 { store.report(failure) }

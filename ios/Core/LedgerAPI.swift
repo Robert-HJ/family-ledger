@@ -179,6 +179,10 @@ final class LedgerAPI {
         if categoryPaths { query.append(URLQueryItem(name: "category_paths", value: "true")) }
         return try decode(await data("entries", query: query))
     }
+    func monthSnapshot(month: String) async throws -> LedgerMonthSnapshot {
+        let monthEntries = try await entries(month: month, categoryPaths: true)
+        return LedgerMonthSnapshot(month: month, entries: monthEntries)
+    }
     func summary(month: String) async throws -> MonthSummary {
         try decode(await data("summary", query: [URLQueryItem(name: "month", value: month)]))
     }

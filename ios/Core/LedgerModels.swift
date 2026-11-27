@@ -161,6 +161,12 @@ enum LedgerAmount {
         return (amount < 0 ? "−" : "") + digits + "원"
     }
 
+    static func won(_ amount: Decimal) -> String {
+        let magnitude = amount < 0 ? -amount : amount
+        let digits = magnitude.formatted(.number.locale(Locale(identifier: "ko_KR")))
+        return (amount < 0 ? "−" : "") + digits + "원"
+    }
+
     static func won(exact amount: String) -> String {
         Int(amount).map(won) ?? (amount + "원")
     }
@@ -205,6 +211,40 @@ struct Member: Decodable, Identifiable {
 
 struct MonthSummary: Decodable {
     let transactionCount, incomeKrw, netExpenseKrw, transfersKrw: Int
+}
+
+struct LedgerMonthSnapshot {
+    let month: String
+    let entries: [LedgerEntry]
+    let summary: LedgerMonthTotals
+
+    init(month: String, entries: [LedgerEntry]) {
+        self.month = month
+        self.entries = entries
+        summary = LedgerMonthTotals(entries: entries)
+    }
+}
+
+struct LedgerMonthTotals {
+    let transactionCount: Int
+    let incomeKrw, netExpenseKrw, transfersKrw: Decimal
+
+    fileprivate init(entries: [LedgerEntry]) {
+        var income: Decimal = 0
+        var netExpense: Decimal = 0
+        var transfers: Decimal = 0
+        for entry in entries {
+            switch entry.kind {
+            case .income: income += Decimal(entry.amountKrw)
+            case .expense, .refund: netExpense += entry.expenseImpactKrw
+            case .transfer, .cardPayment: transfers += Decimal(entry.amountKrw)
+            }
+        }
+        transactionCount = entries.count
+        incomeKrw = income
+        netExpenseKrw = netExpense
+        transfersKrw = transfers
+    }
 }
 
 struct LedgerSchedule: Decodable, Identifiable {
@@ -409,6 +449,14 @@ struct LedgerEntry: Decodable, Identifiable {
     let reportGroup, reportCategory: String?
     let revision: String?
 
+    fileprivate var expenseImpactKrw: Decimal {
+        switch kind {
+        case .expense: return Decimal(amountKrw)
+        case .refund: return -Decimal(amountKrw)
+        case .income, .transfer, .cardPayment: return 0
+        }
+    }
+
     var revisionETag: String? {
         guard let revision, revision.utf8.count == 64,
               revision.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
@@ -439,15 +487,15 @@ struct LedgerExpenseSelection {
 
     fileprivate init(entries: [LedgerEntry]) { self.entries = entries }
 
-    var netExpenseKrw: Int {
-        entries.reduce(0) { $0 + ($1.kind == .refund ? -$1.amountKrw : $1.amountKrw) }
+    var netExpenseKrw: Decimal {
+        entries.reduce(0) { $0 + $1.expenseImpactKrw }
     }
 }
 
 struct LedgerExpenseCategory: Identifiable {
     let id: String
     private let entries: [LedgerEntry]
-    let netExpenseKrw: Int
+    let netExpenseKrw: Decimal
 
     var title: String { id.isEmpty ? "분류 없음" : id }
     var accounts: [String] { Set(entries.map(\.account)).sorted() }

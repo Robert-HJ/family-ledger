@@ -227,6 +227,71 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try LedgerJSON.decoder.decode(MonthSummary.self, from: summary).netExpenseKrw, -10000)
     }
 
+    func testMonthlySnapshotUsesUnfilteredCategoryPathResponse() async throws {
+        let address = try ServerAddress("https://ledger.example.test")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MonthEntriesResponse.self]
+        let client = LedgerAPI(address: address, configuration: configuration)
+        let requestsBefore = MonthEntriesResponse.requests
+
+        let november = try await client.monthSnapshot(month: "2026-11")
+        XCTAssertEqual(november.month, "2026-11")
+        XCTAssertEqual(november.entries.map(\.id), ["income", "expense", "refund", "transfer", "payment"])
+        XCTAssertEqual(november.summary.incomeKrw, 95_000)
+        XCTAssertEqual(november.summary.netExpenseKrw, 32_500)
+        XCTAssertEqual(november.summary.transfersKrw, 14_000)
+        XCTAssertEqual(november.summary.transactionCount, 5)
+        XCTAssertEqual(MonthEntriesResponse.requests - requestsBefore, 1)
+        let category = try XCTUnwrap(LedgerExpenseCategory.grouped(november.entries).first)
+        XCTAssertEqual(category.id, "먹거리")
+        let matching = category.selection(account: "카드", child: "먹거리 > 시장", query: "장보기")
+        XCTAssertEqual(matching.entries.map(\.id), ["expense"])
+        XCTAssertEqual(matching.netExpenseKrw, 35_000)
+        XCTAssertEqual(november.summary.netExpenseKrw, 32_500)
+
+        let december = try await client.monthSnapshot(month: "2026-12")
+        XCTAssertEqual(december.month, "2026-12")
+        XCTAssertTrue(december.entries.isEmpty)
+        XCTAssertEqual(december.summary.transactionCount, 0)
+        XCTAssertEqual(december.summary.incomeKrw, 0)
+        XCTAssertEqual(december.summary.netExpenseKrw, 0)
+        XCTAssertEqual(december.summary.transfersKrw, 0)
+
+        do {
+            _ = try await client.monthSnapshot(month: "2027-01")
+            XCTFail("An HTTP error produced a snapshot.")
+        } catch let failure as HTTPFailure {
+            XCTAssertEqual(failure.status, 401)
+        }
+        XCTAssertEqual(MonthEntriesResponse.requests - requestsBefore, 3)
+    }
+
+    func testMonthAndCategoryTotalsPreserveWonDigitsBeyondIntMax() throws {
+        let rows = try LedgerJSON.decoder.decode([LedgerEntry].self, from: Data(#"""
+        [
+          {"id":"income","transaction_date":"2026-12-01","kind":"income","amount_krw":8999999999999999,"category":"수입","account":"현금","author_id":"a","author_name":"하나"},
+          {"id":"expense","transaction_date":"2026-12-01","kind":"expense","amount_krw":8999999999999999,"category":"식비","account":"카드","author_id":"a","author_name":"하나"},
+          {"id":"transfer","transaction_date":"2026-12-01","kind":"transfer","amount_krw":8999999999999999,"category":"","account":"현금","author_id":"a","author_name":"하나"},
+          {"id":"refund","transaction_date":"2026-12-01","kind":"refund","amount_krw":7,"category":"식비","account":"카드","author_id":"a","author_name":"하나"},
+          {"id":"payment","transaction_date":"2026-12-01","kind":"card_payment","amount_krw":8,"category":"","account":"현금","author_id":"a","author_name":"하나"},
+          {"id":"larger-refund","transaction_date":"2026-12-01","kind":"refund","amount_krw":8999999999999999,"category":"식비","account":"카드","author_id":"a","author_name":"하나"}
+        ]
+        """#.utf8))
+        let manyRows = Array(repeating: rows.prefix(3), count: 1025).flatMap { $0 } + rows[3..<5]
+        let snapshot = LedgerMonthSnapshot(month: "2026-12", entries: manyRows)
+        XCTAssertEqual(snapshot.summary.transactionCount, 3077)
+        XCTAssertEqual(LedgerAmount.won(snapshot.summary.incomeKrw), "9,224,999,999,999,998,975원")
+        XCTAssertEqual(LedgerAmount.won(snapshot.summary.netExpenseKrw), "9,224,999,999,999,998,968원")
+        XCTAssertEqual(LedgerAmount.won(snapshot.summary.transfersKrw), "9,224,999,999,999,998,983원")
+        let category = try XCTUnwrap(LedgerExpenseCategory.grouped(snapshot.entries).first)
+        XCTAssertEqual(LedgerAmount.won(category.netExpenseKrw), "9,224,999,999,999,998,968원")
+        XCTAssertEqual(LedgerAmount.won(category.selection(account: "카드").netExpenseKrw), "9,224,999,999,999,998,968원")
+
+        let refunds = Array(repeating: rows[5], count: 1025)
+        let refundOnly = LedgerMonthSnapshot(month: "2026-12", entries: refunds)
+        XCTAssertEqual(LedgerAmount.won(refundOnly.summary.netExpenseKrw), "−9,224,999,999,999,998,975원")
+    }
+
     func testLegacyEntryCannotBeEditedOrDeletedUntilItHasARevision() async throws {
         let raw = #"{"id":"e","transaction_date":"2026-12-01","kind":"expense","amount_krw":10000,"category":"식비","account":"카드","memo":"","author_id":"a","author_name":"하나"}"#
         let legacy = try LedgerJSON.decoder.decode(LedgerEntry.self, from: Data(raw.utf8))
@@ -498,6 +563,52 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(body["amount_krw"] as? Int, 10000)
         XCTAssertEqual(body["client_id"] as? String, draft.clientId)
     }
+}
+
+private final class MonthEntriesResponse: URLProtocol {
+    private static let lock = NSLock()
+    private static var requestCount = 0
+    static var requests: Int { lock.withLock { requestCount } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.withLock { Self.requestCount += 1 }
+        guard request.httpMethod == "GET", let url = request.url, url.path == "/api/entries",
+              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              query.count == 2, query.contains(URLQueryItem(name: "category_paths", value: "true")) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let status: Int
+        let body: String
+        switch query.first(where: { $0.name == "month" })?.value {
+        case "2026-11":
+            status = 200
+            body = #"""
+            [
+              {"id":"income","transaction_date":"2026-11-29","kind":"income","amount_krw":95000,"category":"급여","account":"은행","author_id":"a","author_name":"하나"},
+              {"id":"expense","transaction_date":"2026-11-30","kind":"expense","amount_krw":35000,"category":"식비","memo":"장보기","account":"카드","author_id":"a","author_name":"하나","report_group":"먹거리","report_category":"먹거리 > 시장"},
+              {"id":"refund","transaction_date":"2026-11-30","kind":"refund","amount_krw":2500,"category":"식비","account":"카드","author_id":"a","author_name":"하나","report_group":"먹거리","report_category":"먹거리 > 시장"},
+              {"id":"transfer","transaction_date":"2026-11-30","kind":"transfer","amount_krw":10000,"category":"","account":"은행","counter_account":"현금","author_id":"a","author_name":"하나"},
+              {"id":"payment","transaction_date":"2026-11-30","kind":"card_payment","amount_krw":4000,"category":"","account":"은행","counter_account":"카드","author_id":"a","author_name":"하나"}
+            ]
+            """#
+        case "2026-12":
+            status = 200
+            body = "[]"
+        default:
+            status = 401
+            body = #"{"detail":"로그인이 필요합니다."}"#
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class DroppedDepartureResponse: URLProtocol {

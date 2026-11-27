@@ -6,6 +6,57 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    func testNativeMonthlySnapshotStaysConsistentAcrossAFamilyCorrectionAndMonthMove() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        let reader = LedgerAPI(address: address, configuration: .ephemeral)
+        let suffix = UUID().uuidString
+        let password = "test-only-password"
+        _ = try await owner.register(email: "owner-\(suffix)@example.test", password: password,
+                                     name: "작성자", household: "가족 장부", invite: "")
+        let invite = try await owner.invite()
+        _ = try await reader.register(email: "reader-\(suffix)@example.test", password: password,
+                                      name: "구성원", household: "", invite: invite)
+        var shopping = EntryDraft(date: try XCTUnwrap(LedgerCalendar.parseDay("2026-11-30")))
+        shopping.amountText = "35,000"
+        shopping.account = "현금"
+        shopping.memo = "장보기"
+        try await owner.save(shopping)
+
+        let before = try await reader.monthSnapshot(month: "2026-11")
+        let original = try XCTUnwrap(before.entries.first)
+        XCTAssertEqual(original.amountKrw, 35_000)
+        XCTAssertEqual(before.summary.netExpenseKrw, 35_000)
+        XCTAssertEqual(before.summary.transactionCount, 1)
+
+        var corrected = EntryDraft(entry: original)
+        corrected.amountText = "30,000"
+        try await owner.save(corrected, editing: original)
+
+        let afterCorrection = try await reader.monthSnapshot(month: "2026-11")
+        XCTAssertEqual(afterCorrection.entries.map(\.id), [original.id])
+        XCTAssertEqual(afterCorrection.entries.map(\.amountKrw), [30_000])
+        XCTAssertEqual(afterCorrection.summary.netExpenseKrw, 30_000)
+        XCTAssertEqual(before.entries.map(\.amountKrw), [35_000])
+        XCTAssertEqual(before.summary.netExpenseKrw, 35_000)
+
+        let correctedEntry = try XCTUnwrap(afterCorrection.entries.first)
+        var moved = EntryDraft(entry: correctedEntry)
+        moved.date = try XCTUnwrap(LedgerCalendar.parseDay("2026-12-01"))
+        try await owner.save(moved, editing: correctedEntry)
+
+        let emptyMonth = try await reader.monthSnapshot(month: "2026-11")
+        XCTAssertTrue(emptyMonth.entries.isEmpty)
+        XCTAssertEqual(emptyMonth.summary.netExpenseKrw, 0)
+        XCTAssertEqual(emptyMonth.summary.transactionCount, 0)
+
+        let after = try await reader.monthSnapshot(month: "2026-12")
+        XCTAssertEqual(after.entries.map(\.id), [original.id])
+        XCTAssertEqual(after.entries.map(\.amountKrw), [30_000])
+        XCTAssertEqual(after.summary.netExpenseKrw, 30_000)
+        XCTAssertEqual(after.summary.transactionCount, 1)
+    }
+
     func testNativeSignupRejectsBlankJoinAndKeepsTheAccountInTheInvitedHousehold() async throws {
         let address = try integrationAddress()
         let owner = LedgerAPI(address: address, configuration: .ephemeral)
@@ -194,10 +245,10 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(market.netExpenseKrw, 28_000)
         XCTAssertEqual(food.netExpenseKrw, 36_000)
         let summary = try await owner.summary(month: month)
-        XCTAssertEqual(categories.reduce(0) { $0 + $1.netExpenseKrw }, summary.netExpenseKrw)
+        XCTAssertEqual(categories.reduce(0) { $0 + $1.netExpenseKrw }, Decimal(summary.netExpenseKrw))
         let budgets = try await owner.budgets(month: month)
-        XCTAssertEqual(budgets.first { $0.category == "먹거리" }?.spentKrw, food.netExpenseKrw)
-        XCTAssertEqual(budgets.first { $0.category == "먹거리 > 시장" }?.spentKrw, market.netExpenseKrw)
+        XCTAssertEqual(budgets.first { $0.category == "먹거리" }.map { Decimal($0.spentKrw) }, food.netExpenseKrw)
+        XCTAssertEqual(budgets.first { $0.category == "먹거리 > 시장" }.map { Decimal($0.spentKrw) }, market.netExpenseKrw)
     }
 
     @MainActor
@@ -447,10 +498,10 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertEqual(december.netExpenseKrw, -2_500)
         let novemberCategory = try XCTUnwrap(LedgerExpenseCategory.grouped(purchases).first)
         let decemberCategory = try XCTUnwrap(LedgerExpenseCategory.grouped(editedRefunds).first)
-        XCTAssertEqual(novemberCategory.selection(account: original.account).netExpenseKrw, november.netExpenseKrw)
+        XCTAssertEqual(novemberCategory.selection(account: original.account).netExpenseKrw, Decimal(november.netExpenseKrw))
         let cardRefunds = decemberCategory.selection(account: original.account)
         XCTAssertEqual(cardRefunds.entries.map(\.id), [recorded.id])
-        XCTAssertEqual(cardRefunds.netExpenseKrw, december.netExpenseKrw)
+        XCTAssertEqual(cardRefunds.netExpenseKrw, Decimal(december.netExpenseKrw))
     }
 
     func testNativeClientReadsHouseholdAssetsBudgetsAndReusesPreset() async throws {
