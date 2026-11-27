@@ -524,5 +524,23 @@
       }
     ],
     "evidence": "6988789의 재시작 검사에서 연속된 별도 점검 프로세스가 main의 커밋이 같은 상태로 작업 브랜치 커밋과 미커밋 변경을 구별했다. 작업 폴더가 사라져도 브랜치의 복구 가능한 커밋을 찾았고, 실제 클라우드 작업 폴더에서도 같은 검사를 통과했다. python3 -m unittest discover -s tests -p test_watch_progress.py."
+  },
+  {
+    "id": "ios_family_entry_detail",
+    "title": "아이폰에서 다른 가구원의 거래 상세와 기록 시각 조회",
+    "state": "active",
+    "needs": [
+      "parity_review"
+    ],
+    "branch": "work/ios-family-entry-detail",
+    "acceptance": "다른 가족이 작성한 거래를 선택해 금액, 거래일, 최초 기록 시각, 결제자·작성자와 거래 상세를 읽는다. 기존 작성자 수정, 환불 입력과 즐겨찾기는 그대로 동작한다. 다른 가구 접근 차단과 작성자 수정 권한을 유지한다.",
+    "checkpoint": "현재 웹은 가족 거래의 읽기 전용 상세가 있지만 iPhone LedgerHomeView는 타인 거래를 선택할 수 없고 recordedAtTitle은 작성자 편집에만 보인다. LedgerHomeView·공통 모델·XCUITest 및 실제 서버 읽기를 대조한다.",
+    "assignments": [
+      {
+        "role": "iPhone 가족 거래 읽기 화면과 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ]
   }
 ]
