@@ -241,6 +241,17 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(november.summary.netExpenseKrw, 32_500)
         XCTAssertEqual(november.summary.transfersKrw, 14_000)
         XCTAssertEqual(november.summary.transactionCount, 5)
+        let november29 = try XCTUnwrap(november.dayTotals["2026-11-29"])
+        XCTAssertEqual(november29.transactionCount, 1)
+        XCTAssertEqual(november29.incomeKrw, 95_000)
+        XCTAssertEqual(november29.netExpenseKrw, 0)
+        XCTAssertEqual(november29.transfersKrw, 0)
+        let november30 = try XCTUnwrap(november.dayTotals["2026-11-30"])
+        XCTAssertEqual(november30.transactionCount, 4)
+        XCTAssertEqual(november30.incomeKrw, 0)
+        XCTAssertEqual(november30.netExpenseKrw, 32_500)
+        XCTAssertEqual(november30.transfersKrw, 14_000)
+        XCTAssertNil(november.dayTotals["2026-11-28"])
         XCTAssertEqual(MonthEntriesResponse.requests - requestsBefore, 1)
         let category = try XCTUnwrap(LedgerExpenseCategory.grouped(november.entries).first)
         XCTAssertEqual(category.id, "먹거리")
@@ -248,6 +259,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(matching.entries.map(\.id), ["expense"])
         XCTAssertEqual(matching.netExpenseKrw, 35_000)
         XCTAssertEqual(november.summary.netExpenseKrw, 32_500)
+        XCTAssertEqual(november.dayTotals["2026-11-30"]?.netExpenseKrw, 32_500)
 
         let december = try await client.monthSnapshot(month: "2026-12")
         XCTAssertEqual(december.month, "2026-12")
@@ -256,6 +268,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(december.summary.incomeKrw, 0)
         XCTAssertEqual(december.summary.netExpenseKrw, 0)
         XCTAssertEqual(december.summary.transfersKrw, 0)
+        XCTAssertTrue(december.dayTotals.isEmpty)
 
         do {
             _ = try await client.monthSnapshot(month: "2027-01")
@@ -322,6 +335,10 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(LedgerAmount.won(snapshot.summary.incomeKrw), "9,224,999,999,999,998,975원")
         XCTAssertEqual(LedgerAmount.won(snapshot.summary.netExpenseKrw), "9,224,999,999,999,998,968원")
         XCTAssertEqual(LedgerAmount.won(snapshot.summary.transfersKrw), "9,224,999,999,999,998,983원")
+        let day = try XCTUnwrap(snapshot.dayTotals["2026-12-01"])
+        XCTAssertEqual(LedgerAmount.won(day.incomeKrw), "9,224,999,999,999,998,975원")
+        XCTAssertEqual(LedgerAmount.won(day.netExpenseKrw), "9,224,999,999,999,998,968원")
+        XCTAssertEqual(LedgerAmount.won(day.transfersKrw), "9,224,999,999,999,998,983원")
         let category = try XCTUnwrap(LedgerExpenseCategory.grouped(snapshot.entries).first)
         XCTAssertEqual(LedgerAmount.won(category.netExpenseKrw), "9,224,999,999,999,998,968원")
         XCTAssertEqual(LedgerAmount.won(category.selection(account: "카드").netExpenseKrw), "9,224,999,999,999,998,968원")
@@ -329,6 +346,8 @@ final class CoreTests: XCTestCase {
         let refunds = Array(repeating: rows[5], count: 1025)
         let refundOnly = LedgerMonthSnapshot(month: "2026-12", entries: refunds)
         XCTAssertEqual(LedgerAmount.won(refundOnly.summary.netExpenseKrw), "−9,224,999,999,999,998,975원")
+        let refundDay = try XCTUnwrap(refundOnly.dayTotals["2026-12-01"])
+        XCTAssertEqual(LedgerAmount.won(refundDay.netExpenseKrw), "−9,224,999,999,999,998,975원")
     }
 
     func testLegacyEntryCannotBeEditedOrDeletedUntilItHasARevision() async throws {

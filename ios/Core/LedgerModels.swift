@@ -255,34 +255,36 @@ struct LedgerMonthRefresh {
 struct LedgerMonthSnapshot {
     let month: String
     let entries: [LedgerEntry]
-    let summary: LedgerMonthTotals
+    let summary: LedgerTotals
+    let dayTotals: [String: LedgerTotals]
 
     init(month: String, entries: [LedgerEntry]) {
         self.month = month
         self.entries = entries
-        summary = LedgerMonthTotals(entries: entries)
+        var monthTotals = LedgerTotals()
+        var days: [String: LedgerTotals] = [:]
+        for entry in entries {
+            monthTotals.include(entry)
+            days[entry.transactionDate, default: LedgerTotals()].include(entry)
+        }
+        summary = monthTotals
+        dayTotals = days
     }
 }
 
-struct LedgerMonthTotals {
-    let transactionCount: Int
-    let incomeKrw, netExpenseKrw, transfersKrw: Decimal
+struct LedgerTotals {
+    private(set) var transactionCount = 0
+    private(set) var incomeKrw: Decimal = 0
+    private(set) var netExpenseKrw: Decimal = 0
+    private(set) var transfersKrw: Decimal = 0
 
-    fileprivate init(entries: [LedgerEntry]) {
-        var income: Decimal = 0
-        var netExpense: Decimal = 0
-        var transfers: Decimal = 0
-        for entry in entries {
-            switch entry.kind {
-            case .income: income += Decimal(entry.amountKrw)
-            case .expense, .refund: netExpense += entry.expenseImpactKrw
-            case .transfer, .cardPayment: transfers += Decimal(entry.amountKrw)
-            }
+    fileprivate mutating func include(_ entry: LedgerEntry) {
+        transactionCount += 1
+        switch entry.kind {
+        case .income: incomeKrw += Decimal(entry.amountKrw)
+        case .expense, .refund: netExpenseKrw += entry.expenseImpactKrw
+        case .transfer, .cardPayment: transfersKrw += Decimal(entry.amountKrw)
         }
-        transactionCount = entries.count
-        incomeKrw = income
-        netExpenseKrw = netExpense
-        transfersKrw = transfers
     }
 }
 

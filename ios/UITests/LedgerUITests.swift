@@ -48,8 +48,14 @@ final class LedgerUITests: XCTestCase {
         // The fixture's peer expense was recorded on the first of the month.
         let firstDay = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
                                                        "ledger.calendar.", "-01")).firstMatch
-        waitForValue("1건", on: firstDay)
+        let dayIncome = app.descendants(matching: .any).matching(identifier: "ledger.day-summary.income").firstMatch
+        let dayExpense = app.descendants(matching: .any).matching(identifier: "ledger.day-summary.net-expense").firstMatch
+        let dayTransfers = app.descendants(matching: .any).matching(identifier: "ledger.day-summary.transfers").firstMatch
+        waitForValue("1건, 수입 0원, 순지출 3,000원, 이체 0원", on: firstDay)
         tap(firstDay, using: app)
+        waitForValue("0원", on: dayIncome)
+        waitForValue("3,000원", on: dayExpense)
+        waitForValue("0원", on: dayTransfers)
 
         tap(app.buttons["ledger.add-entry"], using: app)
         enter("5500", in: app.textFields["entry.amount"], using: app)
@@ -65,7 +71,8 @@ final class LedgerUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["ledger.add-entry"].waitForExistence(timeout: 10))
         waitForValue("8,500원", on: netExpense)
-        waitForValue("2건", on: firstDay)
+        waitForValue("2건, 수입 0원, 순지출 8,500원, 이체 0원", on: firstDay)
+        waitForValue("8,500원", on: dayExpense)
         assertText("Fixture UI Cash", in: app)
 
         app.terminate()
@@ -117,7 +124,11 @@ final class LedgerUITests: XCTestCase {
         let secondDay = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
                                                         "ledger.calendar.", "-02")).firstMatch
         if !secondDay.isHittable { scrollUp(in: app) }
+        waitForValue("거래 없음", on: secondDay)
         tap(secondDay, using: app)
+        XCTAssertFalse(dayExpense.exists)
+        assertText("이 날짜에 거래가 없어요.", in: app)
+        waitForValue("8,500원", on: netExpense)
         tap(app.buttons["ledger.add-entry"], using: app)
         tap(app.buttons["entry.presets"], using: app)
         tap(app.buttons["entry.preset.Fixture Family Grocery"], using: app)
@@ -129,7 +140,8 @@ final class LedgerUITests: XCTestCase {
         if done.exists && done.isHittable { done.tap() }
         tap(app.buttons["entry.save"], using: app)
         waitForValue("36,500원", on: netExpense)
-        waitForValue("1건", on: secondDay)
+        waitForValue("1건, 수입 0원, 순지출 28,000원, 이체 0원", on: secondDay)
+        waitForValue("28,000원", on: dayExpense)
         assertText("Fixture Family Grocery", in: app)
 
         tap(app.buttons["장부 메뉴"], using: app)

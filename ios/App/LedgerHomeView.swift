@@ -74,7 +74,7 @@ struct LedgerHomeView: View {
     private var activeSnapshot: LedgerMonthSnapshot? { loaded?.scope == loadScope ? loaded?.snapshot : nil }
     private var loadError: String? { failed?.scope == loadScope ? failed?.message : nil }
     private var monthEntries: [LedgerEntry] { activeSnapshot?.entries ?? [] }
-    private var monthSummary: LedgerMonthTotals? { activeSnapshot?.summary }
+    private var monthSummary: LedgerTotals? { activeSnapshot?.summary }
     private var visibleEntries: [LedgerEntry] {
         let date = selectedDay.map(LedgerCalendar.day)
         return monthEntries.filter { entry in
@@ -199,10 +199,13 @@ struct LedgerHomeView: View {
                     Divider()
                     LedgerMonthCalendar(
                         month: period.month,
-                        counts: Dictionary(grouping: monthEntries, by: \.transactionDate).mapValues { $0.count },
+                        dayTotals: activeSnapshot?.dayTotals,
                         selection: selectedDay,
                         select: { period.select($0) }
                     )
+                    if let selectedDay, let totals = activeSnapshot?.dayTotals[LedgerCalendar.day(selectedDay)] {
+                        daySummary(totals)
+                    }
                 }
                 if display != .category {
                     Divider()
@@ -240,21 +243,35 @@ struct LedgerHomeView: View {
     }
 
     private var monthTotals: some View {
+        totalsView(monthSummary, idPrefix: "ledger.summary")
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("월 합계")
+    }
+
+    private func daySummary(_ totals: LedgerTotals) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("이날 합계")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            totalsView(totals, idPrefix: "ledger.day-summary")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func totalsView(_ totals: LedgerTotals?, idPrefix: String) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) {
-                total("수입", id: "ledger.summary.income", value: monthSummary?.incomeKrw, color: .ledgerIncome, measureUnconstrained: true)
-                total("순지출", id: "ledger.summary.net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent, measureUnconstrained: true)
-                total("이체", id: "ledger.summary.transfers", value: monthSummary?.transfersKrw, color: .primary, measureUnconstrained: true)
+                total("수입", id: idPrefix + ".income", value: totals?.incomeKrw, color: .ledgerIncome, measureUnconstrained: true)
+                total("순지출", id: idPrefix + ".net-expense", value: totals?.netExpenseKrw, color: .ledgerAccent, measureUnconstrained: true)
+                total("이체", id: idPrefix + ".transfers", value: totals?.transfersKrw, color: .primary, measureUnconstrained: true)
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: 8) {
-                total("수입", id: "ledger.summary.income", value: monthSummary?.incomeKrw, color: .ledgerIncome)
-                total("순지출", id: "ledger.summary.net-expense", value: monthSummary?.netExpenseKrw, color: .ledgerAccent)
-                total("이체", id: "ledger.summary.transfers", value: monthSummary?.transfersKrw, color: .primary)
+                total("수입", id: idPrefix + ".income", value: totals?.incomeKrw, color: .ledgerIncome)
+                total("순지출", id: idPrefix + ".net-expense", value: totals?.netExpenseKrw, color: .ledgerAccent)
+                total("이체", id: idPrefix + ".transfers", value: totals?.transfersKrw, color: .primary)
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("월 합계")
     }
 
     private func total(_ label: String, id: String, value: Decimal?, color: Color, measureUnconstrained: Bool = false) -> some View {
@@ -265,10 +282,9 @@ struct LedgerHomeView: View {
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .lineLimit(measureUnconstrained ? 1 : nil)
         }
-        .fixedSize(horizontal: measureUnconstrained, vertical: false)
+        .fixedSize(horizontal: measureUnconstrained, vertical: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(amount)
@@ -580,7 +596,7 @@ struct LedgerHomeView: View {
 
 private struct LedgerMonthCalendar: View {
     let month: Date
-    let counts: [String: Int]
+    let dayTotals: [String: LedgerTotals]?
     let selection: Date?
     let select: (Date) -> Void
     private let weekdays = ["일", "월", "화", "수", "목", "금", "토"]
@@ -618,14 +634,14 @@ private struct LedgerMonthCalendar: View {
         let day = LedgerCalendar.day(date)
         let selected = selection.map(LedgerCalendar.day) == day
         let today = LedgerCalendar.day(Date()) == day
-        let count = counts[day, default: 0]
+        let totals = dayTotals?[day]
         return Button { select(date) } label: {
             VStack(spacing: 3) {
                 Text(LedgerCalendar.calendar.component(.day, from: date).formatted())
                     .font(.subheadline.weight(selected || today ? .semibold : .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                Circle().fill(count > 0 ? (selected ? Color.white : .ledgerAccent) : .clear)
+                Circle().fill(totals != nil ? (selected ? Color.white : .ledgerAccent) : .clear)
                     .frame(width: 4, height: 4)
             }
             .foregroundStyle(selected ? Color.white : .primary)
@@ -641,8 +657,14 @@ private struct LedgerMonthCalendar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(LedgerCalendar.dayTitle(date) + (today ? ", 오늘" : ""))
-        .accessibilityValue(count == 0 ? "거래 없음" : "\(count)건")
+        .accessibilityValue(accessibilityValue(for: totals))
         .accessibilityIdentifier("ledger.calendar." + day)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func accessibilityValue(for totals: LedgerTotals?) -> String {
+        guard let totals else { return dayTotals == nil ? "거래 내역 미확인" : "거래 없음" }
+        return "\(totals.transactionCount)건, 수입 \(LedgerAmount.won(totals.incomeKrw)), "
+            + "순지출 \(LedgerAmount.won(totals.netExpenseKrw)), 이체 \(LedgerAmount.won(totals.transfersKrw))"
     }
 }
