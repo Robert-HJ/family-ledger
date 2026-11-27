@@ -162,6 +162,53 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(food.selection(account: "이전 카드").entries.isEmpty)
     }
 
+    func testMonthlyBreakdownUsesRegisteredCurrentPathsWithoutSplittingFreeText() throws {
+        let rows: [[String: Any]] = [
+            ["id": "parent", "kind": "expense", "amount_krw": 10000, "category": "식비", "account": "현금",
+             "report_group": "먹거리", "report_category": "먹거리"],
+            ["id": "purchase", "kind": "expense", "amount_krw": 32000, "category": "식비 > 장보기", "account": "카드",
+             "report_group": "먹거리", "report_category": "먹거리 > 시장"],
+            ["id": "refund", "kind": "refund", "amount_krw": 7000, "category": "식비 > 장보기", "account": "카드",
+             "report_group": "먹거리", "report_category": "먹거리 > 시장"],
+            ["id": "another-child", "kind": "expense", "amount_krw": 4000, "category": "먹거리 > 외식", "account": "카드",
+             "report_group": "먹거리", "report_category": "먹거리 > 외식"],
+            ["id": "legacy", "kind": "expense", "amount_krw": 3000, "category": "먹거리 > 직접 기록", "account": "현금"],
+        ]
+        let common = ["author_id": "family", "author_name": "가족", "transaction_date": "2026-12-01"]
+        let data = try JSONSerialization.data(withJSONObject: rows.map { $0.merging(common) { existing, _ in existing } })
+        let entries = try LedgerJSON.decoder.decode([LedgerEntry].self, from: data)
+        let categories = LedgerExpenseCategory.grouped(entries)
+        XCTAssertEqual(categories.map(\.id), ["먹거리", "먹거리 > 직접 기록"])
+        XCTAssertEqual(categories.map(\.netExpenseKrw), [39_000, 3_000])
+        let food = try XCTUnwrap(categories.first)
+        XCTAssertEqual(food.detailPaths, ["먹거리", "먹거리 > 시장", "먹거리 > 외식"])
+        let groceries = food.selection(account: "카드", child: "먹거리 > 시장", query: "시장")
+        XCTAssertEqual(groceries.entries.map(\.id), ["purchase", "refund"])
+        XCTAssertEqual(groceries.netExpenseKrw, 25_000)
+        XCTAssertEqual(groceries.entries.first?.category, "식비 > 장보기")
+        XCTAssertTrue(food.selection(account: "현금", child: "먹거리 > 시장").entries.isEmpty)
+        XCTAssertEqual(food.selection(query: "먹거리").netExpenseKrw, 39_000)
+        let direct = food.selection(child: "먹거리")
+        XCTAssertEqual(direct.entries.map(\.id), ["parent"])
+        XCTAssertEqual(direct.netExpenseKrw, 10_000)
+        let parentAndMarket = try XCTUnwrap(LedgerExpenseCategory.grouped(entries.filter { $0.id != "another-child" }).first)
+        XCTAssertEqual(parentAndMarket.netExpenseKrw, 35_000)
+        let directOnly = try XCTUnwrap(LedgerExpenseCategory.grouped(direct.entries).first)
+        XCTAssertTrue(directOnly.detailPaths.isEmpty)
+    }
+
+    func testCategorySuggestionsUseOnlyActiveCategoriesAppropriateToTheDraft() throws {
+        let json = #"[{"id":"p","kind":"expense","path":"식비","archived":false},{"id":"c","kind":"expense","path":"식비 > 장보기","archived":false},{"id":"old","kind":"expense","path":"식비 > 과거","archived":true},{"id":"income","kind":"income","path":"급여","archived":false}]"#
+        let categories = try LedgerJSON.decoder.decode([LedgerCategoryOption].self, from: Data(json.utf8))
+        XCTAssertEqual(LedgerCategoryOption.available(categories, for: .expense).map(\.path), ["식비", "식비 > 장보기"])
+        XCTAssertEqual(LedgerCategoryOption.available(categories, for: .refund).map(\.path), ["식비", "식비 > 장보기"])
+        XCTAssertEqual(LedgerCategoryOption.available(categories, for: .income).map(\.path), ["급여"])
+        XCTAssertTrue(LedgerCategoryOption.available(categories, for: .cardPayment).isEmpty)
+        XCTAssertEqual(LedgerCategoryOption.activeDefault("식비", in: categories, for: .expense), "식비")
+        XCTAssertEqual(LedgerCategoryOption.activeDefault("식비 > 과거", in: categories, for: .expense), "")
+        XCTAssertEqual(LedgerCategoryOption.activeDefault("식비", in: categories, for: .income), "")
+    }
+
     func testAssetSnapshotPreservesCutoffBankBalanceCardUnpaidAndUnknownKind() throws {
         let data = Data(#"{"as_of":"2026-11-30","assets":[{"name":"통장","kind":"bank","configured":true,"balance_krw":95000,"opening_balance_krw":100000,"inflow_krw":0,"outflow_krw":5000,"unpaid_krw":null},{"name":"카드","kind":"credit_card","configured":true,"balance_krw":-5000,"opening_balance_krw":0,"inflow_krw":0,"outflow_krw":5000,"unpaid_krw":5000},{"name":"미분류","kind":null,"configured":false,"balance_krw":0,"opening_balance_krw":0,"inflow_krw":0,"outflow_krw":0,"unpaid_krw":null}]}"#.utf8)
         let snapshot = try LedgerJSON.decoder.decode(AssetSnapshot.self, from: data)

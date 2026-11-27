@@ -17,6 +17,8 @@ struct EntryEditor: View {
     @State private var busy = false
     @State private var issue: String?
     @State private var members: [Member] = []
+    @State private var categories: [LedgerCategoryOption]?
+    @State private var categoryIsAutomatic = true
     @State private var memberIssue: String?
     @State private var pendingEntry = PendingEntry.none
     @State private var choosingPreset = false
@@ -106,7 +108,9 @@ struct EntryEditor: View {
                         LabeledContent("분류", value: draft.category)
                         LabeledContent("결제수단·자산", value: draft.account)
                     } else {
-                        TextField("분류", text: $draft.category)
+                        TextField("분류", text: Binding(get: { draft.category }, set: chooseCategory))
+                            .accessibilityIdentifier("entry.category")
+                        categoryPicker
                         TextField(draft.kind.movesFunds ? "출금 자산" : "결제수단·자산", text: $draft.account)
                             .accessibilityIdentifier("entry.account")
                         if draft.kind.movesFunds { TextField("입금 자산", text: $draft.counterAccount) }
@@ -157,6 +161,7 @@ struct EntryEditor: View {
             .navigationDestination(isPresented: $choosingPreset) {
                 LedgerPresetPicker(client: client) { preset in
                     draft.apply(preset)
+                    categoryIsAutomatic = false
                     issue = nil
                     choosingPreset = false
                 }
@@ -164,7 +169,9 @@ struct EntryEditor: View {
             .task {
                 recoverDraft()
                 if entry == nil && !pending && draft.amountText.isEmpty { amountFocused = true }
-                await loadMembers()
+                async let memberRequest: Void = loadMembers()
+                await loadCategories()
+                await memberRequest
             }
             .confirmationDialog("이 거래를 삭제할까요?", isPresented: $deleteConfirmed, titleVisibility: .visible) {
                 Button("삭제", role: .destructive) { remove() }
@@ -185,9 +192,44 @@ struct EntryEditor: View {
         draft.kind = kind
         if kind.movesFunds {
             draft.category = kind.label
-        } else if ["이체", "카드대금", "식비", "급여"].contains(draft.category) {
+        } else if ["이체", "카드대금", "식비", "급여"].contains(draft.category)
+                    || (categoryIsAutomatic && draft.category.isEmpty) {
             draft.category = kind == .income ? "급여" : "식비"
+            validateAutomaticCategory()
         }
+    }
+
+    private func chooseCategory(_ path: String) {
+        draft.category = path
+        categoryIsAutomatic = false
+    }
+
+    private func validateAutomaticCategory() {
+        guard entry == nil, categoryIsAutomatic, !pending, !busy, !linkedRefund,
+              !draft.kind.movesFunds, let categories else { return }
+        draft.category = LedgerCategoryOption.activeDefault(draft.category, in: categories, for: draft.kind)
+    }
+
+    @ViewBuilder private var categoryPicker: some View {
+        let options = LedgerCategoryOption.available(categories ?? [], for: draft.kind)
+        if !options.isEmpty {
+            Menu {
+                ForEach(options) { option in
+                    Button(option.path) { chooseCategory(option.path) }
+                        .accessibilityIdentifier("entry.category." + option.path)
+                }
+            } label: {
+                Label("등록된 분류에서 선택", systemImage: "list.bullet")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("entry.categories")
+        }
+    }
+
+    @MainActor private func loadCategories() async {
+        guard !linkedRefund, let registered = try? await client.categories(), !Task.isCancelled else { return }
+        categories = registered
+        validateAutomaticCategory()
     }
 
     private var payerPicker: some View {
@@ -229,6 +271,7 @@ struct EntryEditor: View {
             let url = try file()
             guard FileManager.default.fileExists(atPath: url.path) else { return }
             draft = try LedgerJSON.decoder.decode(EntryDraft.self, from: Data(contentsOf: url))
+            categoryIsAutomatic = false
             pendingEntry = .retryable
         } catch { pendingEntry = .unreadable }
     }

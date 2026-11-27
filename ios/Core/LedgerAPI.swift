@@ -113,8 +113,10 @@ final class LedgerAPI {
         }
     }
 
-    func entries(month: String) async throws -> [LedgerEntry] {
-        try decode(await data("entries", query: [URLQueryItem(name: "month", value: month)]))
+    func entries(month: String, categoryPaths: Bool = false) async throws -> [LedgerEntry] {
+        var query = [URLQueryItem(name: "month", value: month)]
+        if categoryPaths { query.append(URLQueryItem(name: "category_paths", value: "true")) }
+        return try decode(await data("entries", query: query))
     }
     func summary(month: String) async throws -> MonthSummary {
         try decode(await data("summary", query: [URLQueryItem(name: "month", value: month)]))
@@ -125,6 +127,7 @@ final class LedgerAPI {
     func budgets(month: String) async throws -> [MonthBudget] {
         try decode(await data("budgets", query: [URLQueryItem(name: "month", value: month)]))
     }
+    func categories() async throws -> [LedgerCategoryOption] { try decode(await data("categories")) }
     func presets() async throws -> [EntryPreset] { try decode(await data("presets")) }
     func savePreset(_ preset: EntryPresetPayload) async throws -> EntryPreset {
         let encoded = try LedgerJSON.encoder.encode(preset)

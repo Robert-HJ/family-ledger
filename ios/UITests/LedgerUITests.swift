@@ -30,6 +30,9 @@ final class LedgerUITests: XCTestCase {
         enter("5500", in: app.textFields["entry.amount"], using: app)
         let done = app.buttons["entry.amount.done"]
         if done.exists && done.isHittable { done.tap() }
+        tap(app.buttons["entry.categories"], using: app)
+        tap(app.buttons["식비 > 외식"], using: app)
+        waitForValue("식비 > 외식", on: app.textFields["entry.category"])
         enter("Fixture UI Cash", in: app.textFields["entry.account"], using: app)
         tap(app.buttons["entry.save"], using: app)
 
@@ -50,6 +53,17 @@ final class LedgerUITests: XCTestCase {
         tap(categoryButton, using: app)
         tap(app.buttons["ledger.category.식비"], using: app)
         let subtotal = app.descendants(matching: .any).matching(identifier: "ledger.category.subtotal").firstMatch
+        waitForValue("8,500원", on: subtotal)
+
+        let children = app.buttons["ledger.category.child"]
+        tap(children, using: app)
+        tap(app.buttons["식비 > 외식"], using: app)
+        waitForValue("5,500원", on: subtotal)
+        tap(children, using: app)
+        tap(app.buttons["대분류에 직접 기록"], using: app)
+        waitForValue("3,000원", on: subtotal)
+        tap(children, using: app)
+        tap(app.buttons["분류 전체"], using: app)
         waitForValue("8,500원", on: subtotal)
 
         let accounts = app.buttons["ledger.category.account"]
@@ -83,6 +97,7 @@ final class LedgerUITests: XCTestCase {
         let favoriteAmount = app.textFields["entry.amount"]
         waitForValue("3000", on: favoriteAmount)
         waitForValue("Fixture Card", on: app.textFields["entry.account"])
+        waitForValue("식비", on: app.textFields["entry.category"])
         enter(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "28000", in: favoriteAmount, using: app)
         if done.exists && done.isHittable { done.tap() }
         tap(app.buttons["entry.save"], using: app)

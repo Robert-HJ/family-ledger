@@ -66,6 +66,7 @@ struct LedgerHomeView: View {
     @State private var filter = ""
     @State private var search = ""
     @State private var selectedCategory: String?
+    @State private var selectedChild: String?
     @State private var selectedAccount: String?
     @State private var favoriteSaves = PendingFavoriteSaves()
 
@@ -314,14 +315,14 @@ struct LedgerHomeView: View {
     @ViewBuilder private var categoryReport: some View {
         let categories = LedgerExpenseCategory.grouped(monthEntries)
         if let category = categories.first(where: { $0.id == selectedCategory }) {
-            let selection = category.selection(account: selectedAccount, query: search)
+            let selection = category.selection(account: selectedAccount, child: selectedChild, query: search)
             Section {
                 categoryControls(category, subtotal: selection.netExpenseKrw)
             }
             monthTransactionList(selection.entries, empty: "조건에 맞는 지출이나 환불이 없어요.")
         } else {
             let searching = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let results = searching ? LedgerExpenseCategory.grouped(monthEntries.filter { $0.matches(search) }) : categories
+            let results = searching ? LedgerExpenseCategory.grouped(monthEntries, query: search) : categories
             Section("분류별 순지출") {
                 if results.isEmpty {
                     Text(searching ? "조건에 맞는 지출이나 환불이 없어요." : "이번 달에 지출이나 환불이 없어요.")
@@ -330,6 +331,7 @@ struct LedgerHomeView: View {
                 ForEach(results) { category in
                     Button {
                         selectedCategory = category.id
+                        selectedChild = nil
                         selectedAccount = nil
                     } label: {
                         LabeledContent {
@@ -357,6 +359,21 @@ struct LedgerHomeView: View {
             }
             .buttonStyle(.borderless)
             Text(category.title).font(.headline).accessibilityAddTraits(.isHeader)
+            let detailPaths = category.detailPaths
+            if !detailPaths.isEmpty {
+                Menu {
+                    Button("분류 전체") { selectedChild = nil }
+                    ForEach(detailPaths, id: \.self) { path in
+                        Button(categoryDetailTitle(path, parent: category.id)) { selectedChild = path }
+                    }
+                } label: {
+                    Label(selectedChild.map { categoryDetailTitle($0, parent: category.id) } ?? "분류 전체",
+                          systemImage: "folder")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityHint("대분류에 직접 기록한 내역이나 소분류를 선택합니다.")
+                .accessibilityIdentifier("ledger.category.child")
+            }
             Menu {
                 Button("전체 결제수단") { selectedAccount = nil }
                 ForEach(category.accounts, id: \.self) { account in
@@ -373,8 +390,23 @@ struct LedgerHomeView: View {
         }
     }
 
+    private func categoryDetailTitle(_ path: String, parent: String) -> String {
+        path == parent ? "대분류에 직접 기록" : path
+    }
+
+    private func reconcileCategorySelection(with entries: [LedgerEntry]) {
+        guard let selectedCategory else { return }
+        guard let category = LedgerExpenseCategory.grouped(entries).first(where: { $0.id == selectedCategory }) else {
+            clearCategory()
+            return
+        }
+        if let selectedChild, !category.detailPaths.contains(selectedChild) { self.selectedChild = nil }
+        if let selectedAccount, !category.accounts.contains(selectedAccount) { self.selectedAccount = nil }
+    }
+
     private func clearCategory() {
         selectedCategory = nil
+        selectedChild = nil
         selectedAccount = nil
     }
 
@@ -450,10 +482,11 @@ struct LedgerHomeView: View {
 
     private func row(_ entry: LedgerEntry) -> some View {
         let memo = entry.memo ?? ""
-        let title = entry.title
+        let category = (display == .category ? entry.reportCategory : nil) ?? entry.category
+        let title = memo.isEmpty && (entry.merchant ?? "").isEmpty && !category.isEmpty ? category : entry.title
         var labels = [entry.kind.label]
-        if !entry.category.isEmpty && entry.category != title && entry.category != entry.kind.label {
-            labels.append(entry.category)
+        if !category.isEmpty && category != title && category != entry.kind.label {
+            labels.append(category)
         }
         if !memo.isEmpty && memo != title { labels.append(memo) }
         if entry.kind.movesFunds, let destination = entry.counterAccount, !destination.isEmpty {
@@ -514,10 +547,11 @@ struct LedgerHomeView: View {
         requestID = request
         loadError = nil
         do {
-            async let fetchedEntries = client.entries(month: key)
+            async let fetchedEntries = client.entries(month: key, categoryPaths: true)
             async let fetchedSummary = client.summary(month: key)
             let results = try await (fetchedEntries, fetchedSummary)
             guard request == requestID, period.key == key, !Task.isCancelled else { return }
+            reconcileCategorySelection(with: results.0)
             entries = results.0
             summary = results.1
             loadedMonth = key

@@ -32,6 +32,9 @@ def main():
         "email": "peer@ledger-ui.example", "password": "fixture-ui-password",
         "name": "Fixture Family Member", "invite_code": invite["code"],
     })
+    with owner.open(f"{ORIGIN}/api/categories", timeout=10) as response:
+        paths = {category["path"] for category in json.load(response)}
+    assert {"식비 > 장보기", "식비 > 외식"} <= paths
     first = datetime.now(ZoneInfo("Asia/Seoul")).date().replace(day=1).isoformat()
     post(peer, "entries", {
         "client_id": "ui-fixture-family-expense", "transaction_date": first,

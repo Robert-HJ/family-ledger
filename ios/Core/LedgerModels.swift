@@ -238,6 +238,22 @@ struct MonthBudget: Decodable, Identifiable {
     var title: String { category.isEmpty ? "가구 전체" : category }
 }
 
+struct LedgerCategoryOption: Decodable, Identifiable {
+    let id, path: String
+    let kind: TransactionKind
+    let archived: Bool
+
+    static func available(_ catalogue: [Self], for kind: TransactionKind) -> [Self] {
+        guard !kind.movesFunds else { return [] }
+        let familyKind: TransactionKind = kind == .income ? .income : .expense
+        return catalogue.filter { !$0.archived && $0.kind == familyKind }
+    }
+
+    static func activeDefault(_ path: String, in catalogue: [Self], for kind: TransactionKind) -> String {
+        available(catalogue, for: kind).contains { $0.path == path } ? path : ""
+    }
+}
+
 struct EntryPreset: Decodable, Identifiable {
     let id, name: String
     let kind: TransactionKind
@@ -329,6 +345,7 @@ struct LedgerEntry: Decodable, Identifiable {
     let payerId, payerName, merchant, originalEntryId: String?
     let tags: [String]?
     let recordedAt: String?
+    let reportGroup, reportCategory: String?
 
     var title: String {
         if let merchant, !merchant.isEmpty { return merchant }
@@ -338,10 +355,11 @@ struct LedgerEntry: Decodable, Identifiable {
 
     var recordedAtTitle: String? { recordedAt.flatMap(LedgerCalendar.recordedTimeTitle) }
 
-    func matches(_ query: String) -> Bool {
+    func matches(_ query: String, includeReportPaths: Bool = false) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return true }
-        let fields = [kind.label, category, account, authorName, counterAccount, memo, payerName, merchant]
+        var fields = [kind.label, category, account, authorName, counterAccount, memo, payerName, merchant]
+        if includeReportPaths { fields += [reportGroup, reportCategory] }
         let tagTerm = term.hasPrefix("#") ? String(term.dropFirst()) : term
         return fields.compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(term) }
             || (!tagTerm.isEmpty && (tags ?? []).contains { $0.localizedCaseInsensitiveContains(tagTerm) })
@@ -365,6 +383,12 @@ struct LedgerExpenseCategory: Identifiable {
 
     var title: String { id.isEmpty ? "분류 없음" : id }
     var accounts: [String] { Set(entries.map(\.account)).sorted() }
+    var detailPaths: [String] {
+        let paths = Set(entries.map(detailPath(of:)))
+        let children = paths.filter { $0 != id }.sorted()
+        guard !children.isEmpty else { return [] }
+        return paths.contains(id) ? [id] + children : children
+    }
 
     private init(id: String, entries: [LedgerEntry]) {
         self.id = id
@@ -372,9 +396,11 @@ struct LedgerExpenseCategory: Identifiable {
         netExpenseKrw = LedgerExpenseSelection(entries: entries).netExpenseKrw
     }
 
-    static func grouped(_ entries: [LedgerEntry]) -> [Self] {
-        let expenses = entries.filter { $0.kind == .expense || $0.kind == .refund }
-        return Dictionary(grouping: expenses, by: \.category)
+    static func grouped(_ entries: [LedgerEntry], query: String = "") -> [Self] {
+        let expenses = entries.filter { entry in
+            (entry.kind == .expense || entry.kind == .refund) && entry.matches(query, includeReportPaths: true)
+        }
+        return Dictionary(grouping: expenses) { $0.reportGroup ?? $0.category }
             .map { Self(id: $0.key, entries: $0.value) }
             .sorted { lhs, rhs in
                 if lhs.netExpenseKrw == rhs.netExpenseKrw { return lhs.id < rhs.id }
@@ -382,10 +408,16 @@ struct LedgerExpenseCategory: Identifiable {
             }
     }
 
-    func selection(account: String? = nil, query: String = "") -> LedgerExpenseSelection {
+    func selection(account: String? = nil, child: String? = nil, query: String = "") -> LedgerExpenseSelection {
         LedgerExpenseSelection(entries: entries.filter { entry in
-            (account == nil || entry.account == account) && entry.matches(query)
+            (account == nil || entry.account == account) &&
+                (child == nil || detailPath(of: entry) == child) &&
+                entry.matches(query, includeReportPaths: true)
         })
+    }
+
+    private func detailPath(of entry: LedgerEntry) -> String {
+        entry.reportGroup == id ? (entry.reportCategory ?? id) : id
     }
 }
 

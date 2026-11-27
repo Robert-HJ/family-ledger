@@ -6,6 +6,57 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    func testNativeReportMatchesParentAndChildBudgetsAcrossRenameAndArchive() async throws {
+        let address = try integrationAddress()
+        let owner = LedgerAPI(address: address, configuration: .ephemeral)
+        _ = try await owner.register(email: "categories-\(UUID().uuidString)@example.test", password: "test-only-password",
+                                     name: "분류 시험", household: "가족 장부", invite: "")
+        let options = try await owner.categories()
+        let parent = try XCTUnwrap(options.first { $0.kind == .expense && $0.path == "식비" })
+        let child = try XCTUnwrap(options.first { $0.path == "식비 > 장보기" })
+        let month = "2026-11"
+        for path in [parent.path, child.path] {
+            try await writeFixture(owner, "budgets", method: "PUT", body: ["month": month, "category": path, "amount_krw": 60_000])
+        }
+        let day = try XCTUnwrap(LedgerCalendar.parseDay("2026-11-15"))
+        for (path, account, amount) in [(parent.path, "현금", "8000"), (child.path, "생활비 카드", "35000"),
+                                        ("식비 > 직접 기록", "현금", "3000")] {
+            var draft = EntryDraft(date: day)
+            draft.category = path
+            draft.account = account
+            draft.amountText = amount
+            try await owner.save(draft)
+        }
+        let beforeRename = try await owner.entries(month: month)
+        let purchase = try XCTUnwrap(beforeRename.first { $0.category == child.path })
+        XCTAssertNil(purchase.reportGroup)
+        var refund = EntryDraft(refunding: purchase, date: day)
+        refund.amountText = "7000"
+        try await owner.save(refund)
+        try await writeFixture(owner, "categories/\(parent.id)", method: "PATCH", body: ["name": "먹거리"])
+        try await writeFixture(owner, "categories/\(child.id)", method: "PATCH", body: ["name": "시장", "archived": true])
+
+        let active = LedgerCategoryOption.available(try await owner.categories(), for: .expense)
+        XCTAssertFalse(active.contains { $0.id == child.id })
+        XCTAssertTrue(active.contains { $0.id == parent.id && $0.path == "먹거리" })
+        let entries = try await owner.entries(month: month, categoryPaths: true)
+        let categories = LedgerExpenseCategory.grouped(entries)
+        XCTAssertEqual(categories.map(\.id), ["먹거리", "식비 > 직접 기록"])
+        let food = try XCTUnwrap(categories.first)
+        let market = food.selection(account: "생활비 카드", child: "먹거리 > 시장")
+        XCTAssertEqual(food.detailPaths, ["먹거리", "먹거리 > 시장"])
+        XCTAssertEqual(food.selection(child: "먹거리").netExpenseKrw, 8_000)
+        XCTAssertEqual(Set(market.entries.map(\.kind)), [.expense, .refund])
+        XCTAssertTrue(market.entries.allSatisfy { $0.category == "식비 > 장보기" })
+        XCTAssertEqual(market.netExpenseKrw, 28_000)
+        XCTAssertEqual(food.netExpenseKrw, 36_000)
+        let summary = try await owner.summary(month: month)
+        XCTAssertEqual(categories.reduce(0) { $0 + $1.netExpenseKrw }, summary.netExpenseKrw)
+        let budgets = try await owner.budgets(month: month)
+        XCTAssertEqual(budgets.first { $0.category == "먹거리" }?.spentKrw, food.netExpenseKrw)
+        XCTAssertEqual(budgets.first { $0.category == "먹거리 > 시장" }?.spentKrw, market.netExpenseKrw)
+    }
+
     @MainActor
     func testNativeFavoriteSharesSavedDetailsAndCreatesOnlyTheNextDayDraft() async throws {
         let address = try integrationAddress()
