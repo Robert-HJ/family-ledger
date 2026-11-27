@@ -42,15 +42,18 @@ class WatchProgressTests(unittest.TestCase):
             (copy / "tools").mkdir()
             for name in ("queue.py", "watch_progress.py"):
                 (copy / "tools" / name).write_bytes((root / "tools" / name).read_bytes())
-            (copy / "tasks.json").write_text(json.dumps([{
-                "id": "ledger", "title": "거래 저장", "state": "active", "checkpoint": "합계 검증",
-            }]), encoding="utf-8")
+            (copy / "tasks.json").write_text(json.dumps([
+                {"id": "ledger", "title": "거래 저장", "state": "active", "checkpoint": "합계 검증"},
+                {"id": "private_remote", "state": "blocked", "reason": "원격 대기"},
+            ]), encoding="utf-8")
             subprocess.run(["git", "init", "-q"], cwd=copy, check=True)
             subprocess.run(["git", "add", "."], cwd=copy, check=True)
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                             "commit", "-qm", "checkpoint"], cwd=copy, check=True)
             command = [sys.executable, str(copy / "tools/watch_progress.py")]
             first = json.loads(subprocess.check_output(command, cwd=copy, text=True))
+            self.assertEqual(first["recheck"], [])
+            subprocess.run(["git", "remote", "add", "test", "local-test-only"], cwd=copy, check=True)
             saved = copy / ".git/family-ledger-observation.json"
             first["slot"] = "2000-01-01T00"
             saved.write_text(json.dumps(first), encoding="utf-8")
@@ -59,6 +62,7 @@ class WatchProgressTests(unittest.TestCase):
             self.assertEqual(second["action"], "inspect_owner_and_resume")
             self.assertEqual(second["checkpoint"]["head"], first["checkpoint"]["head"])
             self.assertEqual(second["runnable"], ["ledger"])
+            self.assertEqual(second["recheck"], ["private_remote"])
             self.assertIn("작업자", result.stderr)
 
     def test_verified_release_is_reported_with_optional_remote_pending(self):

@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,8 @@ def observe(state_dir, slot, head, report):
         try:
             previous = json.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
+            previous = {}
+        if not isinstance(previous, dict):
             previous = {}
         if previous.get("slot") == slot and previous.get("checkpoint") == checkpoint:
             return previous
@@ -64,8 +67,14 @@ def main():
     report = inspect_queue(json.loads((root / "tasks.json").read_text(encoding="utf-8")))
     slot = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H")
     observation = observe(Path(git("rev-parse", "--absolute-git-dir")), slot, git("rev-parse", "HEAD"), report)
-    print(json.dumps({**observation, "runnable": report["runnable"], "blocked": report["blocked"]},
-                     ensure_ascii=False, indent=2))
+    blocked_ids = {task["id"] for task in report["blocked"]}
+    recheck = []
+    if "ios" in blocked_ids and shutil.which("xcodebuild"):
+        recheck.append("ios")
+    if "private_remote" in blocked_ids and git("remote"):
+        recheck.append("private_remote")
+    print(json.dumps({**observation, "runnable": report["runnable"], "blocked": report["blocked"],
+                      "recheck": recheck}, ensure_ascii=False, indent=2))
     if observation["action"] == "inspect_owner_and_resume":
         print("이전 시간 점검과 저장 지점이 같습니다. 작업자와 파일 변경을 확인하고, 중단됐으면 이어가세요.",
               file=sys.stderr)
