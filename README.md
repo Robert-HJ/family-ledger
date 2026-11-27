@@ -34,6 +34,8 @@ python tools/verify_candidate.py --report .local/candidate-verification.json
 
 이 명령은 Python 단위 검사, 이전 버전 업그레이드와 복원, 작업 큐, 모든 브라우저 검사를 실행한다. 브라우저 검사에는 웹과 Swift 공통 클라이언트가 각각 입력하는 세 구성원 시나리오가 포함된다. JSON은 Git 커밋, 작업 트리 변경 여부, 검사별 명령과 종료 상태를 실행 중에도 기록한다. 중단된 뒤에는 같은 명령으로 처음부터 검사할 수 있다.
 
+각 검사의 기본 제한은 15분이다. `--timeout-seconds 600`처럼 변경할 수 있다. 시간을 넘긴 검사는 JSON에 `timed_out`으로 기록되고, 나머지 검사를 마친 뒤 명령은 실패 상태로 종료한다.
+
 후보 검증에 전체 Swift 패키지 검사와 임시 로컬 API 통합 검사를 추가하려면 `--swift`를 지정한다.
 
 ```sh

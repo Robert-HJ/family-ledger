@@ -83,6 +83,35 @@ class CandidateVerificationTests(unittest.TestCase):
                 process.kill()
             process.communicate()
 
+    def test_timeout_kills_hung_descendants_and_runs_later_checks(self):
+        descendant = (
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print('descendant running', flush=True); time.sleep(12)"
+        )
+        self.write(
+            "tests/upgrade_smoke.py",
+            "import subprocess, sys, time\n"
+            f"subprocess.Popen([sys.executable, '-c', {descendant!r}])\n"
+            "time.sleep(12)\n",
+        )
+        self.commit()
+        # The descendant inherits the output pipe. A surviving descendant would keep it open.
+        result = subprocess.run(
+            self.command() + ["--timeout-seconds", "1"], cwd=self.root,
+            capture_output=True, text=True, timeout=8,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("descendant running", result.stdout)
+        self.assertIn("upgrade timed out after 1 s", result.stderr)
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "failed")
+        checks = {check["name"]: check for check in report["checks"]}
+        upgrade = checks["upgrade"]
+        self.assertEqual((upgrade["status"], upgrade["exit_code"], upgrade["timeout_seconds"]), ("timed_out", 124, 1))
+        self.assertGreaterEqual(upgrade["duration_seconds"], 1)
+        self.assertEqual(checks["queue"]["status"], "passed")
+        self.assertEqual(checks["browser/sample_smoke.py"]["status"], "passed")
+
     def test_checkout_changes_during_checks_invalidate_a_clean_candidate(self):
         self.write("tests/upgrade_smoke.py", "from pathlib import Path\nPath('extra.py').touch()\n")
         self.commit()

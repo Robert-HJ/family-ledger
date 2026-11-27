@@ -7,11 +7,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_TIMEOUT_SECONDS = 15 * 60
+TIMEOUT_EXIT_CODE = 124
 
 
 class Interrupted(Exception):
@@ -49,22 +52,31 @@ def publish(path, report):
         temp_path.unlink(missing_ok=True)
 
 
-def run_command(command):
-    with subprocess.Popen(command, cwd=ROOT, start_new_session=True) as child:
-        try:
-            return child.wait()
-        except Interrupted:
-            with suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGTERM)
+def terminate_group(child):
+    try:
+        with suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGTERM)
             try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+                # Keep the leader unreaped until escalation, even if it exits before its descendants.
+                time.sleep(1)
+            finally:
                 with suppress(ProcessLookupError):
                     os.killpg(child.pid, signal.SIGKILL)
-            raise
+    finally:
+        with suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=2)
 
 
-def run_checks(path, pathspec, include_swift=False):
+def run_command(command, timeout_seconds):
+    child = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
+    try:
+        return child.wait(timeout=timeout_seconds)
+    except (subprocess.TimeoutExpired, Interrupted):
+        terminate_group(child)
+        raise
+
+
+def run_checks(path, pathspec, include_swift=False, timeout_seconds=DEFAULT_TIMEOUT_SECONDS):
     revision, initial_status = checkout(pathspec)
     commands = [
         ("unit", ["-m", "unittest", "discover", "-s", "tests", "-v"]),
@@ -82,7 +94,8 @@ def run_checks(path, pathspec, include_swift=False):
     for script in browsers:
         commands.append((f"browser/{script.name}", [str(script.relative_to(ROOT))]))
     checks = [
-        {"name": name, "command": [sys.executable, *args], "status": "pending", "exit_code": None}
+        {"name": name, "command": [sys.executable, *args], "status": "pending", "exit_code": None,
+         "timeout_seconds": timeout_seconds}
         for name, args in commands
     ]
     report = {
@@ -97,14 +110,19 @@ def run_checks(path, pathspec, include_swift=False):
     status = "passed"
     exit_code = 0
     for check in checks:
+        started = time.monotonic()
         try:
             check.update(status="running", started_at=now())
             publish(path, report)
             print(f"\n== {check['name']} ==", flush=True)
-            result = run_command(check["command"])
+            result = run_command(check["command"], timeout_seconds)
             if result < 0:
                 raise Interrupted(-result)
             check.update(status="failed" if result else "passed", exit_code=result)
+        except subprocess.TimeoutExpired:
+            message = f"{check['name']} timed out after {timeout_seconds} s"
+            check.update(status="timed_out", exit_code=TIMEOUT_EXIT_CODE, error=message)
+            print(message, file=sys.stderr, flush=True)
         except Interrupted as interrupted:
             status = "interrupted"
             exit_code = 128 + interrupted.signum
@@ -113,10 +131,11 @@ def run_checks(path, pathspec, include_swift=False):
             check.update(status="failed", error=str(error))
             print(error, file=sys.stderr)
         check["finished_at"] = now()
+        check["duration_seconds"] = round(time.monotonic() - started, 3)
         publish(path, report)
         if status == "interrupted":
             break
-        if check["status"] == "failed":
+        if check["status"] in ("failed", "timed_out"):
             status, exit_code = "failed", 1
     final_revision, final_status = checkout(pathspec)
     changed = (revision, initial_status) != (final_revision, final_status)
@@ -133,7 +152,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", required=True, type=Path, help="JSON report destination")
     parser.add_argument("--swift", action="store_true", help="run the full Swift package with a disposable local API")
+    parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS,
+                        help="time limit for each check in seconds (default: %(default)s)")
     args = parser.parse_args()
+    if args.timeout_seconds < 1:
+        parser.error("--timeout-seconds must be a positive integer")
     path = args.report.resolve()
     pathspec = []
     if path.is_relative_to(ROOT):
@@ -144,7 +167,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, stop)
-    return run_checks(path, pathspec, include_swift=args.swift)
+    return run_checks(path, pathspec, include_swift=args.swift, timeout_seconds=args.timeout_seconds)
 
 
 if __name__ == "__main__":
