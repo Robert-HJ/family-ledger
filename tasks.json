@@ -202,9 +202,20 @@
     "evidence": "5141424 및 fa44dbf. 웹·Swift에 카드와 연결 통장 표시. 재연결 뒤 과거 구매와 환불은 원래 통장, 새 구매는 새 통장. Chromium, v4 백업 격리·복원, 동시 저장/재시도 12회에서 444원 1회분씩 반영 확인."
   },
   {
+    "id": "category_rollup",
+    "title": "장부·월 예산에서 같은 대분류의 식비 대조",
+    "state": "active",
+    "needs": [
+      "month_end_web",
+      "month_end_ios"
+    ],
+    "acceptance": "직접 식비와 등록한 장보기·외식 및 부분 환불을 한 번씩 합산한다. 대분류 소계가 예산 사용액과 일치하고, 웹·Swift 양쪽에서 소분류와 결제수단으로 좁힌 결과를 표시 거래와 대조한다. 이름 변경·보관·다른 가구·미등록 분류도 확인한다.",
+    "checkpoint": "ledger/planning.py와 GET /api/entries의 category_paths 선택 기능, web/app.js, ios/Core/LedgerModels.swift 및 화면 담당이 작업 중. 저장된 거래 분류는 보존한다. 새 프로세스는 git diff와 tests/browser/category_hierarchy_smoke.py, 서버·Swift 테스트를 확인한다."
+  },
+  {
     "id": "parity_review",
     "title": "제품 인수 시나리오와 실제 검증 결과 최종 대조",
-    "state": "done",
+    "state": "ready",
     "needs": [
       "resume_work",
       "month_end_web",
@@ -214,10 +225,10 @@
       "excel_formats",
       "preset_from_entry",
       "recorded_time",
-      "debit_link"
+      "debit_link",
+      "category_rollup"
     ],
-    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다.",
-    "evidence": "fa44dbf 깨끗한 복제본에서 Linux 검증 전체 통과. docs/verification/fa44dbf.json. DECISIONS.md 1–8 대조는 STATUS.md 참조. Apple SDK·실기기와 운영 HTTPS 검사는 별도 게이트로 남아 있다."
+    "acceptance": "DECISIONS.md의 첫 버전 사례별로 웹·iPhone 소스/공통 검사·Apple SDK·운영의 실제 통과 범위를 분리해 기록한다. 미충족 독립 항목은 즉시 큐에 추가한다."
   },
   {
     "id": "web_deploy",
