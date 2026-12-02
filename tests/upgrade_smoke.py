@@ -17,6 +17,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 V1_REVISION = "7fca6a7f2a4d976783db82daa37788117c19d106"
 V4_REVISION = "0dfb6a751ed5b72e560622a19b4935c623a89e3f"
+EXPECTED_VERSION = 8
 PASS = "virtual-family-only"
 OWNER = {"email": "owner@example.test", "password": PASS}
 MEMBER = {"email": "member@example.test", "password": PASS}
@@ -106,7 +107,8 @@ def verify(path):
         replay = c.post("/api/entries", json=expense).raise_for_status().json()
         assert replay["id"] == purchase["id"] and replay["payer_id"] == member["id"]
         assert replay["recorded_at"] is None
-        assert summary(c, "2026-11") == 50000 and version(live) == 7
+        assert summary(c, "2026-11") == 50000 and version(live) == EXPECTED_VERSION
+        assert c.get("/api/shopping/items").raise_for_status().json() == {"items": []}
         login(c, OWNER)
         refund = c.post("/api/entries", json={"kind": "refund", "transaction_date": "2026-12-02",
                          "client_id": "new-refund", "amount_krw": 10000, "original_entry_id": purchase["id"]})
@@ -132,8 +134,8 @@ def verify(path):
         [sys.executable, "-c", "from ledger.server import app; from ledger.storage import initialize; initialize(app)"],
         cwd=old, env={**os.environ, "LEDGER_DB": str(live)}, capture_output=True, text=True,
     )
-    assert attempt.returncode != 0 and "지원하지 않는 데이터베이스 버전: 7" in attempt.stderr
-    assert version(live) == 7
+    assert attempt.returncode != 0 and f"지원하지 않는 데이터베이스 버전: {EXPECTED_VERSION}" in attempt.stderr
+    assert version(live) == EXPECTED_VERSION
     rollback_copy = path / "rollback.db"
     snapshot("restore", rollback_file, rollback_copy)
     with server(old, rollback_copy) as c:
@@ -165,7 +167,7 @@ def verify_v4_import(path):
     for database in (live, restored):
         with server(ROOT, database) as client:
             login(client, OWNER)
-            assert version(database) == 7
+            assert version(database) == EXPECTED_VERSION
             # Editing after upgrade must not rewrite the period shown on the original receipt.
             entry_url = "/api/entries/" + entry["id"]
             upgraded = client.get(entry_url).raise_for_status().json()
