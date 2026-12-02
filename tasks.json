@@ -877,7 +877,7 @@
         "reasoning": "medium"
       }
     ],
-    "checkpoint": "코드는 736bc96, 작업 폴더 /workspace/ledger-carbon-design. 기존 Sites 체크아웃 /workspace/sites/family-ledger-web, 패키지 커밋 adaca9e. 같은 프로젝트·소유자 범위로 배포할 때 source HEAD를 대조하고 실제 HTTPS 자산을 확인한다.",
+    "checkpoint": "코드는 736bc96, 작업 폴더 /workspace/ledger-carbon-design. 기존 Sites 체크아웃 /workspace/sites/family-ledger-web, 패키지 커밋 adaca9e. 같은 프로젝트·소유자 범위로 배포할 때 source HEAD를 대조하고 실제 HTTPS 자산을 확인한다. 장보기를 포함한 최신 로컬 배포 후보는 /workspace/sites/family-ledger-shopping-preview의 work/shared-shopping-preview(2a84f8f)이며 원장 59e6384와 대조했다.",
     "acceptance": "출처와 권리를 기록하고 비공개 웹 체험판에서 같은 소스를 제공한다. 390px와 데스크톱에서 거래 일자·금액, 입력과 탭 접근성을 확인한다.",
     "reason": "디자인·브라우저 인수·원장과의 패키지 일치는 검증됐다. 현 예약은 외부 배포를 제외하므로 소유자 전용 기존 Sites 실주소의 변경만 직접 작업으로 반영한다.",
     "evidence": "IBM Carbon 정식 배포 파일·라이선스, 320/360/390/1280/1440px 검토, 달력 부호·원 단위 접근성, 독립 가족 조작, 2,100거래 성능 측정. 736bc96 의 web·Python·가상 사례를 Sites 패키지와 바이트 대조했다. 라이브 게시 대기."
@@ -889,6 +889,28 @@
     "branch": "design/carbon-family-ledger",
     "acceptance": "가족 두 명이 이름을 붙인 목록을 함께 관리하고, 추가 알림을 받은 상대가 구매를 표시하면 두 화면에서 빠진다.",
     "checkpoint": "작업 브랜치 design/carbon-family-ledger, /workspace/ledger-carbon-design. iOS 시뮬레이터 UI 및 서명된 iPhone 잠금 화면 APNs 검증은 ios·ios_install에서 이어간다.",
-    "evidence": "가상 계정 Chromium 실조작(320·390·1366px), Swift 실서버 연동, SQLite v7→v8 및 전체·가구 복원, 푸시 수신자·세션 취소와 로컬 상호 TLS/HTTP2 요청 검증. 거래 2,100건, 활성 품목 27건의 모바일 장보기 첫 표시 중앙값 43ms. 구매 전후 기존 합계 동일."
+    "evidence": "가상 계정 Chromium 실조작(320·390·1366px), Swift 실서버 연동, SQLite v7→v8 및 전체·가구 복원, 푸시 수신자·세션 취소와 로컬 상호 TLS/HTTP2 요청 검증. 거래 2,100건, 활성 품목 27건의 모바일 장보기 첫 표시 중앙값 43ms. 구매 전후 기존 합계 동일. 59e6384 전체 검사 결과는 docs/verification/59e6384.json에 있다.",
+    "assignments": [
+      {
+        "role": "공동 장보기 API·저장·복원",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "웹 장보기·가족 알림",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "독립 사용자 조작·가구 권한 검토",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "독립 장부 읽기·화면 표시 성능 측정",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ]
   }
 ]
