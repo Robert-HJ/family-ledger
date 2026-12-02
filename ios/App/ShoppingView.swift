@@ -19,7 +19,7 @@ final class ShoppingPushDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        registrationError = "이 iPhone을 알림 서비스에 등록하지 못했습니다. 잠시 후 다시 시도해 주세요."
+        registrationError = "이 iPhone을 알림 서비스에 등록하지 못했습니다. 네트워크 연결과 앱의 푸시 서명 설정을 확인해 주세요."
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
