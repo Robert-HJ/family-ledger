@@ -22,6 +22,8 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 from ledger.auth import current_user, write_user
 from ledger.auth import router as auth_router
 from ledger.monthly import Entry, MonthlyTotals, monthly_totals
+from ledger.shopping import router as shopping_router
+from ledger.shopping_push import router as shopping_device_router, shopping_push_worker
 from ledger.storage import (
     DETAIL_FIELDS,
     ENTRY_FIELDS,
@@ -109,7 +111,8 @@ def entry_to_change(db, user, entry_id, if_match):
 @asynccontextmanager
 async def lifespan(app):
     initialize(app)
-    yield
+    async with shopping_push_worker(app):
+        yield
 
 
 def create_app(db_path=None, *, extra_routers=()):
@@ -117,6 +120,7 @@ def create_app(db_path=None, *, extra_routers=()):
     default_db = Path.home() / ".local" / "share" / "family-ledger" / "ledger.sqlite3"
     app.state.db_path = Path(db_path or os.environ.get("LEDGER_DB") or default_db)
     app.state.initialized = False
+    app.state.shopping_push_enabled = False
     app.state.init_lock = Lock()
     app.state.secure_cookie = os.environ.get("LEDGER_INSECURE_DEV") != "1"
     configured_origin = os.environ.get("LEDGER_PUBLIC_ORIGIN", "").rstrip("/")
@@ -166,6 +170,8 @@ def create_app(db_path=None, *, extra_routers=()):
         return JSONResponse({"detail": "연결 환불과 충돌합니다. 연결된 거래를 먼저 확인하세요."}, 409)
 
     app.include_router(auth_router)
+    app.include_router(shopping_router)
+    app.include_router(shopping_device_router)
 
     @app.get("/api/entries")
     def entries(

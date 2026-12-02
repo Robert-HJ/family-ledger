@@ -35,7 +35,7 @@ private enum LedgerDisplay: String, CaseIterable, Identifiable {
 }
 
 private enum LedgerDestination: Identifiable {
-    case assets, budgets, monthClose, schedules, contributions, family
+    case assets, budgets, monthClose, schedules, contributions, family, shopping
     case favorite(LedgerEntry)
     case entryDetail(id: String)
 
@@ -46,6 +46,7 @@ private enum LedgerDestination: Identifiable {
         case .monthClose: return "month-close"
         case .schedules: return "schedules"
         case .contributions: return "contributions"
+        case .shopping: return "shopping"
         case .family: return "family"
         case .favorite(let entry): return "favorite-" + entry.id
         case .entryDetail(let id): return "entry-detail-" + id
@@ -66,12 +67,20 @@ struct LedgerHomeView: View {
     @State private var monthRefresh = LedgerMonthRefresh()
     @State private var editing: EntrySelection?
     @State private var destination: LedgerDestination?
+    @StateObject private var shoppingInbox = ShoppingInbox()
+    @EnvironmentObject private var shoppingPush: ShoppingPushDelegate
     @State private var filter = ""
     @State private var search = ""
     @State private var selectedCategory: String?
     @State private var selectedChild: String?
     @State private var selectedAccount: String?
     @State private var favoriteSaves = PendingFavoriteSaves()
+
+    private func openShoppingAlert() {
+        guard shoppingPush.openedShopping else { return }
+        shoppingPush.openedShopping = false
+        if user.ledgerScope == .shared { destination = .shopping }
+    }
 
     private var selectedDay: Date? { display == .calendar ? period.selectedDay : nil }
     private var loadScope: LedgerMonthLoadScope { LedgerMonthLoadScope(client: client, user: user, month: period.key) }
@@ -91,6 +100,11 @@ struct LedgerHomeView: View {
     var body: some View {
         let scheduledLoad = monthRefresh.isVisible ? loadScope : nil
         List {
+            if user.ledgerScope == .shared, let notice = shoppingInbox.notices.first {
+                Button { destination = .shopping } label: {
+                    Label("\(notice.authorName)님이 \(notice.listName)에 \(notice.name)을 추가했어요.", systemImage: "cart.badge.plus")
+                }
+            }
             ledgerHeader
             if let loadError {
                 InlineIssue(message: loadError)
@@ -112,6 +126,9 @@ struct LedgerHomeView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
+                    if user.ledgerScope == .shared {
+                        Button { destination = .shopping } label: { Label("가족 장보기", systemImage: "cart") }
+                    }
                     Button { destination = .assets } label: {
                         Label("자산", systemImage: "building.columns")
                     }
@@ -163,6 +180,20 @@ struct LedgerHomeView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active { Task { await refresh() } }
         }
+        .task(id: scenePhase) {
+            guard user.ledgerScope == .shared, scenePhase == .active else { return }
+            await shoppingInbox.register(client, user: user, push: shoppingPush, store: store, requestPermission: false)
+            while !Task.isCancelled {
+                await shoppingInbox.refresh(client, store: store)
+                do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+            }
+        }
+        .onReceive(shoppingPush.$token.compactMap { $0 }) { _ in
+            guard user.ledgerScope == .shared else { return }
+            Task { await shoppingInbox.register(client, user: user, push: shoppingPush, store: store, requestPermission: false) }
+        }
+        .onChange(of: shoppingPush.openedShopping) { _ in openShoppingAlert() }
+        .onAppear { openShoppingAlert() }
         .sheet(item: $editing) { selection in
             EntryEditor(client: client, user: user, entry: selection.entry, draft: selection.draft,
                         refundSource: selection.refundSource) { savedDate in
@@ -175,6 +206,8 @@ struct LedgerHomeView: View {
         }
         .sheet(item: $destination) { destination in
             switch destination {
+            case .shopping:
+                ShoppingView(client: client, user: user, inbox: shoppingInbox)
             case .assets:
                 LedgerAssetsView(client: client)
             case .budgets:

@@ -6,12 +6,13 @@
   <title>자산 잔액 · 가족 가계부</title>
   <link rel="stylesheet" href="/design/system.css">
   <link rel="stylesheet" href="/assets/assets.css">
+  <link rel="stylesheet" href="/shopping.css">
   <script type="module" src="/assets/assets.js"></script>
 </head>
 <body>
   <header class="top">
     <div class="wrap top-inner">
-      <a href="/tools/">← 장부 관리</a>
+      <a id="assets-back" href="/tools/">← 장부 관리</a>
       <span id="household"></span>
     </div>
   </header>
@@ -21,6 +22,7 @@
       <button id="add-asset" type="button" hidden>자산 추가</button>
     </div>
     <p id="notice" role="status"></p>
+    <div id="shopping-notifications-slot"></div>
     <a id="login-link" href="/" hidden>가계부에서 로그인하기</a>
     <section id="ledger" aria-label="자산 원장" hidden>
       <form class="date-form" id="date-form">

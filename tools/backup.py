@@ -34,6 +34,8 @@ HOUSEHOLD_TABLES = (
     ("users", "id,household_id,email,name,role,password_hash", "household_id=?"),
     ("revoked_members", "user_id,revoked_at",
      "user_id IN (SELECT id FROM users WHERE household_id=?)"),
+    ("shopping_items", "id,household_id,author_id,client_id,name,list_name,purchased_at", "household_id=?"),
+    ("shopping_notifications", "item_id,recipient_id,household_id,read_at", "household_id=?"),
     ("entries", "id,household_id,author_id,client_id,request_hash,transaction_date,kind,"
      "amount_krw,category,account,counter_account,memo,deleted", "household_id=?"),
     ("entry_details", "entry_id,payer_id,merchant,tags_json,original_entry_id",
@@ -55,6 +57,8 @@ EPHEMERAL_TABLES = (
     "sessions", "invites", "invite_rejoin_grants", "recovery_codes", "auth_attempts", "exchange_previews",
 )
 OPTIONAL_LEGACY_ENTRY_COLUMNS = ("recorded_at", "debit_bank_account")
+ORDERED_TABLES = {"entries", "planning_templates", "exchange_batches", "shopping_items"}
+SHOPPING_PUSH_TABLES = ("shopping_push_deliveries", "shopping_push_devices")
 
 
 def check_snapshot(db):
@@ -147,13 +151,21 @@ def copy_ledger(source, destination, *, restore=False):
             if dst.execute("PRAGMA application_id").fetchone()[0] == HOUSEHOLD_ARCHIVE_ID:
                 raise ValueError("가구 백업 파일은 restore-household 명령으로 복원하세요.")
             check_snapshot(dst)
-            if restore:
-                # A snapshot may predate a logout or the use of an invite.
+            has_shopping_push = dst.execute("PRAGMA user_version").fetchone()[0] >= 8
+            if restore or has_shopping_push:
                 dst.execute("PRAGMA secure_delete=ON")
                 dst.execute("PRAGMA foreign_keys=ON")
                 with dst:
-                    dst.execute("DELETE FROM sessions")
-                    dst.execute("DELETE FROM invites WHERE accepted_by IS NULL")
+                    if has_shopping_push:
+                        for table in SHOPPING_PUSH_TABLES:
+                            dst.execute(f"DELETE FROM {table}")
+                    if restore:
+                        # A snapshot may predate a logout or the use of an invite.
+                        dst.execute("DELETE FROM sessions")
+                        dst.execute("DELETE FROM invites WHERE accepted_by IS NULL")
+            if has_shopping_push:
+                # Remove residual tokens from devices deleted before this snapshot.
+                dst.execute("VACUUM")
 
 
 def check_household_archive(db, household_id):
@@ -168,6 +180,10 @@ def check_household_archive(db, household_id):
         for table in ("personal_contributions", "contribution_requests"):
             if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                 raise ValueError(f"가구 백업 파일에 개인 분담금 정보가 있습니다 ({table}).")
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 8:
+        for table in SHOPPING_PUSH_TABLES:
+            if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                raise ValueError(f"가구 백업 파일에 알림 전송 정보가 있습니다 ({table}).")
     for table in EPHEMERAL_TABLES:
         if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
             raise ValueError(f"가구 백업 파일에 임시 기록이 있습니다 ({table}).")
@@ -240,8 +256,7 @@ def copy_household(source, destination, household_id, *, restore=False):
                         f"SELECT 1 FROM {table} WHERE ({scope}) IS NOT TRUE LIMIT 1", (household_id,)
                     ).fetchone():
                         raise ValueError(f"백업 파일에 지정한 가구 밖의 기록이 있습니다 ({table}).")
-                    # These views use insertion order for same-day entries, templates and import history.
-                    order = " ORDER BY rowid" if table in ("entries", "planning_templates", "exchange_batches") else ""
+                    order = " ORDER BY rowid" if table in ORDERED_TABLES else ""
                     source_columns = columns
                     if table == "entries":
                         columns += "," + ",".join(OPTIONAL_LEGACY_ENTRY_COLUMNS)

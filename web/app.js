@@ -2,6 +2,7 @@ import {
   applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope,
   ledgerScopeLabel, ledgerScopeVisibility, readLedgerAmounts, requestedLedgerScope, signalLedgerSessionChange, validLedgerMonth
 } from "./session.js";
+import {mountShopping} from "./shopping.js";
 
 const $ = (id) => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value; };
@@ -54,6 +55,9 @@ let presetRequest = null;
 let signupCheckEmail = "";
 let signupLoginEmail = "";
 const favoriteRequests = new Map();
+const shopping = mountShopping({api, clientId, section: $("shopping-section"),
+  openList: () => { switchSection("shopping"); $("shopping-nav").focus(); },
+  container: $("shopping-notifications-slot"), fallbackFocus: () => $("shopping-nav")});
 function message(id, value) {
   text(id, value);
   shown(id, Boolean(value));
@@ -111,6 +115,8 @@ function showAuth() {
 }
 function resetSession() {
   state.session++; state.fetchId++; state.me = null; state.entries = []; state.categories = null; state.members = [];
+  shopping.setEnabled(false);
+  shopping.setPaused(false);
   state.assetOptions.clear();
   state.month = today().slice(0, 7); state.view = "list"; state.section = "ledger"; clearFocus();
   state.edit = null; state.openedEntry = null; state.refundSource = null; state.entryTags = []; state.clientId = null;
@@ -244,17 +250,25 @@ async function enter(me) {
   text("entry-visibility", `${ledgerScopeLabel(scope)} · ${ledgerScopeVisibility(scope)}`);
   shown("ledger-import", personal);
   shown("members-nav", !personal);
+  shown("shopping-nav", !personal);
   shown("shared-scope", state.me.shared_available !== false);
   for (const button of $("ledger-scope-bar").querySelectorAll("button[data-scope]")) {
     button.setAttribute("aria-pressed", String(scope === button.dataset.scope));
   }
   shown("auth", false); shown("loading", false); shown("workspace", true); shown("main-nav", true); shown("logout", true); shown("tools-nav", true);
-  showLedgerNav(true);
+  const openShopping = !personal && url.hash === "#shopping";
+  showSection(openShopping ? "shopping" : "ledger");
+  if (url.hash === "#shopping") {
+    url.hash = "";
+    history.replaceState(null, "", url);
+  }
+  shopping.setEnabled(!personal);
+  if (openShopping) $("shopping-nav").focus();
   $("kind-filter").value = ""; $("search").value = ""; setView("list"); message("notice", "");
   if (openMonthClose && !scopeError) $("month-close").open = true;
   fetchCategories();
   fetchMembers().catch(() => {});
-  await loadMonth({focusClose: openMonthClose && !scopeError});
+  if (!openShopping) await loadMonth({focusClose: openMonthClose && !scopeError});
   if (scopeError && session === state.session) message("workspace-error", scopeError);
   if (session === state.session) await openLinkedPreset(session);
 }
@@ -264,6 +278,7 @@ for (const button of $("ledger-scope-bar").querySelectorAll("button[data-scope]"
     const scope = button.dataset.scope;
     if (!state.me || scope === ledgerScope(state.me) || switchingScope || saving || $("entry-dialog").open) return;
     switchingScope = true;
+    shopping.setPaused(true);
     const session = state.session;
     let profile;
     $("workspace").inert = true;
@@ -276,6 +291,7 @@ for (const button of $("ledger-scope-bar").querySelectorAll("button[data-scope]"
     } finally {
       switchingScope = false;
       if (!profile && session === state.session) {
+        shopping.setPaused(false);
         $("workspace").inert = false;
         $("logout").disabled = false;
         button.focus();
@@ -387,6 +403,7 @@ $("logout").addEventListener("click", async () => {
   const session = ++state.session;
   state.fetchId++;
   monthRequest = null;
+  shopping.setPaused(true);
   $("logout").disabled = true;
   $("workspace").inert = true;
   try {
@@ -400,6 +417,7 @@ $("logout").addEventListener("click", async () => {
     if (session === state.session) {
       $("logout").disabled = false;
       $("workspace").inert = false;
+      shopping.setPaused(false);
     }
   }
 });
@@ -1526,27 +1544,33 @@ $("delete-entry").addEventListener("click",async()=>{
     if (session === state.session) reportEntryRequestError(error);
   } finally { finishEntryRequest(session); }
 });
-function showLedgerNav(ledger) {
-  for (const [id, active] of [["ledger-nav", ledger], ["members-nav", !ledger]]) {
+function showSection(name) {
+  state.section = name;
+  const ledger = name === "ledger";
+  for (const [id, section] of [["ledger-nav", "ledger"], ["members-nav", "family"], ["shopping-nav", "shopping"]]) {
+    const active = name === section;
     $(id).classList.toggle("active", active);
     if (active) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
   shown("ledger-section", ledger);
-  shown("family-section", !ledger);
-  shown("ledger-scope-bar", ledger);
-  shown("ledger-visibility", ledger);
+  shown("family-section", name === "family");
+  shown("shopping-section", name === "shopping");
+  shown("ledger-scope-bar", ledger || name === "shopping");
+  shown("ledger-visibility", ledger || name === "shopping");
   shown("ledger-controls", ledger);
+  shopping.setOpen(name === "shopping");
 }
 function switchSection(name) {
-  state.section = name;
-  const ledger = name === "ledger";
-  showLedgerNav(ledger);
+  if (!state.me || switchingScope || $("logout").disabled || (name !== "ledger" && ledgerScope(state.me) === "personal")) return;
+  showSection(name);
   message("notice",""); message("workspace-error","");
-  if (ledger) loadMonth(); else loadMembers();
+  if (name === "ledger") loadMonth();
+  if (name === "family") loadMembers();
 }
 $("ledger-nav").addEventListener("click",()=>switchSection("ledger"));
 $("members-nav").addEventListener("click",()=>switchSection("family"));
+$("shopping-nav").addEventListener("click",()=>switchSection("shopping"));
 async function fetchMembers() {
   const session = state.session;
   const request = ++state.membersFetchId;

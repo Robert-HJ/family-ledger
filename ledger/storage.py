@@ -32,9 +32,26 @@ CREATE TABLE IF NOT EXISTS users(
   role TEXT NOT NULL CHECK(role IN ('owner','member')), password_hash TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS users_household ON users(household_id);
+CREATE UNIQUE INDEX IF NOT EXISTS users_id_household ON users(id,household_id);
 CREATE TABLE IF NOT EXISTS revoked_members(
   user_id TEXT PRIMARY KEY REFERENCES users(id), revoked_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shopping_items(
+  id TEXT PRIMARY KEY NOT NULL, household_id TEXT NOT NULL REFERENCES households(id),
+  author_id TEXT NOT NULL, client_id TEXT NOT NULL, name TEXT NOT NULL, list_name TEXT NOT NULL,
+  purchased_at INTEGER,
+  UNIQUE(id,household_id), UNIQUE(household_id,author_id,client_id),
+  FOREIGN KEY(author_id,household_id) REFERENCES users(id,household_id)
+);
+CREATE INDEX IF NOT EXISTS shopping_active_items ON shopping_items(household_id) WHERE purchased_at IS NULL;
+CREATE TABLE IF NOT EXISTS shopping_notifications(
+  item_id TEXT NOT NULL, recipient_id TEXT NOT NULL, household_id TEXT NOT NULL, read_at INTEGER,
+  PRIMARY KEY(item_id,recipient_id),
+  FOREIGN KEY(item_id,household_id) REFERENCES shopping_items(id,household_id),
+  FOREIGN KEY(recipient_id,household_id) REFERENCES users(id,household_id)
+);
+CREATE INDEX IF NOT EXISTS shopping_unread_notifications ON shopping_notifications(household_id,recipient_id)
+  WHERE read_at IS NULL;
 CREATE TABLE IF NOT EXISTS recovery_codes(
   user_id TEXT PRIMARY KEY REFERENCES users(id), digest TEXT UNIQUE NOT NULL
 );
@@ -52,6 +69,18 @@ CREATE TABLE IF NOT EXISTS personal_ledgers(
 CREATE TABLE IF NOT EXISTS personal_sessions(
   digest TEXT NOT NULL PRIMARY KEY REFERENCES sessions(digest) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS shopping_push_devices(
+  token TEXT PRIMARY KEY NOT NULL, session_digest TEXT NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS shopping_push_devices_session ON shopping_push_devices(session_digest);
+CREATE TABLE IF NOT EXISTS shopping_push_deliveries(
+  item_id TEXT NOT NULL REFERENCES shopping_items(id) ON DELETE CASCADE,
+  token TEXT NOT NULL REFERENCES shopping_push_devices(token) ON DELETE CASCADE,
+  retry_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(item_id,token)
+);
+CREATE INDEX IF NOT EXISTS shopping_push_deliveries_device ON shopping_push_deliveries(token);
+CREATE INDEX IF NOT EXISTS shopping_push_deliveries_retry ON shopping_push_deliveries(retry_at);
 CREATE TABLE IF NOT EXISTS invites(
   digest TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
   expires_at INTEGER NOT NULL, accepted_by TEXT REFERENCES users(id)

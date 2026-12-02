@@ -18,6 +18,7 @@
 		1ED60000000000000000000A /* LedgerMonthCloseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001D /* LedgerMonthCloseView.swift */; };
 		1ED60000000000000000000B /* LedgerContributionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001E /* LedgerContributionsView.swift */; };
 		1ED60000000000000000000C /* LedgerCardStatementsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED60000000000000000001F /* LedgerCardStatementsView.swift */; };
+		1ED60000000000000000000D /* ShoppingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ED600000000000000000020 /* ShoppingView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -46,6 +47,7 @@
 		1ED60000000000000000001D /* LedgerMonthCloseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerMonthCloseView.swift; sourceTree = "<group>"; };
 		1ED60000000000000000001E /* LedgerContributionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerContributionsView.swift; sourceTree = "<group>"; };
 		1ED60000000000000000001F /* LedgerCardStatementsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerCardStatementsView.swift; sourceTree = "<group>"; };
+		1ED600000000000000000020 /* ShoppingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShoppingView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -85,6 +87,7 @@
 				1ED60000000000000000001D /* LedgerMonthCloseView.swift */,
 				1ED60000000000000000001E /* LedgerContributionsView.swift */,
 				1ED60000000000000000001F /* LedgerCardStatementsView.swift */,
+				1ED600000000000000000020 /* ShoppingView.swift */,
 				1ED600000000000000000017 /* Assets.xcassets */,
 				1ED600000000000000000018 /* Info.plist */,
 			);
@@ -211,6 +214,7 @@
 				1ED60000000000000000000A /* LedgerMonthCloseView.swift in Sources */,
 				1ED60000000000000000000B /* LedgerContributionsView.swift in Sources */,
 				1ED60000000000000000000C /* LedgerCardStatementsView.swift in Sources */,
+				1ED60000000000000000000D /* ShoppingView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -256,12 +260,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = App/Shopping.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 0.1.0;
+				LEDGER_APNS_ENVIRONMENT = development;
 				PRODUCT_BUNDLE_IDENTIFIER = org.familyledger.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -275,12 +281,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = App/Shopping.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 0.1.0;
+				LEDGER_APNS_ENVIRONMENT = production;
 				PRODUCT_BUNDLE_IDENTIFIER = org.familyledger.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

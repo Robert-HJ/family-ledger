@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from ledger.schema import SCHEMA_VERSION
 from ledger.server import create_app
 from tools.backup import copy_household, copy_ledger
 
@@ -252,7 +253,7 @@ class ContributionTests(unittest.TestCase):
         updated = upgraded.post("/api/contributions", json=self.payload, headers=self.header(self.private))
         self.assertEqual(updated.status_code, 201, updated.text)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
             db.execute("DROP TABLE contribution_requests")
         with self.assertRaisesRegex(ValueError, "contribution_requests"):
             self.client(create_app(self.path)).get("/api/me")

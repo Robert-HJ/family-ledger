@@ -4,6 +4,7 @@ import {
   applyLedgerContext, installLedgerRestoreGuard, ledgerContext, ledgerContextChanged, ledgerScope,
   ledgerScopeLabel, ledgerScopeVisibility, ledgerUrl, readLedgerAmounts, requestedLedgerScope, signalLedgerSessionChange, validLedgerMonth
 } from "/session.js";
+import {mountShopping} from "/shopping.js";
 
 const $ = id => document.getElementById(id);
 const tabs = [...$("tabs").querySelectorAll("a")];
@@ -31,6 +32,10 @@ const refreshTokens = new Map();
 const importBalances = createImportBalances({
   lookup: query => api(`assets/import-range?${query}`), won, onChange: updateSelection,
 });
+const shopping = mountShopping({
+  api: (path, {body, ...options}) => api(path, {...options, data: body}),
+  container: $("shopping-notifications-slot"), fallbackFocus: () => $("ledger-back"),
+});
 
 function node(tag, content, className) {
   const element = document.createElement(tag);
@@ -45,6 +50,7 @@ function showNotice(message = "", error = false) {
 }
 
 function clearSession() {
+  shopping.setEnabled(false);
   state.me = null;
   state.categories = [];
   importHistory = {batches: [], next: null, loading: false};
@@ -78,7 +84,7 @@ function requireCurrentSession(profile) {
   if (restarting || profile !== state.me) throw new Error("로그인한 계정이 바뀌었습니다.");
 }
 
-async function request(path, {method = "GET", data, accept = "application/json"} = {}) {
+async function request(path, {method = "GET", data, accept = "application/json", signal} = {}) {
   const profile = state.me;
   requireCurrentSession(profile);
   if (!profile && path !== "me" && path !== "auth/recover") {
@@ -93,7 +99,7 @@ async function request(path, {method = "GET", data, accept = "application/json"}
   }
   let response;
   try {
-    response = await fetch(`/api/${path}`, {method, headers, body, credentials: "same-origin"});
+    response = await fetch(`/api/${path}`, {method, headers, body, signal, credentials: "same-origin"});
   } catch {
     throw new Error("서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요.");
   }
@@ -1063,6 +1069,7 @@ try {
   const scope = ledgerScope(state.me);
   const personal = scope === "personal";
   $("household").textContent = personal ? ledgerScopeLabel(scope) : state.me.household_name;
+  shopping.setEnabled(!personal);
   $("ledger-back").href = ledgerUrl(scope);
   $("schedules-scope").textContent = ledgerScopeLabel(scope);
   $("destination").textContent = personal ? "가져올 장부 · 내 장부" : `가져올 장부 · 공동 생활비 (${state.me.household_name})`;

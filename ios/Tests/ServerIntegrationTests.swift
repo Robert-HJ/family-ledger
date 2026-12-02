@@ -6,6 +6,26 @@ import XCTest
 @testable import LedgerCore
 
 final class ServerIntegrationTests: XCTestCase {
+    private func verifyFamilyShopping(owner a: LedgerAPI, member b: LedgerAPI, authorName: String) async throws {
+        let suffix = UUID().uuidString
+        let item = try await a.addShoppingItem(name: "가상 우유", listName: "마트", clientId: suffix)
+        let retry = try await a.addShoppingItem(name: "가상 우유", listName: "마트", clientId: suffix)
+        XCTAssertEqual(item.id, retry.id)
+        let before = try await b.shoppingItems()
+        XCTAssertEqual(before, [item])
+        let notices = try await b.shoppingNotifications()
+        XCTAssertEqual(notices.map(\.itemId), [item.id])
+        XCTAssertEqual(notices.first?.authorName, authorName)
+        let own = try await a.shoppingNotifications()
+        XCTAssertTrue(own.isEmpty)
+        try await b.readShoppingNotifications(ids: [item.id])
+        let read = try await b.shoppingNotifications()
+        XCTAssertTrue(read.isEmpty)
+        try await b.purchaseShoppingItem(id: item.id)
+        let after = try await a.shoppingItems()
+        XCTAssertTrue(after.isEmpty)
+    }
+
     private func verifyContributionMovesTwoBalancesWithoutSpendingAndReplaysSafely(shared: LedgerAPI,
                                                                                  personal: LedgerAPI) async throws {
         let sharedBank = "공용 통장"
@@ -128,6 +148,7 @@ final class ServerIntegrationTests: XCTestCase {
         let memberShared = try await member.register(email: "ledger-member-\(suffix)@example.test", password: password,
                                                      name: "가족", household: .join(invite: invite))
         let sharedMemberClient = member.scoped(to: memberShared)
+        try await verifyFamilyShopping(owner: sharedOwnerClient, member: sharedMemberClient, authorName: ownerShared.name)
         XCTAssertEqual(ownerShared.ledgerScope, .shared)
         XCTAssertEqual(memberShared.householdId, ownerShared.householdId)
 

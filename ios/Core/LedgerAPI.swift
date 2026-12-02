@@ -355,3 +355,51 @@ final class LedgerAPI {
         return tag
     }
 }
+
+struct ShoppingItem: Decodable, Identifiable, Equatable {
+    let id, name, listName: String
+}
+
+struct ShoppingNotice: Decodable, Equatable, Identifiable {
+    let itemId, name, listName, authorName: String
+    var id: String { itemId }
+}
+
+extension LedgerAPI {
+    func shoppingItems() async throws -> [ShoppingItem] {
+        struct Result: Decodable { let items: [ShoppingItem] }
+        let result: Result = try decode(await data("shopping/items"))
+        return result.items
+    }
+
+    func addShoppingItem(name: String, listName: String, clientId: String) async throws -> ShoppingItem {
+        let body = try LedgerJSON.encoder.encode(["name": name, "list_name": listName, "client_id": clientId])
+        return try decode(await data("shopping/items", method: "POST", body: body))
+    }
+
+    func purchaseShoppingItem(id: String) async throws {
+        _ = try await data("shopping/items/\(id)/purchase", method: "POST")
+    }
+
+    func shoppingNotifications() async throws -> [ShoppingNotice] {
+        struct Result: Decodable { let notifications: [ShoppingNotice] }
+        let result: Result = try decode(await data("shopping/notifications"))
+        return result.notifications
+    }
+
+    func readShoppingNotifications(ids: [String]) async throws {
+        let body = try LedgerJSON.encoder.encode(["item_ids": ids])
+        _ = try await data("shopping/notifications/read", method: "POST", body: body)
+    }
+
+    func shoppingPushAvailable() async throws -> Bool {
+        struct Result: Decodable { let enabled: Bool }
+        let result: Result = try decode(await data("shopping/device"))
+        return result.enabled
+    }
+
+    func registerShoppingDevice(token: String) async throws {
+        let body = try LedgerJSON.encoder.encode(["token": token])
+        _ = try await data("shopping/device", method: "POST", body: body)
+    }
+}

@@ -3,6 +3,7 @@ import {
 } from "/session.js";
 import {mountContributions} from "./contributions.js";
 import {createCardStatements} from "./statements.js";
+import {mountShopping} from "/shopping.js";
 
 const byId = id => document.getElementById(id);
 const kinds = { cash: "현금", bank: "은행 계좌", savings: "저축", credit_card: "신용카드", debit_card: "체크카드" };
@@ -24,10 +25,21 @@ let requestNumber = 0;
 let displayedAssets = [];
 const contributions = mountContributions({api, refreshBalances: () => loadBalances(selectedDate), won});
 const cardStatements = createCardStatements(api);
+const shopping = mountShopping({
+  api(path, {body, ...options}) {
+    if (body !== undefined) {
+      options.body = JSON.stringify(body);
+      options.headers = {"Content-Type": "application/json"};
+    }
+    return api(`/api/${path}`, options);
+  },
+  container: byId("shopping-notifications-slot"), fallbackFocus: () => byId("assets-back"),
+});
 
 function restartSession() {
   if (restarting) return;
   restarting = true;
+  shopping.setEnabled(false);
   profile = null;
   isOwner = false;
   requestNumber++;
@@ -334,6 +346,7 @@ async function initialize() {
     profile = await api("/api/me");
     isOwner = profile.role === "owner";
     byId("household").textContent = ledgerScope(profile) === "personal" ? ledgerScopeLabel("personal") : profile.household_name;
+    shopping.setEnabled(ledgerScope(profile) === "shared");
     byId("add-asset").hidden = !isOwner;
     const date = new URLSearchParams(location.search).get("as_of");
     await loadBalances(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date ?? "") ? date : null);

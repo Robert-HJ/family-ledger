@@ -42,6 +42,16 @@ final class LedgerUITests: XCTestCase {
         waitForValue("3,000원", on: netExpense)
         XCTAssertTrue(textContaining("Fixture Family Grocery", in: app).waitForExistence(timeout: 10))
 
+        tap(app.buttons["장부 메뉴"], using: app)
+        tap(app.buttons["가족 장보기"], using: app)
+        enter("Fixture shopping milk", in: app.textFields["물건 이름"], using: app)
+        tap(app.buttons["목록에 추가"], using: app)
+        let purchase = app.buttons["Fixture shopping milk 구매 완료"]
+        tap(purchase, using: app)
+        XCTAssertTrue(app.staticTexts["아직 살 물건이 없습니다."].waitForExistence(timeout: 8))
+        tap(app.buttons["닫기"], using: app)
+        waitForValue("3,000원", on: netExpense)
+
         let calendar = app.segmentedControls["ledger.display"].buttons["달력"]
         let calendarButton = calendar.waitForExistence(timeout: 2) ? calendar : app.buttons.matching(identifier: "달력").firstMatch
         tap(calendarButton, using: app)

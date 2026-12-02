@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>장부 관리 · 가족 가계부</title><link rel="stylesheet" href="/design/system.css">
-  <link rel="stylesheet" href="/tools/tools.css"><link rel="stylesheet" href="/tools/import-balances.css"><script type="module" src="/tools/tools.js"></script></head>
+  <link rel="stylesheet" href="/tools/tools.css"><link rel="stylesheet" href="/tools/import-balances.css"><link rel="stylesheet" href="/shopping.css"><script type="module" src="/tools/tools.js"></script></head>
 <body>
 <header><div class="wrap top"><a class="back" id="ledger-back" href="/">← 가계부</a><div class="top-actions"><span id="household"></span><a id="assets-link" href="/assets/" hidden>자산</a></div></div></header>
 <main class="wrap">
@@ -9,6 +9,7 @@
     <a href="#exchange">엑셀 이관</a><a href="#budgets">예산</a><a href="#schedules">반복·할부</a><a href="#presets">자주 쓰는 거래</a><a href="#categories">분류</a><a href="#account">계정·가족</a>
   </nav>
   <div id="notice" role="status" aria-live="polite"></div>
+  <div id="shopping-notifications-slot"></div>
   <section id="exchange" hidden>
     <h2>엑셀 가져오기</h2>
     <div class="import-destination"><strong id="destination"></strong><p id="destination-visibility"></p></div>

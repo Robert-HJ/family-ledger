@@ -5,11 +5,13 @@ import UIKit
 @main
 @MainActor
 struct HouseholdLedgerApp: App {
+    @UIApplicationDelegateAdaptor(ShoppingPushDelegate.self) private var shoppingPush
     @StateObject private var store = LedgerStore()
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .environmentObject(shoppingPush)
                 .environment(\.calendar, LedgerCalendar.calendar)
                 .environment(\.timeZone, LedgerCalendar.calendar.timeZone)
                 .environment(\.locale, Locale(identifier: "ko_KR"))

@@ -312,7 +312,7 @@
     "needs": [
       "ios"
     ],
-    "acceptance": "승인된 서명·설치 경로와 실제 기기에서 업데이트 후 장부 기록과 서버 연결을 확인한다.",
+    "acceptance": "승인된 서명·설치 경로와 실제 기기에서 업데이트 후 장부 기록과 서버 연결을 확인한다. 두 가족 계정으로 장보기 추가 후 앱이 닫힌 수신 기기에서 잠금 화면 알림을 열고 구매 완료까지 확인한다.",
     "reason": "실제 iPhone 및 해당 서명·설치 경로가 필요하다."
   },
   {
@@ -459,7 +459,8 @@
       "personal_shared_product",
       "shared_contribution",
       "opening_balance_reconciliation",
-      "manual_card_statement"
+      "manual_card_statement",
+      "family_shopping"
     ],
     "acceptance": "검증한 운영 주소·iPhone 설치 및 업데이트, 월 대사와 복원 자료를 인계한다. 각각의 실제 구현·검증 상태를 구분한다."
   },
@@ -880,5 +881,14 @@
     "acceptance": "출처와 권리를 기록하고 비공개 웹 체험판에서 같은 소스를 제공한다. 390px와 데스크톱에서 거래 일자·금액, 입력과 탭 접근성을 확인한다.",
     "reason": "디자인·브라우저 인수·원장과의 패키지 일치는 검증됐다. 현 예약은 외부 배포를 제외하므로 소유자 전용 기존 Sites 실주소의 변경만 직접 작업으로 반영한다.",
     "evidence": "IBM Carbon 정식 배포 파일·라이선스, 320/360/390/1280/1440px 검토, 달력 부호·원 단위 접근성, 독립 가족 조작, 2,100거래 성능 측정. 736bc96 의 web·Python·가상 사례를 Sites 패키지와 바이트 대조했다. 라이브 게시 대기."
+  },
+  {
+    "id": "family_shopping",
+    "title": "가족 장보기 목록과 추가 알림",
+    "state": "done",
+    "branch": "design/carbon-family-ledger",
+    "acceptance": "가족 두 명이 이름을 붙인 목록을 함께 관리하고, 추가 알림을 받은 상대가 구매를 표시하면 두 화면에서 빠진다.",
+    "checkpoint": "작업 브랜치 design/carbon-family-ledger, /workspace/ledger-carbon-design. iOS 시뮬레이터 UI 및 서명된 iPhone 잠금 화면 APNs 검증은 ios·ios_install에서 이어간다.",
+    "evidence": "가상 계정 Chromium 실조작(320·390·1366px), Swift 실서버 연동, SQLite v7→v8 및 전체·가구 복원, 푸시 수신자·세션 취소와 로컬 상호 TLS/HTTP2 요청 검증. 거래 2,100건, 활성 품목 27건의 모바일 장보기 첫 표시 중앙값 43ms. 구매 전후 기존 합계 동일."
   }
 ]
