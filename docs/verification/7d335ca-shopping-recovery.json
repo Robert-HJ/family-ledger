@@ -1,0 +1,40 @@
+{
+  "backup_file": "daily-20261202T102303255463Z.sqlite3",
+  "backup_time_utc": "2026-12-02T10:23:03.255463+00:00",
+  "household_isolation_verified": true,
+  "image": "family-ledger:shopping-7d335ca",
+  "membership_preserved": true,
+  "original_household": {
+    "net_expense_krw": 17200,
+    "transaction_count": 2
+  },
+  "original_sessions_preserved": true,
+  "original_shopping": {
+    "active_item_count": 1,
+    "member_unread_count": 0
+  },
+  "restore_time_utc": "2026-12-02T10:23:06.543619+00:00",
+  "restored_after_write": {
+    "net_expense_krw": 16100,
+    "transaction_count": 2
+  },
+  "restored_household": {
+    "net_expense_krw": 13000,
+    "transaction_count": 1
+  },
+  "restored_logins_verified": 3,
+  "restored_other_household": {
+    "net_expense_krw": 2100,
+    "transaction_count": 1
+  },
+  "restored_sessions_invalidated": 3,
+  "restored_shopping": {
+    "active_item_count": 2,
+    "member_unread_count": 1
+  },
+  "shopping_household_isolation_verified": true,
+  "revision": "7d335ca39b8bceacb1c03703336a82fb44b4fa46",
+  "image_id": "sha256:c7ac90196a636d0242626a8dd0803688d06d8628c3e0c126782ba6d14c5c29dd",
+  "command": "python3 tests/https_smoke.py --caddy caddy --image family-ledger:shopping-7d335ca",
+  "rehearsal_git_blob": "2408795b2fdd9761d9bb6df02bab15c9ba716897"
+}

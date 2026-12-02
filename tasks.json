@@ -912,5 +912,24 @@
         "reasoning": "medium"
       }
     ]
+  },
+  {
+    "id": "shopping_https_recovery",
+    "title": "현재 배포 이미지에서 가족 장보기 백업·복원 점검",
+    "state": "done",
+    "needs": [
+      "family_shopping"
+    ],
+    "branch": "design/carbon-family-ledger",
+    "acceptance": "로컬 HTTPS와 가상 계정으로 백업 후 구매·읽음 변경, 별도 볼륨 복원, 원본 재기동과 다른 가구 격리를 확인한다.",
+    "checkpoint": "design/carbon-family-ledger, /workspace/ledger-carbon-design. 배포 이미지의 소스 7d335ca. 실제 운영 환경 점검은 web_deploy에서 재개한다.",
+    "assignments": [
+      {
+        "role": "패키지 복원 검사 구현·검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "evidence": "Docker/Caddy 로컬 HTTPS에서 원본 재기동과 일일 백업 복원을 대조했다. 원본 품목 1개·미확인 0개, 복원 품목 2개·미확인 1개. 타 가구 격리 및 복원 뒤 세 계정 재로그인 확인. 장보기 14개·백업 20개 테스트 통과. docs/verification/7d335ca-shopping-recovery.json"
   }
 ]

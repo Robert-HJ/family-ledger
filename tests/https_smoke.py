@@ -25,6 +25,8 @@ RESTORE_DB = f"{DATA_DIR}/recovery.sqlite3"
 BACKUP_DIR = "/backups"
 ENTRIES = f"/api/entries?month={MONTH}"
 SUMMARY = f"/api/summary?month={MONTH}"
+ITEMS = "/api/shopping/items"
+NOTICES = "/api/shopping/notifications"
 
 
 def docker(*args):
@@ -170,6 +172,37 @@ def assert_ledger(client, entry_ids, net_expense):
     return {key: summary[key] for key in ("transaction_count", "net_expense_krw")}
 
 
+def add_shopping_item(owner, client_id, name):
+    list_name = "주간 장보기"
+    response = owner.post(ITEMS, json={"client_id": client_id, "name": name, "list_name": list_name})
+    assert response.status_code == 201, response.text
+    item = response.json()
+    assert item == {"id": item["id"], "name": name, "list_name": list_name}, item
+    return item
+
+
+def assert_shopping(owner, member, other, active_items, member_notices):
+    assert other.get(ITEMS).raise_for_status().json() == {"items": []}
+    assert other.get(NOTICES).raise_for_status().json() == {"notifications": []}
+    item_id = active_items[0]["id"]
+    denied = other.post(f"{ITEMS}/{item_id}/purchase", json={})
+    assert denied.status_code == 404, denied.text
+    if member_notices:
+        other.post(f"{NOTICES}/read", json={
+            "item_ids": [notice["item_id"] for notice in member_notices],
+        }).raise_for_status()
+
+    expected_items = sorted(active_items, key=lambda item: item["id"])
+    for client in (owner, member):
+        items = client.get(ITEMS).raise_for_status().json()["items"]
+        assert sorted(items, key=lambda item: item["id"]) == expected_items, items
+    author_notices = owner.get(NOTICES).raise_for_status().json()["notifications"]
+    assert author_notices == [], author_notices
+    notices = member.get(NOTICES).raise_for_status().json()["notifications"]
+    assert notices == member_notices, notices
+    return {"active_item_count": len(items), "member_unread_count": len(notices)}
+
+
 def rehearse_backup(image, backend_port, origin, http_origin, forwarded_ips, tls):
     with ExitStack() as stack:
         live_volume, backups, recovery_volume = [
@@ -187,6 +220,13 @@ def rehearse_backup(image, backend_port, origin, http_origin, forwarded_ips, tls
             profiles = [session.get("/api/me").raise_for_status().json() for session in (owner, member, other)]
             members = owner.get("/api/members").raise_for_status().json()
             other_id = other.post("/api/entries", json=expense("other-household", 2100)).raise_for_status().json()["id"]
+            read_item = add_shopping_item(owner, "rehearsal-milk", "우유")
+            unread_item = add_shopping_item(owner, "rehearsal-apples", "사과")
+            unread_notice = {
+                "item_id": unread_item["id"], "name": "사과", "list_name": "주간 장보기", "author_name": "owner",
+            }
+            member.post(f"{NOTICES}/read", json={"item_ids": [read_item["id"]]}).raise_for_status()
+            assert_shopping(owner, member, other, [read_item, unread_item], [unread_notice])
             output = docker("exec", live, "sh", "-c", 'exec python tools/backup.py daily "$LEDGER_DB" /backups')
             snapshot = PurePosixPath(output.partition(": ")[2])
             assert snapshot.parent == PurePosixPath(BACKUP_DIR) and snapshot.match("daily-*.sqlite3"), output
@@ -194,6 +234,8 @@ def rehearse_backup(image, backend_port, origin, http_origin, forwarded_ips, tls
             permissions = docker("exec", live, "stat", "-c", "%u:%g:%a", BACKUP_DIR)
             assert permissions == "65532:65532:700", permissions
             later_id = owner.post("/api/entries", json=expense("after-backup", 4200)).raise_for_status().json()["id"]
+            member.post(f"{ITEMS}/{read_item['id']}/purchase", json={}).raise_for_status()
+            member.post(f"{NOTICES}/read", json={"item_ids": [unread_item["id"]]}).raise_for_status()
 
         docker(
             "run", "--rm",
@@ -214,6 +256,7 @@ def rehearse_backup(image, backend_port, origin, http_origin, forwarded_ips, tls
                 login_as(session, label)
                 assert session.get("/api/me").raise_for_status().json() == profile
             assert restored_owner.get("/api/members").raise_for_status().json() == members
+            restored_shopping = assert_shopping(*recovered_sessions, [read_item, unread_item], [unread_notice])
             recovered = assert_ledger(restored_owner, {entry_id}, 13000)
             assert_ledger(restored_member, {entry_id}, 13000)
             other_recovered = assert_ledger(restored_other, {other_id}, 2100)
@@ -230,6 +273,7 @@ def rehearse_backup(image, backend_port, origin, http_origin, forwarded_ips, tls
             original = assert_ledger(owner, {entry_id, later_id}, 17200)
             assert_ledger(member, {entry_id, later_id}, 17200)
             assert_ledger(other, {other_id}, 2100)
+            original_shopping = assert_shopping(owner, member, other, [unread_item], [])
         return {
             "image": image, "backup_file": snapshot.name, "backup_time_utc": backup_time.isoformat(),
             "restore_time_utc": restore_time.isoformat(), "restored_household": recovered,
@@ -237,6 +281,8 @@ def rehearse_backup(image, backend_port, origin, http_origin, forwarded_ips, tls
             "original_household": original, "original_sessions_preserved": True,
             "restored_sessions_invalidated": len(profiles), "restored_logins_verified": len(profiles),
             "membership_preserved": True, "household_isolation_verified": True,
+            "restored_shopping": restored_shopping, "original_shopping": original_shopping,
+            "shopping_household_isolation_verified": True,
         }
 
 
