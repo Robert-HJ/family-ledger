@@ -24,6 +24,9 @@ const compactCalendarAmount = new Intl.NumberFormat("ko-KR", {
   notation: "compact", maximumSignificantDigits: 3, signDisplay: "exceptZero"
 });
 const won = (n) => formatter.format(n) + "원";
+function showMetric(id, value) {
+  $(id).replaceChildren(formatter.format(value), el("span", "원", "metric-unit"));
+}
 function today() {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const get = k => parts.find(p => p.type === k).value;
@@ -127,6 +130,7 @@ function resetSession() {
     $(id).replaceChildren();
   }
   for (const id of ["house-title", "out-total", "in-total", "transfer-total"]) text(id, "");
+  clearSpendingChart();
   clearAssetOverview();
   clearMonthClose();
   monthCloseSelection = null;
@@ -509,6 +513,7 @@ async function loadMonth({quiet = false, keepViews = false, focusClose = false} 
     setPeriodLabel(); message("workspace-error", "");
     if (!keepViews) {
       state.entries = []; renderViews(true);
+      clearSpendingChart();
       for (const key of ["out-total","in-total","transfer-total"]) text(key, "—");
     }
     clearMonthClose("불러오는 중…");
@@ -521,13 +526,14 @@ async function loadMonth({quiet = false, keepViews = false, focusClose = false} 
     if (request.id !== state.fetchId || request.month !== state.month || (quiet && state.section !== "ledger")) return;
     entries.sort((a,b) => b.transaction_date.localeCompare(a.transaction_date));
     const totals = entries.reduce(addToTotals, emptyTotals());
-    text("out-total", won(totals.expense));
-    text("in-total", won(totals.income));
-    text("transfer-total", won(totals.transfers));
-    if (quiet && $("workspace-error").hidden && JSON.stringify(entries) === JSON.stringify(state.entries)) return;
+    showMetric("out-total", totals.expense);
+    showMetric("in-total", totals.income);
+    showMetric("transfer-total", totals.transfers);
+    if (quiet && !$("spending-figure").hidden && $("workspace-error").hidden && JSON.stringify(entries) === JSON.stringify(state.entries)) return;
     const clearedCategory = state.filterCategory && !entries.some(item => belongsToCategory(item, state.filterCategory));
     if (clearedCategory) clearFocus();
     state.entries = entries;
+    renderSpendingChart(request.month, entries);
     message("workspace-error", "");
     const focused = document.activeElement;
     renderViews(false);
@@ -537,6 +543,7 @@ async function loadMonth({quiet = false, keepViews = false, focusClose = false} 
     refreshSharedEntry(request.month, entries);
   } catch(err) {
     if (!quiet && request.id === state.fetchId && state.me) {
+      clearSpendingChart();
       renderViews(true); text("entry-list","거래를 불러오지 못했습니다."); message("workspace-error", err.message);
     }
   } finally {
@@ -624,19 +631,10 @@ function dateTitle(iso) {
 function entryTitle(item) {
   return item.memo || item.merchant || (transfer(item.kind) ? kindNames[item.kind] : item.category) || kindNames[item.kind];
 }
-const categoryIcons = new Map([
-  ["식비", "food"], ["외식", "food"], ["카페", "food"],
-  ["주거·공과금", "home"], ["주거", "home"], ["통신", "home"],
-  ["생활용품", "goods"], ["쇼핑", "goods"],
-]);
 function entryRow(item, inMonthClose = false) {
   const editable = item.author_id === state.me?.id;
   const canOpen = editable || item.kind === "expense" || item.original_entry_id || inMonthClose;
   const row = el(canOpen ? "button" : "div", undefined, `entry-row ${item.kind}${editable ? " edit" : ""}`);
-  if (item.kind === "expense" && !inMonthClose) {
-    const icon = categoryIcons.get(item.report_group) || categoryIcons.get(item.category);
-    if (icon) row.dataset.icon = icon;
-  }
   const kind = el("span", kindNames[item.kind], "entry-kind");
   const details = el("span",undefined,"entry-details");
   const route = transfer(item.kind) ? [item.account, item.counter_account].filter(Boolean).join(" → ") : item.account;
@@ -927,16 +925,61 @@ function calendarAmount(amount, kind) {
     el("span", compactCalendarAmount.format(amount), "calendar-amount-compact"));
   return label;
 }
-function renderCalendar() {
-  const root = $("calendar-grid"); root.replaceChildren();
-  const start = monthDate(state.month, 0, 1).getUTCDay(), days = monthDate(state.month, 1, 0).getUTCDate();
+function totalsByDate(entries) {
   const counts = new Map();
-  const currentDate = today();
-  for (const item of state.entries) {
+  for (const item of entries) {
     const values = counts.get(item.transaction_date) || {count: 0, ...emptyTotals()};
     values.count++;
     counts.set(item.transaction_date, addToTotals(values, item));
   }
+  return counts;
+}
+
+function clearSpendingChart() {
+  shown("spending-figure", false);
+  $("spending-bars").replaceChildren();
+  $("spending-bars").removeAttribute("aria-label");
+  text("chart-peak", "");
+  text("chart-last-day", "");
+}
+
+function renderSpendingChart(month, entries) {
+  const days = monthDate(month, 1, 0).getUTCDate();
+  const totals = totalsByDate(entries);
+  const values = Array.from({length: days}, (_, i) =>
+    totals.get(month + "-" + String(i + 1).padStart(2, "0"))?.expense ?? 0n);
+  const high = values.reduce((max, value) => value > max ? value : max, 0n);
+  const low = values.reduce((min, value) => value < min ? value : min, 0n);
+  const span = high - low;
+  const percent = magnitude => span ? Number(magnitude * 10000n / span) / 100 : 0;
+  const bars = $("spending-bars");
+  bars.style.setProperty("--zero-level", percent(-low) + "%");
+  bars.replaceChildren(...values.map((value, i) => {
+    const bar = document.createElement("i");
+    bar.dataset.sign = value < 0n ? "negative" : value > 0n ? "positive" : "zero";
+    bar.style.setProperty("--bar-height", percent(value < 0n ? -value : value) + "%");
+    bar.title = `${i + 1}일 순지출 ${won(value)}`;
+    return bar;
+  }));
+  const note = high > 0n ? `최대 지출일 · ${values.indexOf(high) + 1}일 ${won(high)}`
+    : low < 0n ? `최대 순환불일 · ${values.indexOf(low) + 1}일 ${won(-low)}`
+    : "이 달의 날짜별 순지출은 모두 0원입니다.";
+  bars.setAttribute("aria-label", month + " 날짜별 순지출. " + note);
+  text("chart-last-day", days + "일");
+  text("chart-peak", note);
+  shown("spending-figure", true);
+}
+
+$("chart-calendar").addEventListener("click", () => {
+  setView("calendar");
+  document.querySelector('[data-view="calendar"]').focus();
+});
+
+function renderCalendar() {
+  const root = $("calendar-grid"); root.replaceChildren();
+  const start = monthDate(state.month, 0, 1).getUTCDay(), days = monthDate(state.month, 1, 0).getUTCDate();
+  const counts = totalsByDate(state.entries);
+  const currentDate = today();
   for (const day of ["일","월","화","수","목","금","토"]) root.append(el("div",day,"weekday"));
   for (let i=0; i<start; i++) root.append(el("div","","blank-day"));
   for (let n=1; n<=days; n++) {

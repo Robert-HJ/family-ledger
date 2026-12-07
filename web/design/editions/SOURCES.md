@@ -1,26 +1,30 @@
 # Appearance sources
 
-## Bootswatch
+## Clear (클리어)
 
-Mint and Journal adapt Bootswatch Minty and Journal 5.3.8 by Thomas Park, released under the MIT license. The pinned source is commit `bcf464aa10ff5914c2d61608022e9c017328c313`. Each theme’s `_variables.scss` and `_bootswatch.scss` are preserved in `upstream/`. See [Bootswatch 5.3.8](https://github.com/thomaspark/bootswatch/tree/bcf464aa10ff5914c2d61608022e9c017328c313/dist), [Minty source](https://github.com/thomaspark/bootswatch/tree/bcf464aa10ff5914c2d61608022e9c017328c313/dist/minty), [Journal source](https://github.com/thomaspark/bootswatch/tree/bcf464aa10ff5914c2d61608022e9c017328c313/dist/journal), and the [vendored license](LICENSE-BOOTSWATCH).
+Clear adapts shadcn/ui’s **Dashboard 01** under the MIT license. The pinned source is `e4734c7c1a09272e5fad0713cee2b35979eedad4`. [Official dashboard preview](https://ui.shadcn.com/blocks/dashboard) · [Official registry item](https://ui.shadcn.com/r/styles/new-york-v4/dashboard-01.json) · [Vendored MIT license](LICENSE-SHADCN)
 
-| Edition | Upstream variables and component styles | Ledger adaptation |
+- The desktop navigation rail and workspace header adapt the `AppSidebar variant="inset"`, `SidebarInset`, and `SiteHeader` composition. [Dashboard layout](https://github.com/shadcn-ui/ui/blob/e4734c7c1a09272e5fad0713cee2b35979eedad4/apps/v4/registry/new-york-v4/blocks/dashboard-01/page.tsx#L13-L38)
+- The month’s summary uses the `CardDescription` and `CardTitle` hierarchy, with a small, muted caption above the larger, tabular amount. [Summary card source](https://github.com/shadcn-ui/ui/blob/e4734c7c1a09272e5fad0713cee2b35979eedad4/apps/v4/registry/new-york-v4/blocks/dashboard-01/components/section-cards.tsx#L13-L28)
+- Transaction rows adapt the dashboard table’s compact cells and right-aligned numeric columns. [Numeric cells](https://github.com/shadcn-ui/ui/blob/e4734c7c1a09272e5fad0713cee2b35979eedad4/apps/v4/registry/new-york-v4/blocks/dashboard-01/components/data-table.tsx#L221-L267)
+
+## Folio (폴리오)
+
+Folio adapts the free **Tabler** dashboard under the MIT license. The pinned source is Tabler Core 1.8.1, commit `e3df4e1aaa73a5a6225308802504e10a144fb2d0`. [Official dashboard preview](https://preview.tabler.io/) · [Vendored MIT license](LICENSE-TABLER)
+
+- Tabler’s `.subheader` and `.table-vcenter` treatments inform the quiet captions and vertically aligned register. Folio adds a print-style masthead, date columns, and Instrument Serif display amounts. [Subheader source](https://github.com/tabler/tabler/blob/e3df4e1aaa73a5a6225308802504e10a144fb2d0/core/scss/ui/_type.scss#L206-L209) · [Table alignment source](https://github.com/tabler/tabler/blob/e3df4e1aaa73a5a6225308802504e10a144fb2d0/core/scss/ui/_tables.scss#L55-L59)
+
+Both appearances implement these patterns in the ledger’s own HTML and CSS. The daily net-spending chart uses ledger data.
+
+## Fonts
+
+Both files are unmodified Latin WOFF2 subsets served locally. They cover Latin letters and digits. The app uses its system font stack for Hangul and characters outside the included subsets.
+
+| Local file | Use | Upstream files and license |
 | --- | --- | --- |
-| Mint | The `#78c2ad` primary, `#cce8e0` pale pagination color, `.4rem` and `.6rem` radii, and Montserrat headings and buttons. | Pale green stationery surfaces, dark jade controls with white labels, mint selections, and rounded fields. |
-| Journal | The `#eb6864` primary, `700` News Cycle typography for headings, navigation, and buttons, and compact default controls. | Cream paper and peach surfaces, berry controls with white labels, coral accents, and tighter corners. |
-
-`themes.css` supplies these palettes to the ledger interface and uses locally available fonts. The original upstream hue is available separately from the darker colors used for foreground text and filled controls.
-
-## Microsoft Fluent Emoji
-
-The illustrations are the 3D variants of Fluent Emoji by Microsoft Corporation, released under the MIT license. The pinned source is commit `1ffb34c752ecf5d402f04cfb4b392c77f57c54bc`. The included WebP files preserve the original 256 × 256 dimensions and alpha channel. See the [Fluent Emoji repository](https://github.com/microsoft/fluentui-emoji/tree/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc) and [vendored license](LICENSE-FLUENT-EMOJI).
-
-| Local file | Use | Upstream artwork |
-| --- | --- | --- |
-| `art/seedling.webp` | Mint illustration | [Seedling 3D PNG](https://github.com/microsoft/fluentui-emoji/blob/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Seedling/3D/seedling_3d.png) |
-| `art/peach.webp` | Journal illustration | [Peach 3D PNG](https://github.com/microsoft/fluentui-emoji/blob/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Peach/3D/peach_3d.png) |
-| `art/basket.webp` | Shopping illustration | [Basket 3D PNG](https://github.com/microsoft/fluentui-emoji/blob/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/Basket/3D/basket_3d.png) |
+| `fonts/geist-latin.woff2` | Clear’s interface, including tabular amounts. Variable weight. | [Official Google Fonts subset](https://fonts.gstatic.com/s/geist/v5/gyByhwUxId8gMEwcGFU.woff2) · [Font source and attribution](https://github.com/google/fonts/tree/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/geist) · [SIL OFL 1.1](LICENSE-GEIST) |
+| `fonts/instrument-serif-latin.woff2` | Folio’s display amounts. Regular 400. | [Official Google Fonts subset](https://fonts.gstatic.com/s/instrumentserif/v5/jizBRFtNs2ka5fXjeivQ4LroWlx-6zUTjg.woff2) · [Font source and attribution](https://github.com/google/fonts/tree/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/instrumentserif) · [SIL OFL 1.1](LICENSE-INSTRUMENT-SERIF) |
 
 ## Bootstrap Icons
 
-The twelve pictograms in `icons.svg` come from Bootstrap Icons 1.13.1 by the Bootstrap Authors, released under the MIT license. Each group keeps the upstream icon name and paths. The groups share a local sprite so navigation and transaction icons load in one request. See the [pinned upstream files](https://github.com/twbs/icons/tree/ce0e49dd063243118a115f17ad1fe1fe7576d552/icons) and [vendored license](LICENSE-BOOTSTRAP-ICONS).
+The locally served `icons.svg` sprite combines pictograms from Bootstrap Icons 1.13.1 by the Bootstrap Authors under the MIT license. The pinned source is `ce0e49dd063243118a115f17ad1fe1fe7576d552`. [Upstream files](https://github.com/twbs/icons/tree/ce0e49dd063243118a115f17ad1fe1fe7576d552/icons) · [Vendored MIT license](LICENSE-BOOTSTRAP-ICONS)

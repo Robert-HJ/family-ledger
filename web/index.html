@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f5f8f4">
+  <meta name="theme-color" content="#ffffff">
   <title>가족 가계부</title>
   <script src="/design/editions/appearance.js"></script>
   <link rel="stylesheet" href="/design/system.css">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/shopping.css">
-    <link rel="stylesheet" href="/design/editions/themes.css">
+  <link rel="stylesheet" href="/design/editions/themes.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body class="ledger-page">
@@ -81,13 +81,25 @@
           </div>
           <button id="new-entry" class="primary" type="button">거래 입력 <span class="icon icon-add" aria-hidden="true"></span></button>
         </div>
-        <dl class="summary" aria-label="선택한 달 요약">
-          <div class="metric expense"><dt>월 순지출</dt><dd id="out-total">—</dd></div>
-          <div class="metric income"><dt>수입</dt><dd id="in-total">—</dd></div>
-          <div class="metric"><dt>이체·카드 납부</dt><dd id="transfer-total">—</dd></div>
-        </dl>
+        <div class="month-report">
+          <dl class="summary" aria-label="선택한 달 요약">
+            <div class="metric expense"><dt>월 순지출</dt><dd id="out-total">—</dd></div>
+            <div class="metric income"><dt>수입</dt><dd id="in-total">—</dd></div>
+            <div class="metric"><dt>이체·카드 납부</dt><dd id="transfer-total">—</dd></div>
+          </dl>
+          <figure class="spending-figure" id="spending-figure" hidden>
+            <figcaption>
+              <span>날짜별 순지출</span>
+              <button type="button" id="chart-calendar">달력에서 보기 <span aria-hidden="true">↗</span></button>
+            </figcaption>
+            <div class="spending-bars" id="spending-bars" role="img"></div>
+            <div class="spending-axis" aria-hidden="true"><span>1일</span><span>15일</span><span id="chart-last-day"></span></div>
+            <p id="chart-peak" class="chart-peak"></p>
+          </figure>
+        </div>
         <div class="ledger-layout">
           <div class="ledger-sheet">
+            <h2 class="sheet-title">거래 내역</h2>
             <div class="view-bar">
               <div class="view-switch" role="group" aria-label="장부 보기">
                 <button data-view="list" aria-pressed="true">일별</button>
@@ -164,11 +176,8 @@
         </div>
       </section>
       <section id="shopping-section" aria-labelledby="shopping-title" hidden>
+        <h2 id="shopping-title">장보기</h2>
         <div class="shopping-card">
-          <div class="shopping-heading">
-            <h2 id="shopping-title">장보기</h2>
-            <img class="shopping-illustration" src="/design/editions/art/basket.webp" alt="" width="112" height="112" decoding="async" loading="lazy">
-          </div>
           <form id="shopping-form" autocomplete="off">
             <fieldset id="shopping-fields">
               <div class="field"><label for="shopping-name">구매할 품목</label><input id="shopping-name" maxlength="100" required></div>

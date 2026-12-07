@@ -1,13 +1,19 @@
 (() => {
   const preferenceKey = "family-ledger.appearance";
-  const defaultTheme = "mint";
-  const themeNames = {mint: "민트 포켓", journal: "살구 노트"};
-  const validTheme = value => Object.hasOwn(themeNames, value) ? value : null;
+  const defaultTheme = "clear";
+  const themeNames = {clear: "클리어", folio: "폴리오"};
+  const legacyThemes = {mint: "clear", journal: "folio"};
+
+  function resolveTheme(value) {
+    if (typeof value !== "string") return null;
+    if (Object.hasOwn(themeNames, value)) return value;
+    return Object.hasOwn(legacyThemes, value) ? legacyThemes[value] : null;
+  }
 
   function cookieTheme() {
     try {
       const value = document.cookie.split("; ").find(pair => pair.startsWith(preferenceKey + "="));
-      return validTheme(value?.slice(preferenceKey.length + 1));
+      return resolveTheme(value?.slice(preferenceKey.length + 1));
     } catch {
       return null;
     }
@@ -15,13 +21,13 @@
 
   function savedTheme() {
     try {
-      const theme = validTheme(localStorage.getItem(preferenceKey));
+      const theme = resolveTheme(localStorage.getItem(preferenceKey));
       if (theme) return theme;
     } catch {
       // Embedded previews may be denied access to local storage.
     }
     try {
-      return cookieTheme() || validTheme(sessionStorage.getItem(preferenceKey));
+      return cookieTheme() || resolveTheme(sessionStorage.getItem(preferenceKey));
     } catch {
       return null;
     }
@@ -51,8 +57,8 @@
 
   const root = document.documentElement;
   const meta = document.querySelector('meta[name="theme-color"]');
-  const browserColors = {mint: "#eef5ee", journal: "#fcf0ea"};
-  let urlTheme = validTheme(new URLSearchParams(location.search).get("theme"));
+  const browserColors = {clear: "#ffffff", folio: "#f6f0e3"};
+  let urlTheme = resolveTheme(new URLSearchParams(location.search).get("theme"));
   let picker;
 
   function applyTheme(theme) {
@@ -69,7 +75,7 @@
   try {
     channel = new BroadcastChannel(preferenceKey);
     channel.onmessage = ({data}) => {
-      const theme = validTheme(data);
+      const theme = resolveTheme(data);
       if (!theme || urlTheme) return;
       if (savedTheme() !== theme) saveTheme(theme);
       applyTheme(theme);
@@ -118,7 +124,7 @@
     if (!href || href.startsWith("#") || link.hasAttribute("download")) return;
     const url = new URL(link.href);
     if (url.origin !== location.origin || !/^\/(?:assets\/?|tools\/?)?$/.test(url.pathname)) return;
-    if (validTheme(url.searchParams.get("theme"))) return;
+    if (resolveTheme(url.searchParams.get("theme"))) return;
     setUrlTheme(url, urlTheme);
     link.href = url;
     setTimeout(() => {
@@ -127,6 +133,45 @@
   }
   document.addEventListener("click", carryTheme, true);
   document.addEventListener("auxclick", carryTheme, true);
+
+  const previews = {
+    clear: `
+      <span class="appearance-preview preview-clear" aria-hidden="true">
+        <span class="preview-clear-rail">
+          <span class="preview-clear-brand"><span></span>가족 가계부</span>
+          <span class="preview-clear-links"><span></span><span></span><span></span><span></span></span>
+        </span>
+        <span class="preview-clear-workspace">
+          <strong class="preview-clear-title">우리 집 생활비</strong>
+          <span class="preview-clear-heading"><b>2026년 12월</b><span>거래 입력 +</span></span>
+          <span class="preview-clear-metrics">
+            <span><span>월 순지출</span><strong>158,300원</strong></span>
+            <span class="preview-chart"></span>
+          </span>
+          <span class="preview-clear-rows"><span></span><span></span><span></span></span>
+        </span>
+        <span class="preview-clear-dock"></span>
+      </span>`,
+    folio: `
+      <span class="appearance-preview preview-folio" aria-hidden="true">
+        <span class="preview-folio-mast">
+          <strong>가족 가계부</strong>
+          <span>장부 · 장보기 · 가족</span>
+        </span>
+        <span class="preview-folio-columns">
+          <strong class="preview-folio-title">우리 집 생활비</strong>
+          <span class="preview-folio-report">
+            <span><span>월 순지출</span><strong>158,300원</strong></span>
+            <span class="preview-chart"></span>
+          </span>
+          <span class="preview-folio-entries">
+            <strong>거래 내역</strong>
+            <span class="preview-folio-date">12월 7일</span>
+            <span class="preview-folio-rows"><span></span><span></span></span>
+          </span>
+        </span>
+      </span>`
+  };
 
   document.addEventListener("DOMContentLoaded", () => {
     const trigger = document.querySelector(".appearance-trigger");
@@ -142,7 +187,7 @@
       <div class="appearance-options">
         ${Object.entries(themeNames).map(([theme, name]) => `
           <button type="button" class="appearance-choice" data-appearance-choice="${theme}">
-            <span class="appearance-preview" aria-hidden="true"><span></span></span>
+            ${previews[theme]}
             <span class="appearance-name">${name}<span class="appearance-check" aria-hidden="true"></span></span>
           </button>
         `).join("")}
