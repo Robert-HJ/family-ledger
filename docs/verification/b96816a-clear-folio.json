@@ -1,0 +1,249 @@
+{
+  "date_kst": "2026-12-07",
+  "source": "b96816ada3e57688e3091cc55f0fea3137b36234",
+  "baseline": "fb7b75190ad2ad4fc081dd950e1909195b889b9e",
+  "local_preview_commit": "fa7233c1cb0fc84ef9f1632f254bf561255b2d56",
+  "coverage": "Linux Chromium at 320, 390, 768 and 1440px. Real local API and browser-local preview tested separately. Production hosting, Safari, native iPhone installation and external push delivery were outside this UI pass.",
+  "comparison": {
+    "dataset": "Same synthetic shared family, unchanged browser-local sample in both themes",
+    "month": "2026-12",
+    "net_expense_won": 158300,
+    "daily_peak_won": 89000,
+    "peak_day": 7,
+    "screenshots": [
+      "docs/previews/clear-folio-mobile.png",
+      "docs/previews/clear-desktop.png",
+      "docs/previews/folio-desktop.png"
+    ]
+  },
+  "usability": [
+    "Saved expenses on selected dates, reopened them and searched grouped amounts. Checked that a private entry stayed out of the shared scope.",
+    "Added and purchased a shopping item, checked feedback and reloaded.",
+    "Switched by keyboard and touch, checked focus, persistence, navigation, and legacy mint and journal links and saved preferences.",
+    "Daily chart reconciled expense and refund on the same day, zero and negative days, income exclusion, a cross-month refund-only month, scope changes and filtered lists. Calendar shortcut moved keyboard focus.",
+    "Checked asset reconciliation, budget saving, favorites, transaction form focus, family and shopping in both designs."
+  ],
+  "fixes_verified": [
+    "Folio chart contrast and neutral paper surface.",
+    "Picker thumbnails match the two layouts and do not overlap.",
+    "At 320×650 the first transaction ends at y=563.5 before navigation begins at y=598.",
+    "One self-hosted Latin font requested per theme."
+  ],
+  "tests": {
+    "unittest_discover": "188 passed",
+    "preview_files": "matched Git source after allowed preview adapters",
+    "browser_smoke_passed": [
+      "asset_reconciliation_smoke.py",
+      "card_statement_smoke.py",
+      "category_hierarchy_smoke.py",
+      "contribution_smoke.py",
+      "debit_card_smoke.py",
+      "entry_details_smoke.py",
+      "excel_balance_preview_smoke.py",
+      "excel_category_history_smoke.py",
+      "excel_formats_smoke.py",
+      "excel_transfer_time_smoke.py",
+      "household_month_journey_smoke.py",
+      "import_history_smoke.py",
+      "import_retry_smoke.py",
+      "max_workbook_smoke.py",
+      "membership_smoke.py",
+      "month_close_smoke.py",
+      "monthly_snapshot_smoke.py",
+      "preset_reuse_smoke.py",
+      "scheduled_posting_smoke.py",
+      "scope_smoke.py",
+      "session_switch_smoke.py",
+      "shopping_smoke.py",
+      "signup_recovery_smoke.py",
+      "three_member_ledger_smoke.py",
+      "tools_session_smoke.py",
+      "transaction_revision_smoke.py",
+      "web_smoke.py"
+    ],
+    "three_member_smoke": "Passed with local Swift 6.2.1 via SWIFTC. The first run could not find swiftc on PATH.",
+    "swift_package": "49 passed including 12 with the local server",
+    "previous_release_upgrade_and_restore": "passed"
+  },
+  "benchmark_method": "Alternating baseline and revised Chromium pages, 390×844 viewport on a local Linux machine. 2,100 synthetic entries. Distributed case shows 68 entries in the selected month. Concentrated case shows all 2,100. Milliseconds describe this test host. Local API measurements omit network transit to a remote server. Final picker spacing changes did not change daily layout.",
+  "performance": {
+    "clear": {
+      "before": {
+        "cold_visible_frame_ms": {
+          "n": 7,
+          "median": 343.4,
+          "p95": 593.4
+        },
+        "warm_visible_frame_ms": {
+          "n": 10,
+          "median": 86.7,
+          "p95": 141.5
+        },
+        "cold_font_settled_frame_ms": {
+          "n": 7,
+          "median": 346.6,
+          "p95": 594.7
+        },
+        "daily_to_calendar_ms": {
+          "n": 10,
+          "median": 29.05,
+          "p95": 30.3
+        },
+        "new_transaction_form_ms": {
+          "n": 10,
+          "median": 30.55,
+          "p95": 34.2
+        },
+        "entries_api": {
+          "response_bytes": 40756,
+          "localhost_keepalive_ms": {
+            "n": 16,
+            "median": 28.56,
+            "p95": 49.57
+          }
+        },
+        "median_static_font_bytes": 0,
+        "median_static_encoded_bytes": 176299,
+        "median_static_requests": 15
+      },
+      "after": {
+        "cold_visible_frame_ms": {
+          "n": 7,
+          "median": 344.7,
+          "p95": 474.1
+        },
+        "warm_visible_frame_ms": {
+          "n": 10,
+          "median": 92.95,
+          "p95": 211.8
+        },
+        "cold_font_settled_frame_ms": {
+          "n": 7,
+          "median": 350.7,
+          "p95": 495.1
+        },
+        "daily_to_calendar_ms": {
+          "n": 10,
+          "median": 29.6,
+          "p95": 30.1
+        },
+        "new_transaction_form_ms": {
+          "n": 10,
+          "median": 30.25,
+          "p95": 31.7
+        },
+        "entries_api": {
+          "response_bytes": 40756,
+          "localhost_keepalive_ms": {
+            "n": 16,
+            "median": 28.31,
+            "p95": 49.99
+          }
+        },
+        "median_static_font_bytes": 29400,
+        "median_static_encoded_bytes": 222905,
+        "median_static_requests": 17
+      }
+    },
+    "folio": {
+      "before": {
+        "cold_visible_frame_ms": {
+          "n": 7,
+          "median": 395.4,
+          "p95": 569.7
+        },
+        "warm_visible_frame_ms": {
+          "n": 9,
+          "median": 92.9,
+          "p95": 212.7
+        },
+        "cold_font_settled_frame_ms": {
+          "n": 7,
+          "median": 402.7,
+          "p95": 609.4
+        },
+        "median_static_font_bytes": 0,
+        "median_static_encoded_bytes": 178075,
+        "median_static_requests": 17
+      },
+      "after": {
+        "cold_visible_frame_ms": {
+          "n": 7,
+          "median": 327.3,
+          "p95": 593.6
+        },
+        "warm_visible_frame_ms": {
+          "n": 9,
+          "median": 81,
+          "p95": 112.5
+        },
+        "cold_font_settled_frame_ms": {
+          "n": 7,
+          "median": 335.8,
+          "p95": 604.6
+        },
+        "median_static_font_bytes": 21032,
+        "median_static_encoded_bytes": 219469,
+        "median_static_requests": 17
+      }
+    },
+    "clear_concentrated": {
+      "before": {
+        "cold_visible_frame_ms": {
+          "n": 5,
+          "median": 746.2,
+          "p95": 941.7
+        },
+        "warm_visible_frame_ms": {
+          "n": 5,
+          "median": 585.4,
+          "p95": 668.3
+        },
+        "cold_font_settled_frame_ms": {
+          "n": 5,
+          "median": 755.2,
+          "p95": 943.3
+        },
+        "entries_api": {
+          "response_bytes": 1260886,
+          "localhost_keepalive_ms": {
+            "n": 12,
+            "median": 74.47,
+            "p95": 143.43
+          }
+        },
+        "median_static_font_bytes": 0,
+        "median_static_encoded_bytes": 176695,
+        "median_static_requests": 17
+      },
+      "after": {
+        "cold_visible_frame_ms": {
+          "n": 5,
+          "median": 948.2,
+          "p95": 1200.5
+        },
+        "warm_visible_frame_ms": {
+          "n": 5,
+          "median": 503.3,
+          "p95": 601.5
+        },
+        "cold_font_settled_frame_ms": {
+          "n": 5,
+          "median": 969.8,
+          "p95": 1210.9
+        },
+        "entries_api": {
+          "response_bytes": 1260886,
+          "localhost_keepalive_ms": {
+            "n": 12,
+            "median": 77.05,
+            "p95": 144.4
+          }
+        },
+        "median_static_font_bytes": 29400,
+        "median_static_encoded_bytes": 223447,
+        "median_static_requests": 17
+      }
+    }
+  }
+}

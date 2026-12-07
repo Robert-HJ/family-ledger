@@ -2,7 +2,16 @@
 
 2026년 12월 7일 한국시간. 웹과 iPhone은 같은 가계부 서버를 사용하도록 구현했다. 운영 서버 배포, Apple SDK 화면 검사와 iPhone 설치·업데이트가 남아 있다. 12월 3일 마감 이후 웹 디자인 변경은 12월 7일 요청분이다.
 
-## 12월 7일 · 두 가지 웹 테마
+## 12월 7일 · 클리어와 폴리오 실제 화면 비교
+
+클리어는 데스크톱 왼쪽 탐색과 코발트색 월 요약, 폴리오는 종이색 바탕과 명조 제목, 날짜별 거래 열을 쓴다. 휴대폰에서는 두 디자인 모두 하단에서 장부와 장보기를 열 수 있다. 웹 소스 `b96816a`는 `design/carbon-family-ledger` 브랜치의 `/workspace/ledger-carbon-design`에, 체험판 `fa7233c`는 `work/shared-shopping-preview` 브랜치의 `/workspace/sites/family-ledger-shopping-preview`에 있다. [모바일 두 화면 비교](docs/previews/clear-folio-mobile.png) · [클리어 데스크톱](docs/previews/clear-desktop.png) · [폴리오 데스크톱](docs/previews/folio-desktop.png)
+
+- 양쪽의 같은 가상 공동 장부에서 월 순지출 158,300원과 7일 최대 지출 89,000원이 일치한다. 날짜별 순지출, 환불만 있는 달, 개인·공동 장부, 거래 입력·재조회, 장보기 구매와 테마 저장을 독립 검토했다. 작은 폰(320×650)에서 첫 거래가 하단 메뉴 위에 모두 보인다.
+- 독립 측정에서 가상 거래 2,100건 중 68건을 표시한 모바일 Chromium의 첫 표시 중앙값은 클리어 345ms, 폴리오 327ms였다. 한 달에 2,100건을 몰아 표시한 클리어는 기존 746ms에서 948ms로 늘었다. 실제 iPhone·모바일 회선과 운영 서버는 별도 검증 대상으로 남아 있다. [검증 결과](docs/verification/b96816a-clear-folio.json)
+- Python 188개, 실제 API를 쓰는 Chromium 시나리오 27개, Swift 49개와 구버전 업그레이드·복구 검사가 통과했다.
+- 개인 미리보기에서 두 화면을 열어본 뒤 상단 ‘테마’로 기본 디자인을 고를 수 있다. 체험 자료는 해당 브라우저에 저장된다. 다음 출시 작업은 `web_deploy`, `ios`, `ios_install`에 기록했다.
+
+## 12월 7일 · 이전 민트·살구 시안
 
 `design/carbon-family-ledger` · `/workspace/ledger-carbon-design`. 기본 민트 포켓과 살구 노트를 장부·장보기·자산·도구에서 바꿀 수 있다. 같은 브라우저에서 새로고침하면 선택이 유지된다. 비공개 클라우드 미리보기는 `/workspace/sites/family-ledger-shopping-preview`의 `work/shared-shopping-preview`에 있다. 게시된 Sites 체험판과 iPhone 앱은 이전 버전이다.
 

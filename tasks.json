@@ -975,5 +975,54 @@
       }
     ],
     "evidence": "독립 사용성 검사 10개. 320·390·1440px 브라우저 직접 검증, 2,100건 성능 비교. Python 188개 통과. 데스크톱·모바일 Chromium으로 실제 API 장부·가구 분리·장보기·입력·금액 검색 확인. docs/verification/99fb49b-web-appearance.json"
+  },
+  {
+    "id": "web_clear_folio",
+    "title": "같은 장부에서 클리어와 폴리오 실제 화면 비교",
+    "state": "done",
+    "needs": [
+      "web_appearance_editions"
+    ],
+    "branch": "design/carbon-family-ledger",
+    "checkpoint": "/workspace/ledger-carbon-design, 웹 소스 b96816a, 이전판 fb7b751. /workspace/sites/family-ledger-shopping-preview의 work/shared-shopping-preview fa7233c.",
+    "acceptance": "동일한 공동 장부를 두 가지 화면으로 열고 새 거래, 달력 이동, 장보기, 개인 장부 구분과 테마 선택 유지를 확인한다.",
+    "assignments": [
+      {
+        "role": "템플릿·가계부 화면 기획 검토",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "무료 템플릿과 라이선스 출처 확인",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "테마 선택·설정 호환",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "폴리오 디자인과 좁은 화면 조판",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "입력·가족·장보기·도구 디자인",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "독립 사용성·환불·장부별 차트 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "독립 2,100건 읽기·화면 성능 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "evidence": "320·390·768·1440px Chromium 실조작. 공동 예제 순지출 158,300원, 최대 지출일 7일 89,000원. Python 188개, Chromium 27개, Swift 49개와 구버전 업그레이드·복구 통과. docs/verification/b96816a-clear-folio.json. 운영과 iPhone 검증은 web_deploy·ios·ios_install에서 재개한다."
   }
 ]
