@@ -173,3 +173,10 @@
 - 웹은 IBM Carbon Gray 10 테마의 중립 배경, 선택 탭과 입력 버튼, 금액 행 간격, 20px 아이콘을 사용한다. 배포물에 라이선스와 출처를 보관하고, 화면은 사용자의 브라우저에서 외부 폰트나 디자인 서버에 연결하지 않아도 열린다. [디자인 출처](web/design/carbon/NOTICE.md)
 - 생활비를 기록하면 실제 은행 송금이 장부에 반영됐음을 뜻한다. 금액과 날짜·공동 통장만 가구에 보인다. 개인 통장과 공동 통장의 잔액 변동은 별도 분담금 내역에서 확인한다. 정정과 취소는 양쪽에 함께 반영한다.
 - 카드사가 알려 준 명세 금액과 마감 기준일을 사용자가 입력한다. 가계부에 이미 기록된 결제·납부·환불과 대조하며 청구서 등록 자체로 지출을 생성하지 않는다.
+
+## 12월 7일 · 웹 테마와 자주 쓰는 동작
+
+- 같은 장부에서 ‘민트 포켓’과 ‘살구 노트’를 선택할 수 있다. 처음에는 민트 포켓을 보여 주고, 사용자가 고른 테마는 그 브라우저에 기억한다. 가구의 다른 구성원은 각자 선택한다. Bootswatch Minty와 Journal을 적용하고 제목 글꼴, 모서리, 면 색, 월 요약 일러스트를 테마별로 구성했다. [라이선스와 원본](web/design/editions/SOURCES.md)
+- 편한가계부의 날짜별 탐색과 YNAB의 모바일 입력 흐름을 참고했다. 달력에서 고른 날짜로 거래를 입력하고, 모바일에서도 금액란과 저장 버튼을 쉽게 찾도록 했다. [편한가계부 홈](https://help.realbyteapps.com/hc/en-us/articles/360043325533-Home-tab) · [YNAB 거래 입력](https://support.ynab.com/en_us/how-to-add-transactions-in-ynab-HyDwA_byi)
+- Monarch의 검색·필터 조합을 참고해 필터 적용 건수와 해제를 같은 곳에 두었다. 화면에 표시된 원화 금액을 쉼표와 ‘원’까지 그대로 검색할 수 있다. [Monarch 거래 검색](https://help.monarch.com/hc/en-us/articles/360048393532-Editing-Transactions)
+- AnyList의 목록 단위 추가와 구매 체크 흐름을 참고했다. 장보기에서 추가와 구매 결과를 보이고, 같은 목록에 물건을 연속으로 적을 수 있도록 입력란으로 돌아간다. [AnyList 장보기 안내](https://help.anylist.com/articles/getting-started/)

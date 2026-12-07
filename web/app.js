@@ -603,6 +603,8 @@ function renderViews(loading) {
     else updateCategoryAccounts(category);
   }
   if (loading) {
+    shown("filter-feedback", false);
+    text("filter-count", "");
     for (const key of ["entry-list", "calendar-grid", "category-list"]) text(key, "불러오는 중…");
   } else {
     if (list) renderList();
@@ -622,10 +624,19 @@ function dateTitle(iso) {
 function entryTitle(item) {
   return item.memo || item.merchant || (transfer(item.kind) ? kindNames[item.kind] : item.category) || kindNames[item.kind];
 }
+const categoryIcons = new Map([
+  ["식비", "food"], ["외식", "food"], ["카페", "food"],
+  ["주거·공과금", "home"], ["주거", "home"], ["통신", "home"],
+  ["생활용품", "goods"], ["쇼핑", "goods"],
+]);
 function entryRow(item, inMonthClose = false) {
   const editable = item.author_id === state.me?.id;
   const canOpen = editable || item.kind === "expense" || item.original_entry_id || inMonthClose;
   const row = el(canOpen ? "button" : "div", undefined, `entry-row ${item.kind}${editable ? " edit" : ""}`);
+  if (item.kind === "expense" && !inMonthClose) {
+    const icon = categoryIcons.get(item.report_group) || categoryIcons.get(item.category);
+    if (icon) row.dataset.icon = icon;
+  }
   const kind = el("span", kindNames[item.kind], "entry-kind");
   const details = el("span",undefined,"entry-details");
   const route = transfer(item.kind) ? [item.account, item.counter_account].filter(Boolean).join(" → ") : item.account;
@@ -844,16 +855,21 @@ function updateCategoryAccounts(category) {
 function renderList() {
   const root = $("entry-list"); root.replaceChildren();
   const kind = $("kind-filter").value, needle = $("search").value.trim().toLocaleLowerCase();
+  const amountQuery = /^[\d,]+(?:\s*원)?$/.test(needle) ? needle.replace(/[,\s원]/g, "") : "";
   const account = state.filterCategory ? $("account-filter").value : "";
   const focus = state.filterDate || state.filterCategory;
   const filtered = state.entries.filter(item => (!kind || item.kind === kind)
     && (!state.filterDate || state.filterDate === item.transaction_date)
     && (!state.filterCategory || belongsToCategory(item, state.filterCategory))
     && (!account || item.account === account)
-    && (!needle || [item.category, ...(state.filterCategory ? [item.report_group, item.report_category] : []),
+    && (!needle || (amountQuery && String(item.amount_krw).includes(amountQuery))
+      || [item.category, ...(state.filterCategory ? [item.report_group, item.report_category] : []),
       item.account, item.counter_account, item.memo, item.author_name, item.amount_krw,
       item.merchant, item.payer_name, ...(item.tags ?? []).map(tag => `#${tag}`)
     ].some(value => String(value ?? "").toLocaleLowerCase().includes(needle))));
+  const showFilters = state.view === "list" && Boolean(needle || kind || focus);
+  shown("filter-feedback", showFilters);
+  text("filter-count", showFilters ? `거래 ${filtered.length.toLocaleString("ko-KR")}건` : "");
   if (state.filterCategory) text("category-subtotal", won(filtered.reduce((sum, item) => sum + expenseChange(item), 0n)));
   if (!filtered.length) {
     root.append(empty(state.filterDate ? "이날 기록한 거래가 없습니다."
@@ -881,6 +897,13 @@ function appendEntryGroups(root, entries, inMonthClose = false) {
 }
 $("search").addEventListener("input",renderList); $("kind-filter").addEventListener("change",renderList);
 $("account-filter").addEventListener("change", renderList);
+$("reset-filters").addEventListener("click", () => {
+  clearFocus();
+  $("search").value = "";
+  $("kind-filter").value = "";
+  renderViews(false);
+  $("search").focus();
+});
 $("clear-date").addEventListener("click", () => {
   clearFocus(); renderViews(false); document.querySelector('[data-view="list"]').focus();
 });

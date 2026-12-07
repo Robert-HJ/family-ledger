@@ -177,6 +177,7 @@ function mountItems(api, active, clientId, section) {
   const listField = query("#shopping-list-name");
   const status = query("#shopping-status");
   const error = query("#shopping-error");
+  const feedback = query("#shopping-feedback");
   const lists = query("#shopping-lists");
   const choices = query("#shopping-list-names");
   let pendingDraft = null;
@@ -195,7 +196,8 @@ function mountItems(api, active, clientId, section) {
         if (!groups.has(item.list_name)) groups.set(item.list_name, []);
         groups.get(item.list_name).push(item);
       }
-      const orderedNames = [...groups.keys()].sort((a, b) => a.localeCompare(b, "ko"));
+      const orderedNames = [...groups.keys()].filter(name => name !== DEFAULT_LIST).sort((a, b) => a.localeCompare(b, "ko"));
+      if (groups.has(DEFAULT_LIST)) orderedNames.unshift(DEFAULT_LIST);
       const options = new Set([DEFAULT_LIST, ...orderedNames]);
       choices.replaceChildren(...[...options].map(name => new Option(name, name)));
       const previous = document.activeElement;
@@ -212,7 +214,7 @@ function mountItems(api, active, clientId, section) {
           button.type = "button";
           button.dataset.shoppingItem = item.id;
           button.setAttribute("aria-label", `${item.name} 구매 완료`);
-          button.addEventListener("click", () => purchase(item.id, button));
+          button.addEventListener("click", () => purchase(item, button));
           if (String(item.id) === focusedItem) nextFocus = button;
           row.append(node("span", item.name), button);
           return row;
@@ -226,11 +228,13 @@ function mountItems(api, active, clientId, section) {
     }
   });
 
-  function purchase(id, button) {
+  function purchase(item, button) {
     setMessage(error, "");
-    restoreItem = document.activeElement === button ? String(id) : null;
-    feed.write(`${ITEMS}/${encodeURIComponent(id)}/purchase`, {}, {
+    feedback.textContent = "";
+    restoreItem = document.activeElement === button ? String(item.id) : null;
+    feed.write(`${ITEMS}/${encodeURIComponent(item.id)}/purchase`, {}, {
       busy: setBusy,
+      success() { feedback.textContent = `‘${item.name}’ 구매를 완료했어요.`; },
       failure(err) {
         setMessage(error, err.message);
         if (restoreItem) requestAnimationFrame(() => {
@@ -253,16 +257,27 @@ function mountItems(api, active, clientId, section) {
     const signature = JSON.stringify([name, list_name]);
     if (pendingDraft?.signature !== signature) pendingDraft = {signature, id: clientId()};
     setMessage(error, "");
+    feedback.textContent = "";
+    const formHadFocus = document.activeElement === document.body || form.contains(document.activeElement);
+    function restoreFormFocus() {
+      if (formHadFocus && active() && (document.activeElement === document.body || form.contains(document.activeElement))) {
+        fields.disabled = false;
+        nameField.focus({preventScroll: true});
+      }
+    }
     feed.write(ITEMS, {name, list_name, client_id: pendingDraft.id}, {
       busy: setBusy,
       success() {
         pendingDraft = null;
         nameField.value = "";
         listField.value = list_name;
-        fields.disabled = false;
-        if (active() && document.activeElement === document.body) nameField.focus();
+        feedback.textContent = `‘${name}’ 품목을 ${list_name} 목록에 추가했어요.`;
+        restoreFormFocus();
       },
-      failure(err) { setMessage(error, err.message); }
+      failure(err) {
+        setMessage(error, err.message);
+        restoreFormFocus();
+      }
     });
   });
   return {...feed, reset() {
@@ -274,6 +289,7 @@ function mountItems(api, active, clientId, section) {
     lists.replaceChildren();
     choices.replaceChildren();
     setMessage(error, "");
+    feedback.textContent = "";
     setMessage(status, "장보기 목록을 불러오는 중…");
   }};
 }
