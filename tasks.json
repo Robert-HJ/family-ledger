@@ -931,5 +931,49 @@
       }
     ],
     "evidence": "Docker/Caddy 로컬 HTTPS에서 원본 재기동과 일일 백업 복원을 대조했다. 원본 품목 1개·미확인 0개, 복원 품목 2개·미확인 1개. 타 가구 격리 및 복원 뒤 세 계정 재로그인 확인. 장보기 14개·백업 20개 테스트 통과. docs/verification/7d335ca-shopping-recovery.json"
+  },
+  {
+    "id": "web_appearance_editions",
+    "title": "모바일과 데스크톱에서 선택하는 가계부 테마 두 가지",
+    "state": "done",
+    "needs": [
+      "family_shopping"
+    ],
+    "branch": "design/carbon-family-ledger",
+    "checkpoint": "/workspace/ledger-carbon-design, 체험판 /workspace/sites/family-ledger-shopping-preview (work/shared-shopping-preview). 웹 소스 99fb49b, 클라우드 체험판 0b62eb2.",
+    "acceptance": "장부·장보기·자산·도구에서 같은 테마를 유지하고 날짜 선택·거래 저장·재조회, 공동 장보기 구매, 개인 장부 분리를 확인한다.",
+    "assignments": [
+      {
+        "role": "상용 앱 벤치마킹·기획",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "무료 템플릿·원본 라이선스",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "테마 선택·설정 유지",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "거래 입력·장보기·자산·도구 화면",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "독립 브라우저 사용성 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      },
+      {
+        "role": "독립 2,100건 표시 성능 검증",
+        "model": "gpt-6.2-sol",
+        "reasoning": "medium"
+      }
+    ],
+    "evidence": "독립 사용성 검사 10개. 320·390·1440px 브라우저 직접 검증, 2,100건 성능 비교. Python 188개 통과. 데스크톱·모바일 Chromium으로 실제 API 장부·가구 분리·장보기·입력·금액 검색 확인. docs/verification/99fb49b-web-appearance.json"
   }
 ]

@@ -1,0 +1,444 @@
+{
+  "date_kst": "2026-12-07",
+  "source": "99fb49bda6c92bebfe1ec27cdff3e6048ecd91e1",
+  "baseline": "7c6cb7d400101a5e10845bac1f3f7f99124048fd",
+  "preview_local_branch": "work/shared-shopping-preview",
+  "preview_local_commit": "0b62eb2",
+  "coverage": "Linux Chromium, real local API with synthetic households and browser-local preview. Native iPhone and Safari excluded.",
+  "independent_browser_checks": [
+    "arrival shared sample and visible controls at 390",
+    "two named designs with visible palette changes and keyboard close",
+    "select date, enter a shared expense, return to chosen date, reopen details",
+    "shop item, purchase with visible feedback, retain shopping context",
+    "private scope cue, save private entry, shared scope keeps it out",
+    "reload remembers shared transaction, purchase and chosen theme",
+    "find a visible amount with grouping and currency, reset filter",
+    "320 journal layout on ledger, calendar, entry and shopping",
+    "320 mint layout on ledger, calendar, entry and shopping",
+    "desktop default shows transaction and balance together"
+  ],
+  "issues_fixed": [
+    "390px date and action alignment",
+    "Amount field focus ring clearance",
+    "Currency-formatted amount search",
+    "320px compact calendar amounts and 390px text sizing"
+  ],
+  "perf_setup": "390x844 Chromium on localhost, alternating original and updated pages, separate synthetic contexts. Both datasets have 2100 transactions and 27 active shopping items. The distributed record shows 68 entries in the selected month; the concentrated record shows 2100.",
+  "measurements": {
+    "distributed": {
+      "head": {
+        "entries_api": {
+          "response_bytes": 40756,
+          "localhost_keepalive_ms": {
+            "n": 20,
+            "median": 41.36,
+            "p95": 49.2
+          }
+        },
+        "browser": {
+          "cold_daily": {
+            "dom_ms": {
+              "n": 7,
+              "median": 238.3,
+              "p95": 300.1
+            },
+            "frame_ms": {
+              "n": 7,
+              "median": 278,
+              "p95": 322.1
+            },
+            "entries_resource_ms": {
+              "n": 7,
+              "median": 27,
+              "p95": 98.9
+            }
+          },
+          "warm_daily": {
+            "dom_ms": {
+              "n": 10,
+              "median": 64.85,
+              "p95": 81.2
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 78.8,
+              "p95": 102
+            },
+            "entries_resource_ms": {
+              "n": 10,
+              "median": 18.05,
+              "p95": 30.8
+            }
+          },
+          "daily_to_calendar": {
+            "dom_ms": {
+              "n": 10,
+              "median": 4.75,
+              "p95": 6.2
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 29.0,
+              "p95": 32.7
+            }
+          },
+          "new_transaction_form": {
+            "dom_ms": {
+              "n": 10,
+              "median": 10.9,
+              "p95": 42.4
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 30.7,
+              "p95": 51.2
+            }
+          },
+          "open_shopping": {
+            "dom_ms": {
+              "n": 10,
+              "median": 11.95,
+              "p95": 13.6
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 43.25,
+              "p95": 44.3
+            }
+          },
+          "cold_shopping_deep_link": {
+            "dom_ms": {
+              "n": 7,
+              "median": 205.4,
+              "p95": 234.7
+            },
+            "frame_ms": {
+              "n": 7,
+              "median": 221.9,
+              "p95": 242
+            },
+            "shopping_resource_ms": {
+              "n": 7,
+              "median": 10.5,
+              "p95": 46.9
+            }
+          }
+        }
+      },
+      "revised": {
+        "entries_api": {
+          "response_bytes": 40756,
+          "localhost_keepalive_ms": {
+            "n": 20,
+            "median": 29.57,
+            "p95": 53.06
+          }
+        },
+        "browser": {
+          "cold_daily": {
+            "dom_ms": {
+              "n": 7,
+              "median": 301.8,
+              "p95": 373.6
+            },
+            "frame_ms": {
+              "n": 7,
+              "median": 328,
+              "p95": 421.9
+            },
+            "entries_resource_ms": {
+              "n": 7,
+              "median": 24,
+              "p95": 38
+            }
+          },
+          "warm_daily": {
+            "dom_ms": {
+              "n": 10,
+              "median": 85.25,
+              "p95": 176.9
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 99.7,
+              "p95": 197.8
+            },
+            "entries_resource_ms": {
+              "n": 10,
+              "median": 24.9,
+              "p95": 34.9
+            }
+          },
+          "daily_to_calendar": {
+            "dom_ms": {
+              "n": 10,
+              "median": 4.35,
+              "p95": 5.8
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 29.15,
+              "p95": 30.3
+            }
+          },
+          "new_transaction_form": {
+            "dom_ms": {
+              "n": 10,
+              "median": 13.0,
+              "p95": 21.6
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 30.7,
+              "p95": 33.1
+            }
+          },
+          "open_shopping": {
+            "dom_ms": {
+              "n": 10,
+              "median": 15.0,
+              "p95": 18.4
+            },
+            "frame_ms": {
+              "n": 10,
+              "median": 44.4,
+              "p95": 46.6
+            }
+          },
+          "cold_shopping_deep_link": {
+            "dom_ms": {
+              "n": 7,
+              "median": 277.5,
+              "p95": 291.4
+            },
+            "frame_ms": {
+              "n": 7,
+              "median": 296.3,
+              "p95": 318.5
+            },
+            "shopping_resource_ms": {
+              "n": 7,
+              "median": 11.1,
+              "p95": 22.3
+            }
+          }
+        }
+      }
+    },
+    "concentrated": {
+      "head": {
+        "entries_api": {
+          "response_bytes": 1260886,
+          "localhost_keepalive_ms": {
+            "n": 12,
+            "median": 85.51,
+            "p95": 127.03
+          }
+        },
+        "browser": {
+          "cold_daily": {
+            "dom_ms": {
+              "n": 5,
+              "median": 365.2,
+              "p95": 448.2
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 613.8,
+              "p95": 692.6
+            },
+            "entries_resource_ms": {
+              "n": 5,
+              "median": 132.3,
+              "p95": 156.8
+            }
+          },
+          "warm_daily": {
+            "dom_ms": {
+              "n": 5,
+              "median": 216.7,
+              "p95": 317.9
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 424.7,
+              "p95": 706.8
+            },
+            "entries_resource_ms": {
+              "n": 5,
+              "median": 104.8,
+              "p95": 113.8
+            }
+          },
+          "daily_to_calendar": {
+            "dom_ms": {
+              "n": 5,
+              "median": 19.5,
+              "p95": 22.4
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 28.8,
+              "p95": 29.3
+            }
+          },
+          "new_transaction_form": {
+            "dom_ms": {
+              "n": 5,
+              "median": 42.1,
+              "p95": 49.9
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 56.7,
+              "p95": 65.7
+            }
+          },
+          "open_shopping": {
+            "dom_ms": {
+              "n": 5,
+              "median": 22.9,
+              "p95": 29.6
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 40,
+              "p95": 52.3
+            }
+          },
+          "cold_shopping_deep_link": {
+            "dom_ms": {
+              "n": 5,
+              "median": 198.9,
+              "p95": 243.7
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 224.5,
+              "p95": 275.3
+            },
+            "shopping_resource_ms": {
+              "n": 5,
+              "median": 7.9,
+              "p95": 57.3
+            }
+          }
+        }
+      },
+      "revised": {
+        "entries_api": {
+          "response_bytes": 1260886,
+          "localhost_keepalive_ms": {
+            "n": 12,
+            "median": 78.27,
+            "p95": 125.48
+          }
+        },
+        "browser": {
+          "cold_daily": {
+            "dom_ms": {
+              "n": 5,
+              "median": 431.6,
+              "p95": 617.8
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 707.3,
+              "p95": 976.9
+            },
+            "entries_resource_ms": {
+              "n": 5,
+              "median": 126.2,
+              "p95": 155.6
+            }
+          },
+          "warm_daily": {
+            "dom_ms": {
+              "n": 5,
+              "median": 202.9,
+              "p95": 271.3
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 441.1,
+              "p95": 781.2
+            },
+            "entries_resource_ms": {
+              "n": 5,
+              "median": 102.4,
+              "p95": 136.7
+            }
+          },
+          "daily_to_calendar": {
+            "dom_ms": {
+              "n": 5,
+              "median": 23.2,
+              "p95": 29.1
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 29.2,
+              "p95": 37.8
+            }
+          },
+          "new_transaction_form": {
+            "dom_ms": {
+              "n": 5,
+              "median": 67.4,
+              "p95": 72.3
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 84.2,
+              "p95": 88.6
+            }
+          },
+          "open_shopping": {
+            "dom_ms": {
+              "n": 5,
+              "median": 31.2,
+              "p95": 39.9
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 44.9,
+              "p95": 50
+            }
+          },
+          "cold_shopping_deep_link": {
+            "dom_ms": {
+              "n": 5,
+              "median": 267.3,
+              "p95": 290.9
+            },
+            "frame_ms": {
+              "n": 5,
+              "median": 291.8,
+              "p95": 307.2
+            },
+            "shopping_resource_ms": {
+              "n": 5,
+              "median": 11.9,
+              "p95": 20.7
+            }
+          }
+        }
+      }
+    }
+  },
+  "daily_static_at_content_frame": {
+    "before": {
+      "requests": 14,
+      "encoded_bytes": 121898
+    },
+    "after": {
+      "requests": 14,
+      "encoded_bytes": 175996
+    }
+  },
+  "captures": [
+    "docs/previews/mint-pocket-mobile.png",
+    "docs/previews/apricot-journal-mobile.png",
+    "docs/previews/mint-pocket-desktop.png"
+  ]
+}

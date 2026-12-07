@@ -1,6 +1,14 @@
 # 가족 가계부 개발 상태
 
-2026년 12월 2일 한국시간. 비공개 웹 체험과 별개로, 정식 웹과 iPhone은 같은 가계부 서버를 사용하도록 구현했다. 운영 서버 배포, Apple SDK 화면 검사와 iPhone 설치·업데이트가 남아 있다. 마감은 12월 3일 23:59 한국시간이다.
+2026년 12월 7일 한국시간. 웹과 iPhone은 같은 가계부 서버를 사용하도록 구현했다. 운영 서버 배포, Apple SDK 화면 검사와 iPhone 설치·업데이트가 남아 있다. 12월 3일 마감 이후 웹 디자인 변경은 12월 7일 요청분이다.
+
+## 12월 7일 · 두 가지 웹 테마
+
+`design/carbon-family-ledger` · `/workspace/ledger-carbon-design`. 기본 민트 포켓과 살구 노트를 장부·장보기·자산·도구에서 바꿀 수 있다. 같은 브라우저에서 새로고침하면 선택이 유지된다. 비공개 클라우드 미리보기는 `/workspace/sites/family-ledger-shopping-preview`의 `work/shared-shopping-preview`에 있다. 게시된 Sites 체험판과 iPhone 앱은 이전 버전이다.
+
+독립 기획 담당은 편한가계부·YNAB·Monarch·AnyList의 공식 안내를 검토했다. 별도 검증 담당은 Chromium에서 320·390·1440px로 날짜 선택과 거래 저장, 공동 장보기 구매, 개인 장부 분리, 테마 유지와 금액 검색을 직접 확인했다. 검토에서 발견한 390px 버튼 줄바꿈, 금액란 포커스, 320px 달력 금액 잘림과 쉼표 검색을 수정했다. [민트 모바일](docs/previews/mint-pocket-mobile.png) · [살구 모바일](docs/previews/apricot-journal-mobile.png) · [데스크톱](docs/previews/mint-pocket-desktop.png)
+
+웹 소스 `99fb49b`와 체험판 `0b62eb2`의 파일 대조가 통과했다. Python 테스트 188개와 실제 API를 사용한 Chromium 회귀 검사를 통과했다. 가상 거래 2,100건 중 68건을 표시한 로컬 모바일 웹에서 첫 표시 중앙값은 개편 전 278ms, 개편 후 328ms였다. 달력 전환은 29ms, 입력창 열기는 31ms였다. 외부 운영 배포와 실제 iPhone 화면 검증은 남아 있다. [사용성·성능 검증](docs/verification/99fb49b-web-appearance.json)
 
 ## 12월 2일 · 배포 이미지의 장보기 복원 점검
 
